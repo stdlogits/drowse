@@ -19,6 +19,10 @@ from typing import Any, Protocol
 
 import torch
 
+from drowse import _shadow
+
+from drowse import _core
+from drowse.geometry.coreconv import np32
 from drowse.model.chat import takes_enable_thinking
 from drowse.model.tokens import last_content_index, special_token_ids
 
@@ -646,6 +650,7 @@ def compute_neutral_activations(
     }
 
 
+@_shadow.mirror("dls", lambda: __import__("drowse._shadow.fitold", fromlist=["x"]).compute_dls_axes, _shadow.cmp_exact)
 def compute_dls_axes(
     node_centroids: dict[int, torch.Tensor],
     bases: dict[int, torch.Tensor],
@@ -685,60 +690,17 @@ def compute_dls_axes(
         node_centroids: per-layer ``[K, D]`` stack of node mean activations.
         bases: per-layer ``[R, D]`` read rows (one per candidate axis).
         layer_means: per-layer neutral baseline; ``None``/empty disables.
+
+    The test is drowse-core's ``fit::dls`` (f64).
     """
-    if layer_means is None or not layer_means:
-        out: dict[int, set[int]] = {}
-        for L in node_centroids:
-            B = bases.get(L)
-            r = int(B.shape[0]) if B is not None else 1
-            out[L] = set(range(r))
-        return out
-    keep: dict[int, set[int]] = {}
-    # ``checkable`` collects the (layer, axis) pairs we *attempted* the test
-    # on — rows with a valid (non-degenerate) direction.  Rows skipped for
-    # zero norm are excluded from the all-failed fallback.
-    checkable: dict[int, set[int]] = {}
-    any_pass = False
-    for L in node_centroids:
-        B = bases.get(L)
-        if B is None:
-            continue
-        B32 = B.to(dtype=torch.float32, device="cpu").reshape(int(B.shape[0]), -1)
-        mu_n = layer_means.get(L)
-        mu_n_cpu = (
-            mu_n.to(dtype=torch.float32, device="cpu").reshape(-1)
-            if mu_n is not None
-            else None
-        )
-        C = node_centroids[L].to(dtype=torch.float32, device="cpu")
-        if C.ndim == 1:
-            C = C.reshape(1, -1)
-        C = C.reshape(int(C.shape[0]), -1)              # (K, D)
-        norms = torch.linalg.vector_norm(B32, dim=1)
-        valid = norms >= 1e-12
-        layer_checkable = set(valid.nonzero(as_tuple=False).reshape(-1).tolist())
-        layer_keep: set[int]
-        if mu_n_cpu is None:
-            # Baseline doesn't cover this layer. Conservative: keep every
-            # non-degenerate axis rather than drop genuine signal.
-            layer_keep = set(layer_checkable)
-        elif layer_checkable:
-            normalized = B32[valid] / norms[valid].unsqueeze(1)
-            projs = (C - mu_n_cpu) @ normalized.transpose(0, 1)  # (K, R_valid)
-            straddles = (projs.amin(dim=0) < 0.0) & (projs.amax(dim=0) > 0.0)
-            valid_axes = valid.nonzero(as_tuple=False).reshape(-1)
-            layer_keep = set(valid_axes[straddles].tolist())
-        else:
-            layer_keep = set()
-        if layer_checkable:
-            checkable[L] = layer_checkable
-        if layer_keep:
-            keep[L] = layer_keep
-            any_pass = True
-    if not any_pass:
-        # Every checkable axis failed: the axis is degenerate on this model,
-        # which the fit's DLS line says.  Keep the checkable set rather than
-        # every layer; when nothing is checkable the fallback is empty and the
-        # share-bake all-zero handler kicks in.
-        return checkable
-    return keep
+    def rows(t: torch.Tensor) -> torch.Tensor:
+        return t.reshape(1, -1) if t.ndim == 1 else t.reshape(int(t.shape[0]), -1)
+
+    kept = _core.compute_dls_axes(
+        {int(L): np32(rows(C)) for L, C in node_centroids.items()},
+        {int(L): np32(rows(B)) for L, B in bases.items() if L in node_centroids},
+        None if not layer_means else {
+            int(L): np32(mu.reshape(-1)) for L, mu in layer_means.items()
+        },
+    )
+    return {int(L): set(axes) for L, axes in kept.items()}

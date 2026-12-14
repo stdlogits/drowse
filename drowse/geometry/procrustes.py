@@ -1,6 +1,7 @@
 """Cross-model activation alignment: per-layer Procrustes / least squares.
 
-Pure tensor math with no persistence.  :func:`fit_alignment` fits a compact
+Pure math with no persistence, computed in f64 by drowse-core
+(``fit::procrustes``).  :func:`fit_alignment` fits a compact
 affine map ``A_L(x) = M_L x + b_L`` per shared layer from two models' matched
 neutral activations (orthogonal Procrustes at matched hidden dim, minimum-norm
 least squares otherwise); :func:`alignment_quality` scores it as per-layer R².
@@ -15,7 +16,11 @@ from typing import Iterable, Mapping
 
 import torch
 
+from drowse import _shadow
+
+from drowse import _core
 from drowse.errors import DrowseError
+from drowse.geometry.coreconv import np32, np32_map, t32
 
 
 @dataclass(frozen=True)
@@ -99,6 +104,7 @@ class AlignmentError(ValueError, DrowseError):
         return (422, str(self) or self.__class__.__name__)
 
 
+@_shadow.mirror("procrustes.fit", lambda: __import__("drowse._shadow.procrustes", fromlist=["x"]).fit_alignment, _shadow.cmp_alignment)
 def fit_alignment(
     src_acts: dict[int, torch.Tensor],
     tgt_acts: dict[int, torch.Tensor],
@@ -126,76 +132,25 @@ def fit_alignment(
     ``min_shared_layers`` layers are common to both models — partial
     alignment under that threshold tends to produce noisy transfers.
     """
-    materialized_shared = set(src_acts.keys()) & set(tgt_acts.keys())
-    available = (
-        materialized_shared if available_shared_layers is None
-        else {int(layer) for layer in available_shared_layers}
+    fitted = _core.fit_alignment(
+        np32_map(src_acts),
+        np32_map(tgt_acts),
+        min_shared_layers=int(min_shared_layers),
+        requested_layers=(
+            None if requested_layers is None else [int(layer) for layer in requested_layers]
+        ),
+        available_shared_layers=(
+            None if available_shared_layers is None
+            else [int(layer) for layer in available_shared_layers]
+        ),
     )
-    if len(available) < min_shared_layers:
-        raise AlignmentError(
-            f"alignment requires >= {min_shared_layers} shared layers; "
-            f"src={sorted(src_acts.keys())}, tgt={sorted(tgt_acts.keys())}"
-        )
-    shared = sorted(
-        materialized_shared if requested_layers is None else (
-            materialized_shared & {int(layer) for layer in requested_layers}
-        )
-    )
-    if not shared:
-        raise AlignmentError("alignment has no requested layers shared by both models")
-
-    out: dict[int, LayerAlignment] = {}
-    for layer in shared:
-        X_src = src_acts[layer].to(torch.float32)
-        X_tgt = tgt_acts[layer].to(torch.float32)
-        if X_src.shape[0] != X_tgt.shape[0]:
-            raise AlignmentError(
-                f"layer {layer}: src has N={X_src.shape[0]} prompts, "
-                f"tgt has N={X_tgt.shape[0]}; expected matched."
-            )
-
-        # Center both sides — Procrustes is translation-invariant only
-        # under shared origin.
-        src_mean = X_src.mean(dim=0)
-        tgt_mean = X_tgt.mean(dim=0)
-        X_src_c = X_src - src_mean
-        X_tgt_c = X_tgt - tgt_mean
-
-        D_src = X_src_c.shape[1]
-        D_tgt = X_tgt_c.shape[1]
-
-        if D_src == D_tgt:
-            # Low-rank orthogonal Procrustes.  Factor the two row spaces first,
-            # then SVD only their <=N cross-core; the unobserved D-N complement
-            # has no evidence and is deliberately not invented/persisted.
-            Qs, Rs = torch.linalg.qr(X_src_c.transpose(0, 1), mode="reduced")
-            Qt, Rt = torch.linalg.qr(X_tgt_c.transpose(0, 1), mode="reduced")
-            U, S, Vh = torch.linalg.svd(Rt @ Rs.transpose(0, 1), full_matrices=False)
-            tol = torch.finfo(S.dtype).eps * max(D_src, X_src_c.shape[0]) * float(S.max())
-            rank = int((S > tol).sum())
-            if rank == 0:
-                raise AlignmentError(f"layer {layer}: centered alignment has rank 0")
-            left = (Qt @ U[:, :rank]).contiguous()
-            right = (Vh[:rank] @ Qs.transpose(0, 1)).contiguous()
-        else:
-            # Minimum-norm least squares in factored form:
-            # M = X_tgt^T U S^-1 V^T for X_src = U S V^T.
-            U, S, Vh = torch.linalg.svd(X_src_c, full_matrices=False)
-            tol = torch.finfo(S.dtype).eps * max(X_src_c.shape) * float(S.max())
-            rank = int((S > tol).sum())
-            if rank == 0:
-                raise AlignmentError(f"layer {layer}: centered alignment has rank 0")
-            left = (
-                X_tgt_c.transpose(0, 1) @ U[:, :rank]
-            ).div(S[:rank].unsqueeze(0)).contiguous()
-            right = Vh[:rank].contiguous()
-
-        linear_src_mean = left @ (right @ src_mean)
-        offset = (tgt_mean - linear_src_mean).contiguous()
-        out[layer] = LayerAlignment(left, right, offset)
-    return out
+    return {
+        int(layer): LayerAlignment(t32(left), t32(right), t32(offset))
+        for layer, (left, right, offset) in fitted.items()
+    }
 
 
+@_shadow.mirror("procrustes.quality", lambda: __import__("drowse._shadow.procrustes", fromlist=["x"]).alignment_quality, _shadow.cmp_quality)
 def alignment_quality(
     M: AlignmentMap,
     src_acts: dict[int, torch.Tensor],
@@ -212,18 +167,14 @@ def alignment_quality(
     ``transfer_quality_estimate``; the full per-layer dict rides the
     alignment cache and the CLI JSON output.
     """
-    out: dict[int, float] = {}
-    for layer, M_L in M.items():
-        X_src = src_acts[layer].to(torch.float32)
-        X_tgt = tgt_acts[layer].to(torch.float32)
-        X_src_c = X_src - X_src.mean(dim=0, keepdim=True)
-        X_tgt_c = X_tgt - X_tgt.mean(dim=0, keepdim=True)
-        # Translation cancels under centering; score the linear geometry.
-        X_pred = M_L.apply_vectors(X_src_c)
-        residual = (X_tgt_c - X_pred).pow(2).sum().item()
-        total = X_tgt_c.pow(2).sum().item()
-        if total <= 1e-12:
-            out[layer] = 0.0
-        else:
-            out[layer] = float(1.0 - residual / total)
-    return out
+    return {
+        int(layer): float(value)
+        for layer, value in _core.alignment_quality(
+            {
+                int(layer): (np32(m.left), np32(m.right), np32(m.offset))
+                for layer, m in M.items()
+            },
+            np32_map({layer: src_acts[layer] for layer in M}),
+            np32_map({layer: tgt_acts[layer] for layer in M}),
+        ).items()
+    }

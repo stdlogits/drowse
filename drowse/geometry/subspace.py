@@ -19,7 +19,8 @@ the frame is Euclidean-orthonormal and ``read == basis``.
 
 The two fits share the basis selection (:func:`pca_basis`, whitened/Fisher
 when a covering whitener is supplied) and the neutral-anchored frame; only
-what is built on top differs:
+what is built on top differs (the fits are drowse-core's ``fit::subspace``,
+computed in f64; this module keeps the torch dataclasses and evaluation):
 
 * :func:`fit_affine_subspace` — flat, the surface fills the span (a steering
   vector is the ``K = 2`` case);
@@ -32,12 +33,15 @@ into the per-layer Mahalanobis budget weight.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Sequence, cast
+from typing import TYPE_CHECKING, Any, Sequence, cast
 
 import torch
 
+from drowse import _shadow
+
+from drowse import _core
+from drowse.geometry.coreconv import np32, subspace_from_core, subspace_to_core, t32
 from drowse.geometry.rbf import RbfFit, RbfFitPlan, eval_rbf
-from drowse.errors import ManifoldSpecError
 
 if TYPE_CHECKING:
     from drowse.geometry.whitener import LayerWhitener
@@ -276,44 +280,16 @@ class LayerSubspace:
         analogue of the folded vector dropping a non-discriminative *layer*),
         so the steer/apply path needs no separate per-axis mask.
         """
-        if not self.is_affine:
-            raise ValueError(
-                "select_axes is affine-only (curved has no per-axis DLS)"
-            )
-        idx = list(kept)
-        if not idx:
-            raise ValueError(
-                "select_axes: empty kept set — drop the layer instead"
-            )
-        if (
-            any(isinstance(axis, bool) for axis in idx)
-            or any(axis < 0 or axis >= self.rank for axis in idx)
-            or len(set(idx)) != len(idx)
-        ):
+        if any(isinstance(axis, bool) for axis in kept):
             raise ValueError(
                 f"select_axes: kept axes must be unique indices in [0, {self.rank})"
             )
-        basis_k = self.basis[idx].contiguous()                 # (|kept|, D)
-        read_k = self.read[idx].contiguous()                   # (|kept|, D)
-        anchor_coords = self.mean @ self.read.T                # (R,) anchor coords
-        mean_k = anchor_coords[idx] @ basis_k                  # P_{basis[kept]}(anchor)
-        nc_k = (
-            self.node_coords[:, idx].contiguous()
-            if self.node_coords is not None else None
-        )
-        if self.affine_map is not None:
-            amap_k = self.affine_map[:, idx].contiguous()
-        elif idx != list(range(self.rank)):
-            amap_k = torch.eye(
-                self.rank,
-                device=self.basis.device,
-                dtype=self.basis.dtype,
-            )[:, idx].contiguous()
-        else:
-            amap_k = None
-        return LayerSubspace.affine(
-            mean_k, basis_k, read_k, node_coords=nc_k, affine_map=amap_k,
-        )
+        if any(int(axis) < 0 for axis in kept):
+            raise ValueError(
+                f"select_axes: kept axes must be unique indices in [0, {self.rank})"
+            )
+        parts = _core.select_axes(subspace_to_core(self), [int(axis) for axis in kept])
+        return subspace_from_core(parts).to(device=self.basis.device, dtype=self.basis.dtype)
 
     def rbf_params(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """The validated ``(node_params, rbf_weights, poly_coeffs)`` triple.
@@ -492,17 +468,15 @@ class StackedRbf:
 def dual_read(basis: torch.Tensor, read: torch.Tensor) -> torch.Tensor:
     """``read`` corrected to be exactly dual to ``basis`` (``read @ basisᵀ = I``).
 
-    A frame's reads come from a Woodbury ``Σ⁻¹``, whose fp32 relative error
-    grows along the high-variance directions it divides out, so
-    ``read @ basisᵀ`` drifts from ``I`` by ~1e-3 on real activations.  One
-    small ``(R, R)`` solve, ``(read @ basisᵀ)⁻¹ read``, restores duality while
-    keeping the reads in their own span and the write rows untouched.
-    Compose- and fit-time only.
+    One small ``(R, R)`` solve, ``(read @ basisᵀ)⁻¹ read``, restores duality
+    while keeping the reads in their own span and the write rows untouched.
+    Compose-time torch (steering synthesis); the fits use drowse-core's.
     """
     gram = read @ basis.transpose(0, 1)
     return torch.linalg.solve(gram, read).contiguous()
 
 
+@_shadow.mirror("subspace.pca_basis", lambda: __import__("drowse._shadow.subspace", fromlist=["x"]).pca_basis, _shadow.cmp_frame)
 def pca_basis(
     X: torch.Tensor,
     *,
@@ -527,61 +501,21 @@ def pca_basis(
     displacements themselves, Mahalanobis-orthonormal by construction
     (``aᵀ G a = μ``).  The read rows are ``Σ⁻¹`` of those, ``aᵀ(Σ⁻¹X)/√μ``:
     the Fisher/LDA covectors.  At ``K = 2`` the frame writes along the
-    difference of means ``δ`` and reads with ``Σ⁻¹δ``.  Dividing by background
-    variance is what ranks the axes (rogue, massive-activation channels carry
-    little whitened between-variance); it never changes a write direction into
-    a covector.  ``ev_ratio`` is the retained fraction of whitened
-    between-variance.  ``whitened_gram`` / ``whitened_rows`` may supply a
-    precomputed ``X Σ⁻¹ Xᵀ`` / ``Σ⁻¹X`` so a fit shares one Woodbury
-    application across Gram, frame, and layout anchoring.
+    difference of means ``δ`` and reads with ``Σ⁻¹δ``.  ``ev_ratio`` is the
+    retained fraction of whitened between-variance.  ``whitened_gram`` /
+    ``whitened_rows`` may supply a precomputed ``X Σ⁻¹ Xᵀ`` / ``Σ⁻¹X``.
 
     Without a whitener: ordinary SVD of ``X`` (raw inter-node variance), an
     orthonormal frame with ``read = basis``.  Only tests and the
-    behavior-space fit take this branch; every activation-space fit in the
-    pipeline passes a covering whitener.
+    behavior-space fit take this branch.
     """
-    K = int(X.shape[0])
-    if whitener is not None and layer is not None:
-        G = (
-            whitened_gram.to(dtype=torch.float32, device="cpu")
-            if whitened_gram is not None
-            else whitener.subspace_gram(layer, X)
-        )                                               # (K, K) = X Σ⁻¹ Xᵀ
-        if G.shape != (K, K):
-            raise ValueError(
-                f"whitened_gram shape {tuple(G.shape)} does not match "
-                f"centered scatter shape ({K}, {K})"
-            )
-        mu, A = torch.linalg.eigh(G)                    # ascending
-        mu_pos = mu.clamp_min(0.0)
-        rank = int((mu_pos > 1e-6 * mu_pos[-1].clamp(min=1e-12)).sum().item())
-        R = max(1, min(n_components, K - 1, rank))
-        top = torch.argsort(mu, descending=True)[:R]
-        if whitened_rows is not None:
-            sinv_x = whitened_rows.to(dtype=torch.float32, device="cpu")
-            if sinv_x.shape != X.shape:
-                raise ValueError(
-                    f"whitened_rows shape {tuple(sinv_x.shape)} does not match "
-                    f"centered scatter shape {tuple(X.shape)}"
-                )
-        else:
-            sinv_x = whitener.apply_inv(layer, X.contiguous())   # (K, D) = Σ⁻¹ X
-        coeff = A[:, top].transpose(0, 1) / mu_pos[top].clamp_min(1e-30).sqrt().unsqueeze(1)
-        basis = (coeff @ X.to(dtype=torch.float32, device="cpu")).contiguous()  # aᵀX/√μ
-        read = dual_read(basis, coeff @ sinv_x)                 # (R, D) = aᵀΣ⁻¹X/√μ
-        total_w = float(mu_pos.sum().item())
-        retained_w = float(mu_pos[top].sum().item())
-        ev_ratio = retained_w / total_w if total_w > 1e-12 else 1.0
-    else:
-        _, S, Vh = torch.linalg.svd(X, full_matrices=False)
-        rank = int((1e-6 * S[0].clamp(min=1e-12) < S).sum().item())
-        R = max(1, min(n_components, K - 1, rank))
-        basis = Vh[:R].contiguous()                     # (R, D)
-        read = basis.clone()
-        total_var = float(S.pow(2).sum().item())
-        retained_var = float(S[:R].pow(2).sum().item())
-        ev_ratio = retained_var / total_var if total_var > 1e-12 else 1.0
-    return basis, read, ev_ratio
+    basis, read, ev_ratio = _core.pca_basis(
+        np32(X), int(n_components),
+        None if whitener is None else whitener.core, layer,
+        None if whitened_gram is None else np32(whitened_gram),
+        None if whitened_rows is None else np32(whitened_rows),
+    )
+    return t32(basis), t32(read), float(ev_ratio)
 
 
 @dataclass(frozen=True)
@@ -601,44 +535,27 @@ class LayerFit:
     rbf: RbfFit | None = None
 
 
-def _frame(
-    centroids: torch.Tensor,
-    *,
-    n_components: int,
+def _frame_args(
     whitener: "LayerWhitener | None",
-    layer: int | None,
     neutral_mean: torch.Tensor | None,
     whitened_gram: torch.Tensor | None,
     whitened_rows: torch.Tensor | None,
     basis_override: "tuple[torch.Tensor, torch.Tensor] | None",
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, float]:
-    """Shared frame + anchor of both fits: ``(mu, X, basis, read, anchor, ev_ratio)``.
-
-    The frame comes from the μ-centered scatter (the PCA@2 ≡ DiM caveat); it
-    anchors at ``neutral_mean`` when given, else at the centroid mean.
-    ``basis_override`` is a precomputed ``(basis, read)`` pair (the frames
-    :func:`~drowse.geometry.topology.select_topology` already solved).
-    """
-    mu = centroids.mean(dim=0)
-    X = centroids - mu
-    if basis_override is None:
-        basis, read, ev_ratio = pca_basis(
-            X, n_components=n_components, whitener=whitener, layer=layer,
-            whitened_gram=whitened_gram, whitened_rows=whitened_rows,
-        )
-    else:
-        planned_basis, planned_read = basis_override
-        width = min(n_components, int(planned_basis.shape[0]))
-        basis = planned_basis[:width].to(device="cpu", dtype=torch.float32).contiguous()
-        read = planned_read[:width].to(device="cpu", dtype=torch.float32).contiguous()
-        ev_ratio = 1.0  # the planned frame carries no diagnostic
-    anchor = (
-        neutral_mean.to(device=centroids.device, dtype=torch.float32).reshape(-1)
-        if neutral_mean is not None else mu
-    )
-    return mu, X, basis, read, anchor, ev_ratio
+) -> dict[str, Any]:
+    """The frame keywords drowse-core's subspace fits share."""
+    return {
+        "whitener": None if whitener is None else whitener.core,
+        "neutral_mean": None if neutral_mean is None else np32(neutral_mean).reshape(-1),
+        "whitened_gram": None if whitened_gram is None else np32(whitened_gram),
+        "whitened_rows": None if whitened_rows is None else np32(whitened_rows),
+        "basis_override": (
+            None if basis_override is None
+            else (np32(basis_override[0]), np32(basis_override[1]))
+        ),
+    }
 
 
+@_shadow.mirror("subspace.fit_affine", lambda: __import__("drowse._shadow.subspace", fromlist=["x"]).fit_affine_subspace, _shadow.cmp_layer_fit)
 def fit_affine_subspace(
     centroids: torch.Tensor,
     *,
@@ -664,31 +581,23 @@ def fit_affine_subspace(
 
     ``orient_to`` flips each axis so node ``orient_to``'s μ-centered
     coordinate is non-negative (the ``K = 2`` node-0-is-pos case reproduces
-    DiM's ``+δ``); ``None`` keeps the raw eigenvector sign.
+    DiM's ``+δ``); ``None`` keeps the raw eigenvector sign.  ``basis_override``
+    is a precomputed ``(basis, read)`` pair (the frames
+    :func:`~drowse.geometry.topology.select_topology` already solved).
     """
-    centroids = centroids.to(torch.float32)
-    K = int(centroids.shape[0])
-    if K < 2:
-        raise ManifoldSpecError(f"an affine subspace needs >= 2 nodes, got {K}")
-    mu, X, basis, read, anchor, ev_ratio = _frame(
-        centroids, n_components=n_components, whitener=whitener, layer=layer,
-        neutral_mean=neutral_mean, whitened_gram=whitened_gram,
-        whitened_rows=whitened_rows, basis_override=basis_override,
+    parts, mu_coords, ev_ratio, _rbf = _core.fit_affine_subspace(
+        np32(centroids), n_components=int(n_components), layer=layer,
+        orient_to=orient_to,
+        **_frame_args(whitener, neutral_mean, whitened_gram, whitened_rows, basis_override),
     )
-    if orient_to is not None:
-        proj = read @ (centroids[orient_to] - mu)       # (R,)
-        signs = torch.where(proj < 0, -1.0, 1.0).unsqueeze(1)  # flip axes facing away
-        basis = (basis * signs).contiguous()
-        read = (read * signs).contiguous()
-    mean = (anchor @ read.T) @ basis                    # P_basis(anchor) (D,)
-    node_coords = (centroids - anchor) @ read.T         # (K, R) anchor-relative
     return LayerFit(
-        subspace=LayerSubspace.affine(mean, basis, read, node_coords=node_coords),
-        mu_coords=X @ read.T,
-        explained_variance=ev_ratio,
+        subspace=subspace_from_core(parts),
+        mu_coords=t32(mu_coords),
+        explained_variance=float(ev_ratio),
     )
 
 
+@_shadow.mirror("subspace.share", lambda: __import__("drowse._shadow.subspace", fromlist=["x"]).subspace_share, _shadow.cmp_scalar)
 def subspace_share(
     mu_coords: torch.Tensor,
     basis: torch.Tensor,
@@ -704,20 +613,14 @@ def subspace_share(
     subspace and measured in the Mahalanobis metric.  Anchor-independent — the
     budget measures signal spread, not where neutral sits.  The apply path
     normalizes it to mean 1 across layers.  ``basis`` must be the write rows
-    (vectors).  A fitted frame is Mahalanobis-orthonormal, so ``M_R ≈ I`` and
-    this is the node spread's Frobenius norm; the Gram keeps the formula exact
-    for a frame measured in another metric (transfer re-bakes in the target
-    one).  At ``K = 2`` / ``R = 1`` it is ``‖δ_L‖_M / √2``, so the normalized
-    profile is the DiM one exactly.
+    (vectors).  At ``K = 2`` / ``R = 1`` it is ``‖δ_L‖_M / √2``, so the
+    normalized profile is the DiM one exactly.
     """
-    mu_coords = mu_coords.to(torch.float32)
-    if mu_coords.ndim == 1:
-        mu_coords = mu_coords.reshape(-1, 1)
-    M_R = whitener.subspace_gram(layer, basis.to(torch.float32))  # (R, R)
-    quad = float((mu_coords @ M_R * mu_coords).sum().clamp_min(0.0).item())
-    return quad ** 0.5
+    coords = mu_coords.reshape(-1, 1) if mu_coords.ndim == 1 else mu_coords
+    return float(_core.subspace_share(np32(coords), np32(basis), whitener.core, layer))
 
 
+@_shadow.mirror("subspace.fit_curved", lambda: __import__("drowse._shadow.subspace", fromlist=["x"]).fit_curved_subspace, _shadow.cmp_layer_fit)
 def fit_curved_subspace(
     centroids: torch.Tensor,
     layout: "RbfFitPlan | torch.Tensor",
@@ -746,36 +649,32 @@ def fit_curved_subspace(
     exact steering target); ``"auto"`` or a float fits the penalized surface
     and records ``λ``/edf/GCV on :attr:`LayerFit.rbf`.
     """
-    centroids = centroids.to(torch.float32)
-    K = centroids.shape[0]
+    from drowse.errors import ManifoldSpecError
+
+    K = int(centroids.shape[0])
     if K < 3:
         raise ManifoldSpecError(f"a manifold needs >= 3 nodes to fit, got {K}")
     plan = (
         layout if isinstance(layout, RbfFitPlan)
         else RbfFitPlan.build(layout, smoothing=smoothing)
     )
-    mu, X, basis, read, anchor, ev_ratio = _frame(
-        centroids, n_components=n_components, whitener=whitener, layer=layer,
-        neutral_mean=neutral_mean, whitened_gram=whitened_gram,
-        whitened_rows=whitened_rows, basis_override=basis_override,
+    parts, mu_coords, ev_ratio, rbf = _core.fit_curved_subspace(
+        np32(centroids), plan.core, smoothing, n_components=int(n_components),
+        layer=layer,
+        **_frame_args(whitener, neutral_mean, whitened_gram, whitened_rows, basis_override),
     )
-    mean = (anchor @ read.T) @ basis            # P_basis(anchor) (D,)
-    # Read the μ-centered roster once; the anchor-relative RBF targets
-    # differ only by one reduced offset.
-    mu_coords = X @ read.T
-    coords = mu_coords + ((mu - anchor) @ read.T)
-    fit = plan.fit(coords, smoothing=smoothing)
-    sub = LayerSubspace(
-        # Each layer's persistent payload owns these tiny tensors: safetensors
-        # rejects aliases across keys.
-        mean=mean, basis=basis, read=read, node_params=plan.node_params.clone(),
-        rbf_weights=fit.weights, poly_coeffs=fit.poly,
-        coord_offset=plan.coord_offset.clone(),
-        coord_scale=plan.coord_scale.clone(),
-    )
+    sub = subspace_from_core(parts)
+    fit = None
+    if rbf is not None:
+        lam, edf, gcv = rbf
+        assert sub.rbf_weights is not None and sub.poly_coeffs is not None
+        fit = RbfFit(
+            weights=sub.rbf_weights, poly=sub.poly_coeffs,
+            lam=float(lam), edf=float(edf), gcv=float(gcv),
+        )
     return LayerFit(
-        subspace=sub, mu_coords=mu_coords, explained_variance=ev_ratio,
-        rbf=None if smoothing is None else fit,
+        subspace=sub, mu_coords=t32(mu_coords), explained_variance=float(ev_ratio),
+        rbf=fit,
     )
 
 

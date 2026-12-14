@@ -478,8 +478,8 @@ def test_target_fit_lock_name_is_bounded_for_long_valid_inputs(
 def test_reader_stays_available_and_authoring_cas_rejects_stale_fit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import drowse.geometry.subspace as subspace_module
     from drowse.fit.publish import ManifoldAuthoringChangedError
+    from tests.support.core_fit import spy_core_fit
     from drowse.store.manifold_tensors import load_manifold
     from drowse.base.paths import tensor_filename
 
@@ -489,18 +489,16 @@ def test_reader_stays_available_and_authoring_cas_rejects_stale_fit(
     target = folder / tensor_filename("stub-model")
     entered = threading.Event()
     release = threading.Event()
-    real_fit = subspace_module.fit_curved_subspace
     first = True
 
-    def _blocking_fit(*args: Any, **kwargs: Any) -> Any:
+    def _block(_request: Any) -> None:
         nonlocal first
         if first:
             first = False
             entered.set()
             assert release.wait(timeout=5)
-        return real_fit(*args, **kwargs)
 
-    monkeypatch.setattr(subspace_module, "fit_curved_subspace", _blocking_fit)
+    spy_core_fit(monkeypatch, before=_block)
     errors: list[BaseException] = []
 
     def _run() -> None:
@@ -1154,41 +1152,33 @@ def test_curved_fit_releases_centroid_rosters_before_covariance(
 ) -> None:
     """The retained-row pass must not overlap the K x D centroid rosters."""
     import drowse.fit.node_stats as node_stats_module
-    import drowse.geometry.subspace as subspace_module
+    import drowse.fit.pipeline as pipeline_module
 
     folder = _author_manifold(tmp_path)
-    real_fit = subspace_module.fit_curved_subspace
-    real_covariances = node_stats_module.compute_store_reduced_covariances
+    real_take = pipeline_module._Captured.take_stacks
+    real_stream = node_stats_module.StoreRows.stream
     stack_refs: list[weakref.ReferenceType[torch.Tensor]] = []
-    whitened_refs: list[weakref.ReferenceType[torch.Tensor]] = []
-    gram_refs: list[weakref.ReferenceType[torch.Tensor]] = []
-    covariance_calls = 0
+    streamed = 0
 
-    def track_fit(
-        centroids: torch.Tensor, *args: Any, **kwargs: Any,
-    ) -> Any:
-        stack_refs.append(weakref.ref(centroids))
-        whitened_refs.append(weakref.ref(kwargs["whitened_rows"]))
-        gram_refs.append(weakref.ref(kwargs["whitened_gram"]))
-        return real_fit(centroids, *args, **kwargs)
+    def track_take(self: Any) -> dict[int, torch.Tensor]:
+        stacks = real_take(self)
+        stack_refs.extend(weakref.ref(t) for t in stacks.values())
+        return stacks
 
-    def check_lifetime(*args: Any, **kwargs: Any) -> Any:
-        nonlocal covariance_calls
-        covariance_calls += 1
-        gc.collect()
-        assert len(stack_refs) == N_LAYERS
-        assert all(ref() is None for ref in stack_refs)
-        assert all(ref() is None for ref in whitened_refs)
-        assert all(ref() is None for ref in gram_refs)
-        return real_covariances(*args, **kwargs)
+    def check_lifetime(self: Any, layer: int) -> Any:
+        nonlocal streamed
+        if not streamed:
+            gc.collect()
+            assert len(stack_refs) == N_LAYERS
+            assert all(ref() is None for ref in stack_refs)
+        streamed += 1
+        return real_stream(self, layer)
 
-    monkeypatch.setattr(subspace_module, "fit_curved_subspace", track_fit)
-    monkeypatch.setattr(
-        node_stats_module, "compute_store_reduced_covariances", check_lifetime,
-    )
+    monkeypatch.setattr(pipeline_module._Captured, "take_stacks", track_take)
+    monkeypatch.setattr(node_stats_module.StoreRows, "stream", check_lifetime)
 
     ManifoldExtractionPipeline(StubHandle(), EventBus()).fit(folder)
-    assert covariance_calls == 1
+    assert streamed == N_LAYERS
 
 
 def test_fit_sae_cache_hit_resolves_identity_without_loading_weights(
@@ -2146,22 +2136,13 @@ def test_dls_false_keeps_every_axis(
     """``dls=False`` skips straddle-pruning; every fitted axis survives.
 
     The flag was threaded from ``--no-dls`` all the way to ``self._dls`` and
-    then read by nobody: ``compute_dls_axes`` ran unconditionally with the real
-    per-model baseline, so DLS could not actually be disabled. The pipeline now
-    gates it by passing ``None`` for the baseline — ``compute_dls_axes``'s own
-    documented "disabled" contract.
+    then read by nobody, so DLS could not actually be disabled.  The pipeline
+    now hands the gate to drowse-core's geometry stage.
     """
-    from drowse.fit import capture as C
+    from tests.support.core_fit import spy_core_fit
+
     seen: list[object] = []
-    real = C.compute_dls_axes
-
-    def _spy(
-        node_centroids: Any, bases: Any, layer_means: Any,
-    ) -> Any:
-        seen.append(layer_means)
-        return real(node_centroids, bases, layer_means)
-
-    monkeypatch.setattr(C, "compute_dls_axes", _spy)
+    spy_core_fit(monkeypatch, before=lambda request: seen.append(request["dls"]))
 
     handle = StubHandle()
     folder = _discover_folder(
@@ -2172,8 +2153,8 @@ def test_dls_false_keeps_every_axis(
         folder, dls=False,
     )
 
-    # The gate reached the DLS core as the disabled baseline...
-    assert seen == [None]
+    # The gate reached the geometry stage...
+    assert seen == [False]
     # ...and nothing was pruned: every requested layer is fitted, each at the
     # full derived layout rank.
     layout_dim = int(manifold.node_coords.shape[1])
@@ -2186,17 +2167,12 @@ def test_dls_true_passes_the_real_baseline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The default still runs straddle-pruning against the per-model means."""
-    from drowse.fit import capture as C
-    seen: list[object] = []
-    real = C.compute_dls_axes
+    from tests.support.core_fit import spy_core_fit
 
-    def _spy(
-        node_centroids: Any, bases: Any, layer_means: Any,
-    ) -> Any:
-        seen.append(layer_means)
-        return real(node_centroids, bases, layer_means)
-
-    monkeypatch.setattr(C, "compute_dls_axes", _spy)
+    seen: list[dict[str, Any]] = []
+    spy_core_fit(monkeypatch, before=lambda request: seen.append({
+        "dls": request["dls"], "layer_means": dict(request["layer_means"]),
+    }))
 
     handle = StubHandle()
     folder = _discover_folder(
@@ -2205,7 +2181,11 @@ def test_dls_true_passes_the_real_baseline(
     )
     ManifoldExtractionPipeline(handle, EventBus()).fit(folder)
     assert len(seen) == 1
-    assert seen[0] is handle.layer_means
+    assert seen[0]["dls"] is True
+    means = seen[0]["layer_means"]
+    assert sorted(means) == sorted(handle.layer_means)
+    for layer, mean in means.items():
+        assert torch.equal(torch.from_numpy(mean), handle.layer_means[layer].float())
 
 
 @pytest.mark.parametrize("dls", [True, False])

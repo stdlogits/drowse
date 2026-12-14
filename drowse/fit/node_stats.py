@@ -10,12 +10,17 @@ field.  The geometry these feed is pure tensor math in
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Sequence
+from typing import TYPE_CHECKING, Any, Iterator, Sequence
 
+import numpy as np
 import torch
 
+from drowse import _shadow
+
+from drowse import _core
 from drowse.errors import is_out_of_memory_error, ManifoldSpecError
 from drowse.fit import capture
+from drowse.geometry.coreconv import np32, subspace_to_core, t32
 from drowse.store.manifold_tensors import ActivationRowStore
 
 if TYPE_CHECKING:
@@ -185,6 +190,32 @@ def compute_manifold_node_stats(
     return sums, retained
 
 
+class StoreRows:
+    """An activation-row store as drowse-core's row source.
+
+    ``node_sizes`` in node order, and ``stream(layer)`` yields the layer's
+    rows as contiguous fp32 numpy chunks of at most ``row_chunk`` rows, so a
+    half-precision spool converts one bounded chunk at a time.
+    """
+
+    def __init__(self, store: ActivationRowStore, *, row_chunk: int = 2048) -> None:
+        if row_chunk <= 0:
+            raise ValueError("row_chunk must be > 0")
+        self.store = store
+        self.row_chunk = int(row_chunk)
+
+    @property
+    def node_sizes(self) -> list[int]:
+        return [int(size) for size in self.store.node_sizes]
+
+    def stream(self, layer: int) -> Iterator[np.ndarray]:
+        rows = self.store.flat_rows(layer)
+        total = self.store.total_rows
+        for start in range(0, total, self.row_chunk):
+            yield np32(rows[start:min(start + self.row_chunk, total)])
+
+
+@_shadow.mirror("node_stats.covariances", lambda: __import__("drowse._shadow.fitold", fromlist=["x"]).compute_store_reduced_covariances, _shadow.cmp_covs)
 def compute_store_reduced_covariances(
     store: ActivationRowStore,
     layer_subs: "dict[int, LayerSubspace]",
@@ -193,55 +224,27 @@ def compute_store_reduced_covariances(
 ) -> list[dict[int, torch.Tensor]]:
     """Project a layer-major activation spool into per-node covariances.
 
-    Streams each layer of the layer-major spool once in bounded row chunks,
-    performs large projection GEMMs, and segments only the small ``(N,R)``
-    results by the store's contiguous node boundaries (``N − 1`` denominator;
-    zeros for a single-sample node).  Covariance is translation-invariant, so
-    projecting raw rows is exactly equivalent to subtracting ``sub.mean`` first
-    and then centering the reduced rows.
+    Streams each layer of the layer-major spool once in bounded row chunks
+    (:class:`StoreRows`) through drowse-core's ``fit::tube::reduced_covariances``,
+    which centers each row on ``sub.mean`` before projecting (stable at the
+    large common-mode offsets residual streams carry) and segments the reduced
+    rows by the store's contiguous node boundaries (``N − 1`` denominator;
+    zeros for a single-sample node).  Returns ``[node][layer] -> (R, R)``.
     """
-    if row_chunk <= 0:
-        raise ValueError("row_chunk must be > 0")
+    source = StoreRows(store, row_chunk=row_chunk)
     if not set(layer_subs) <= set(store.layer_indices):
         raise ValueError(
             "activation-row store must cover every fitted subspace layer"
         )
-
-    n_nodes = len(store.node_sizes)
-    out: list[dict[int, torch.Tensor]] = [dict() for _ in range(n_nodes)]
-    boundaries = [
-        (offset, offset + size)
-        for offset, size in zip(store.offsets, store.node_sizes, strict=True)
-    ]
-    for idx, sub in layer_subs.items():
-        read_t = sub.read.to(device="cpu", dtype=torch.float32).transpose(0, 1)
-        rank = sub.rank
-        rows = store.flat_rows(idx)
-        reduced_rows = torch.empty(store.total_rows, rank, dtype=torch.float32)
-        mean = sub.mean.to(device="cpu", dtype=torch.float32)
-        centered_buffer = torch.empty(
-            min(row_chunk, store.total_rows), rows.shape[1], dtype=torch.float32,
-        )
-        for start in range(0, store.total_rows, row_chunk):
-            end = min(start + row_chunk, store.total_rows)
-            centered = centered_buffer[:end - start]
-            # Center before projection for numerical stability at the large
-            # common-mode offsets residual streams can carry. ``out=`` keeps
-            # the operation bounded and out-of-place even when the source row
-            # store is already fp32 (where ``.to(float32)`` would alias it).
-            torch.sub(rows[start:end], mean, out=centered)
-            reduced_rows[start:end] = centered @ read_t
-
-        for k, (start, end) in enumerate(boundaries):
-            size = end - start
-            if size <= 1:
-                cov = torch.zeros(rank, rank, dtype=torch.float32)
-            else:
-                node_reduced = reduced_rows[start:end]
-                centered = node_reduced - node_reduced.mean(dim=0, keepdim=True)
-                cov = centered.transpose(0, 1) @ centered / float(size - 1)
-            out[k][idx] = cov
+    covs = _core.reduced_covariances(
+        {int(idx): subspace_to_core(sub) for idx, sub in layer_subs.items()},
+        source,
+    )
+    out: list[dict[int, torch.Tensor]] = [dict() for _ in store.node_sizes]
+    for idx, stack in covs.items():
+        for k, cov in enumerate(t32(stack)):
+            out[k][int(idx)] = cov
     return out
 
 
-__all__ = ["compute_manifold_node_stats", "compute_store_reduced_covariances"]
+__all__ = ["StoreRows", "compute_manifold_node_stats", "compute_store_reduced_covariances"]

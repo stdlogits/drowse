@@ -117,6 +117,5 @@ def isotropic_whitener(
     # λ=1 leaves apply_inv(v)=v.  This fixture is for geometry tests; synthetic
     # covariance behavior is covered by ``synthetic_whitener`` above.
     centered = {L: torch.zeros(1, dim, dtype=torch.float32) for L in layers}
-    small_inv = {L: torch.ones(1, 1, dtype=torch.float32) for L in layers}
     ridge = {L: 1.0 for L in layers}
-    return LayerWhitener(centered, small_inv, ridge, means)
+    return LayerWhitener.from_factors(centered, ridge, means)

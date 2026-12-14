@@ -33,13 +33,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Protocol
 
+import numpy as np
 import torch
 
+from drowse import _core, _shadow
 from drowse.events import EventBus, ManifoldExtracted
 from drowse.fit import capture as _capture
 from drowse.fit.capture_cache import CaptureCache
 from drowse.geometry.manifold import MANIFOLD_FIT_POLICY_VERSION
-from drowse.geometry.topology import PcaDiagnostics, SpectralDiagnostics
 from drowse.model.fingerprint import loaded_model_fingerprint
 from drowse.model.layers import format_layer_indices, resolve_model_layers
 from drowse.sae.backend import SaeBackend
@@ -52,7 +53,7 @@ from drowse.fit.publish import (
     publish_fit_if_current,
     take_authoring_snapshot,
 )
-from drowse.errors import ManifoldSpecError, RequestError
+from drowse.errors import RequestError
 
 if TYPE_CHECKING:
     from drowse.geometry.manifold import Manifold
@@ -361,379 +362,151 @@ def prepare_manifold_capture_identity(
     )
 
 
-def _diagnostics_to_dict(
-    diag: PcaDiagnostics | SpectralDiagnostics,
-) -> dict[str, Any]:
-    """Exhaustively serialize the current diagnostics tagged union."""
-    if isinstance(diag, PcaDiagnostics):
+def _diagnostics_to_dict(diag: Mapping[str, Any]) -> dict[str, Any]:
+    """Serialize drowse-core's coordinate diagnostics for the sidecar."""
+    if diag["kind"] == "pca":
         return {
-            "per_component_variance": [
-                float(x) for x in diag.per_component_variance.tolist()
-            ],
-            "cumulative_variance": [
-                float(x) for x in diag.cumulative_variance.tolist()
-            ],
-            "picked_k": int(diag.picked_k),
-            "threshold": float(diag.threshold),
+            "per_component_variance": [float(x) for x in diag["per_component_variance"]],
+            "cumulative_variance": [float(x) for x in diag["cumulative_variance"]],
+            "picked_k": int(diag["picked_k"]),
+            "threshold": float(diag["threshold"]),
         }
     out: dict[str, Any] = {
-        "eigenvalues": [float(x) for x in diag.eigenvalues.tolist()],
-        "picked_k": int(diag.picked_k),
-        "gap_index": int(diag.gap_index),
-        "gap_magnitude": float(diag.gap_magnitude),
-        "bandwidth": float(diag.bandwidth),
-        "k_nn": int(diag.k_nn),
-        "component_count": int(diag.component_count),
-        "heuristic_k": int(diag.heuristic_k),
-        "pinned": bool(diag.pinned),
+        "eigenvalues": [float(x) for x in diag["eigenvalues"]],
+        "picked_k": int(diag["picked_k"]),
+        # ``gap_index`` aliases ``picked_k`` for inspector call sites that
+        # pre-date the rename; a disconnected graph raises, so one component.
+        "gap_index": int(diag["picked_k"]),
+        "gap_magnitude": float(diag["gap_magnitude"]),
+        "bandwidth": float(diag["bandwidth"]),
+        "k_nn": int(diag["k_nn"]),
+        "component_count": 1,
+        "heuristic_k": int(diag["heuristic_k"]),
+        "pinned": bool(diag["pinned"]),
     }
-    if diag.min_dim is not None:
-        out["min_dim"] = int(diag.min_dim)
+    if diag["min_dim"] is not None:
+        out["min_dim"] = int(diag["min_dim"])
     return out
 
 
-
 @dataclass(frozen=True)
-class _WhitenedNodeGeometry:
-    """Per-layer whitened between-node geometry over the pooled centroids.
+class _GeometryPlan:
+    """What a fit asks drowse-core's geometry stage for, before any layer runs.
 
-    ``rows`` is ``Σ_L⁻¹ X̃_L`` and ``grams`` the symmetrized
-    ``G_L = X̃_L Σ_L⁻¹ X̃_Lᵀ`` of the node-mean-centered centroids, computed
-    once here because four later stages want them: discover coordinate
-    derivation and topology scoring (whose consensus Gram is the mean of
-    ``grams``), the Fisher basis in the per-layer fit, and the neutral-layout
-    anchoring.
-
-    ``node_spread`` is ``tr(G_L) = Σ_k ‖x̃_k‖²_M`` — the total whitened node
-    spread at layer L in background-σ² units, comparable across layers.  It is
-    a *diagnostic* layer profile (where does this concept live?), distinct from
-    the apply-time ``mahalanobis_share``, which restricts the same idea to the
-    steerable subspace: a layer with large ``tr(G_L)`` but a small share is one
-    whose fitted subspace is dropping concept signal.
+    ``fit_mode`` on disk is a *request*: ``authored`` supplies its own domain
+    and coords, ``pca``/``spectral`` derive coords from the consensus Gram,
+    and ``auto`` defers the flat-vs-curved-vs-periodic choice to topology
+    selection.  ``knobs`` are the mode's request fields for
+    ``_core.fit_geometry``; ``hyperparams`` the sanitized set the sidecar
+    records (discover fills in the resolved spectral defaults afterwards).
     """
 
-    rows: dict[int, torch.Tensor]
-    grams: dict[int, torch.Tensor]
-    centroid_means: dict[int, torch.Tensor]
-    node_spread: dict[int, float]
+    knobs: dict[str, Any]
+    hyperparams: dict[str, Any]
 
 
-def _whitened_node_geometry(
-    stacks: Mapping[int, torch.Tensor],
-    fit_layers: Sequence[int],
-    *,
-    whitener: Any,
-) -> _WhitenedNodeGeometry:
-    """Whiten each layer's ``(K, D)`` centroid stack; see the dataclass."""
-    rows: dict[int, torch.Tensor] = {}
-    grams: dict[int, torch.Tensor] = {}
-    centroid_means: dict[int, torch.Tensor] = {}
+def _geometry_plan(mf: Any) -> _GeometryPlan:
+    """Sanitize a folder's fit request into drowse-core's knobs.
 
-    def _one(idx: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        # Keep the full K×D temporaries in a short-lived frame; otherwise the
-        # final loop iteration remains bound after the roster clears.
-        raw = stacks[idx].to(torch.float32)
-        centroid_mean = raw.mean(dim=0, keepdim=True)
-        xc = raw - centroid_mean
-        sinv_xc = whitener.apply_inv(idx, xc).to(torch.float32)
-        gram = xc @ sinv_xc.transpose(0, 1)
-        return sinv_xc, 0.5 * (gram + gram.transpose(0, 1)), centroid_mean
-
-    for idx in fit_layers:
-        rows[idx], grams[idx], centroid_means[idx] = _one(idx)
-    return _WhitenedNodeGeometry(
-        rows=rows,
-        grams=grams,
-        centroid_means=centroid_means,
-        node_spread={
-            idx: float(grams[idx].diagonal().sum()) for idx in fit_layers
-        },
-    )
-
-
-@dataclass(frozen=True)
-class _ResolvedGeometry:
-    """The geometry a fit runs on, resolved before any layer is fit.
-
-    ``fit_mode`` on disk is a *request*; this is the answer.  ``authored``
-    supplies its own domain and coords, ``pca``/``spectral`` derive coords from
-    the consensus Gram, and ``auto`` defers the whole
-    flat-vs-curved-vs-periodic choice to ``select_topology``.  All three
-    converge on the same things the per-layer fit needs: a domain, the shared
-    node layout, its embedding, the resolved mode to branch on, the sidecar
-    ``method``, and the discover provenance block — plus the curved-only knobs
-    and, for ``auto``, the winner's precomputed artifacts.
+    ``max_subspace_dim`` caps the per-layer PCA subspace of a **curved**
+    discover fit (default 64); a flat fit's subspace is exactly its k-dim
+    layout span, so it is not a ``pca`` hyperparam.  ``smoothing`` is the
+    curved surface's penalized-RBF λ selection: ``spectral`` defaults to GCV
+    (``"auto"``), the flat path has no RBF to smooth, and authored fits
+    interpolate exactly (node = exact steering target).  Stale on-disk keys
+    a mode does not consume are rejected by ``sanitize_hyperparams``.
     """
-
-    domain: Any
-    node_coords: torch.Tensor
-    node_params: torch.Tensor
-    #: What the per-layer fit branches on: ``mf.fit_mode`` verbatim for
-    #: authored/pca/spectral, and what ``select_topology`` picked for ``auto``.
-    effective_fit_mode: str
-    method: str
-    discover_metadata: dict[str, Any]
-    #: Penalized-RBF λ selection for the curved surface.  ``None`` ⇒ exact
-    #: interpolation — the authored contract (node = exact steering target) and
-    #: the flat ``pca`` path, which has no RBF at all.
-    curved_smoothing: float | str | None
-    #: Curved-only per-layer PCA width cap.  A flat fit's subspace *is* its
-    #: k-dim layout span, so the affine branch hard-sets ``n_components`` and
-    #: ignores any override.
-    max_subspace_dim_override: int | None
-    #: ``auto``-only: the winner's already-factorized RBF plan and Fisher
-    #: bases, carried out of topology scoring so the final layer fit doesn't
-    #: repeat the layout QR/eigh/LU.
-    rbf_plan: Any = None
-    fisher_bases: dict[int, tuple[torch.Tensor, torch.Tensor]] = field(
-        default_factory=dict,
-    )
-
-
-def _resolve_fit_geometry(
-    mf: Any,
-    *,
-    K: int,
-    fit_layers: Sequence[int],
-    stacks: Mapping[int, torch.Tensor],
-    layer_grams: Mapping[int, torch.Tensor],
-    whitened_rows: dict[int, torch.Tensor],
-    whitener: Any,
-    sae_backend: "SaeBackend | None",
-    progress: Callable[[str], None],
-) -> _ResolvedGeometry:
-    """Resolve the fit's geometry — the one step that differs by ``fit_mode``.
-
-    Pure computation over the pooled centroid stacks: no locks, no IO, no
-    publication.  Raises ``ValueError`` when the resolved intrinsic dim needs
-    more nodes than the corpus carries (``k + 1`` to span a flat affine
-    subspace, ``min_nodes(k) = 2k+1`` for a curved RBF surface).
-    """
-    from drowse.geometry.domains import CustomDomain, domain_from_spec
+    from drowse.geometry.domains import domain_from_spec
     from drowse.geometry.subspace import DEFAULT_N_COMPONENTS
-    from drowse.geometry.topology import discover_coords, select_topology
-    from drowse.store.manifold_schema import min_nodes, sanitize_hyperparams
+    from drowse.store.manifold_schema import sanitize_hyperparams
 
-    discover_metadata: dict[str, Any] = {}
-    # ``max_subspace_dim`` caps the per-layer PCA subspace in the
-    # **curved** fit (``fit_curved_subspace``; default
-    # :data:`DEFAULT_N_COMPONENTS` = 64).  Smaller values constrain the
-    # dim count that ``subspace_inject`` displaces at steer time — finer-
-    # grained steering control at the cost of representing less per-layer
-    # activation variance.  It is a *curved-only* knob: a flat (``pca``)
-    # fit's per-layer subspace is exactly its k-dim layout span (the
-    # affine span *is* the layout), so ``max_subspace_dim`` is not a
-    # ``pca`` hyperparam — the affine branch hard-sets ``n_components`` to
-    # the derived intrinsic dim and ignores any override.  Authored
-    # manifolds don't currently route hyperparams so they inherit 64.
-    max_subspace_dim_override: int | None = None
-    # ``smoothing`` (curved discover only): penalized-RBF λ selection for
-    # the per-layer surface.  ``None`` ⇒ exact interpolation — the authored
-    # contract (node = exact steering target) and the flat ``pca`` path
-    # (no RBF).  A curved ``spectral`` discover fit defaults to GCV
-    # (``"auto"``), trading exactness for a surface that doesn't chase
-    # noise in the per-node centroids.
-    curved_smoothing: float | str | None = None
-
-    # ``effective_fit_mode`` is the *resolved* geometry the per-layer fit
-    # branches on: it equals ``mf.fit_mode`` for authored / pca / spectral,
-    # and the topology ``select_topology`` picks for ``fit_mode="auto"``.
-    effective_fit_mode = mf.fit_mode
-    auto_rbf_plan = None
-    auto_fisher_bases: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
     if mf.fit_mode == "authored":
-        domain = domain_from_spec(mf.domain)
-        node_coords = torch.tensor(mf.node_coords, dtype=torch.float32)
-        node_params = domain.embed(node_coords)
-        method = "manifold_sae" if sae_backend is not None else "manifold_pca"
-    elif mf.fit_mode == "auto":
-        # Auto: pick the discover geometry per-model — flat (pca) vs curved
-        # (spectral) by GCV, plus periodic (BoxDomain) axes via persistent
-        # homology.  ``select_topology`` returns the resolved fit_mode +
-        # coords + domain; the per-layer fit below runs unchanged on the
-        # resolved mode.  Sphere is authored-only (not an auto candidate).
+        return _GeometryPlan(
+            knobs={
+                "mode": "authored",
+                "domain": domain_from_spec(mf.domain).to_spec(),
+                "node_coords": np.asarray(mf.node_coords, dtype=np.float32),
+            },
+            hyperparams={},
+        )
+    if mf.fit_mode == "auto":
         st_hyper = sanitize_hyperparams("auto", dict(mf.hyperparams))
-        consensus_gram = torch.stack(
-            [layer_grams[idx] for idx in fit_layers]
-        ).mean(dim=0)
-        progress(
-            f"Selecting topology across {len(fit_layers)} layers "
-            f"({K} centroids)..."
+        return _GeometryPlan(
+            knobs={
+                "mode": "auto",
+                "max_dim": int(st_hyper.get("max_dim", 8)),
+                "smoothing": st_hyper.get("smoothing", "auto"),
+                "persistence_frac": float(st_hyper.get("persistence_frac", 0.5)),
+                "score_dim": int(st_hyper.get("max_subspace_dim", DEFAULT_N_COMPONENTS)),
+            },
+            hyperparams=dict(st_hyper),
         )
-        choice = select_topology(
-            {idx: stacks[idx] for idx in fit_layers},
-            {idx: layer_grams[idx] for idx in fit_layers},
-            consensus_gram,
-            whitener=whitener,
-            whitened_rows=whitened_rows,
-            max_dim=int(st_hyper.get("max_dim", 8)),
-            smoothing=st_hyper.get("smoothing", "auto"),
-            persistence_frac=float(st_hyper.get("persistence_frac", 0.5)),
-            score_dim=int(
-                st_hyper.get("max_subspace_dim", DEFAULT_N_COMPONENTS)
-            ),
-        )
-        effective_fit_mode = choice.fit_mode
-        auto_rbf_plan = choice.rbf_plan
-        auto_fisher_bases = choice.fisher_bases
-        domain = choice.domain
-        node_coords = choice.coords
-        node_params = domain.embed(node_coords)
-        k = int(node_coords.shape[1])
-        floor = (k + 1) if effective_fit_mode == "pca" else min_nodes(k)
-        if floor > K:
-            raise ManifoldSpecError(
-                f"auto manifold {mf.name!r}: resolved topology "
-                f"{choice.winner_name!r} (k={k}) needs >= {floor} nodes, "
-                f"got K={K}"
-            )
-        if effective_fit_mode == "spectral":
-            curved_smoothing = st_hyper.get("smoothing", "auto")
-        method = (
-            "manifold_discover_sae" if sae_backend is not None
-            else "manifold_discover_auto"
-        )
-        discover_metadata = {
-            "fit_mode": "auto",
-            "resolved_fit_mode": effective_fit_mode,
-            "hyperparams": dict(st_hyper),
-            "topology_winner": choice.winner_name,
-            "topology_candidates": [
-                {
-                    "name": c.name,
-                    "fit_mode": c.fit_mode,
-                    "intrinsic_dim": c.intrinsic_dim,
-                    "score": (c.score if math.isfinite(c.score) else None),
-                    "viable": c.viable,
-                    "reason": c.reason,
-                }
-                for c in choice.candidates
-            ],
-        }
-        # Emit the winner's coordinate diagnostics (pca per-component
-        # variance / spectral eigenvalues) so the inspector renders the
-        # same bars a pinned pca/spectral fit does — the auto resolution
-        # otherwise leaves the panel blank.
-        if choice.diagnostics is not None:
-            discover_metadata["diagnostics"] = _diagnostics_to_dict(
-                choice.diagnostics
-            )
+    hyperparams = sanitize_hyperparams(mf.fit_mode, dict(mf.hyperparams))
+    knobs: dict[str, Any] = {"mode": mf.fit_mode, **hyperparams}
+    resolved = dict(hyperparams)
+    if mf.fit_mode == "spectral":
+        smoothing = hyperparams.get("smoothing", "auto")
+        knobs["smoothing"] = smoothing
+        resolved["smoothing"] = smoothing
     else:
-        # Discover: derive coords from the per-node centroids, layer-
-        # agnostically — there is no reference layer.  The same coords feed
-        # the per-layer RBF as the manifold's intrinsic coordinates —
-        # wrapped in a ``CustomDomain(k)`` with identity embed so the
-        # existing fit machinery handles them unchanged.
-        # Sanitize against the per-mode whitelist (single source of truth
-        # in ``store.manifold_schema``) so a stale on-disk ``manifold.json`` carrying
-        # a since-removed key (e.g. the old ``anchor_origin``) can't reach
-        # ``discover_coords`` as an unexpected kwarg.  Author/CLI paths
-        # already sanitize; this guards legacy + hand-edited folders.
-        hyperparams = sanitize_hyperparams(mf.fit_mode, dict(mf.hyperparams))
-        # ``max_subspace_dim`` is consumed by the curved per-layer fit,
-        # not by ``discover_coords`` — pop it before the discover call so
-        # the dispatcher doesn't get an unexpected kwarg.  (Sanitized out
-        # of ``pca`` folders above; the affine branch ignores it regardless
-        # — see the affine fit below.)
-        if "max_subspace_dim" in hyperparams:
-            max_subspace_dim_override = int(hyperparams.pop("max_subspace_dim"))
-        # ``smoothing`` is consumed by the penalized curved fit
-        # (``fit_curved_subspace`` → ``RbfFitPlan.fit``), not by
-        # ``discover_coords`` — pop it before the dispatch so it isn't an
-        # unexpected kwarg.  Only the curved (``spectral``) path has an RBF
-        # surface to smooth; the flat (``pca``) path's affine span has no
-        # interpolant, so smoothing never applies there.
-        if mf.fit_mode == "spectral":
-            curved_smoothing = hyperparams.pop("smoothing", "auto")
-        else:
-            hyperparams.pop("smoothing", None)
-        # Consensus Gram: the mean over every fit layer of that layer's
-        # whitened, node-mean-centered (K, K) Gram ``X̃_L Σ_L⁻¹ X̃_Lᵀ``
-        # (the ``layer_grams`` already computed for the spread profile).
-        # Whitening puts each layer in common (background-σ) units, so the
-        # raw average is **signal-weighted** — a layer where the nodes
-        # aren't separated contributes a near-zero Gram and drops out, while
-        # a layer where the concept is strongly represented dominates.  PCA
-        # eigendecomposes this Gram; spectral reads its pairwise distances.
-        # The (K, K) Gram is the layer-invariant object, so this is exactly
-        # the single-reference-layer derivation generalized to the whole
-        # stack — ``%`` positions and node labels live in one coordinate
-        # system distilled from all layers, wherever the concept's signal
-        # happens to concentrate.
-        progress(
-            f"Deriving {mf.fit_mode} coords across {len(fit_layers)} "
-            f"layers ({K} centroids)..."
-        )
-        consensus_gram = torch.stack(
-            [layer_grams[idx] for idx in fit_layers]
-        ).mean(dim=0)
-        derived_coords, diagnostics = discover_coords(
-            consensus_gram, method=mf.fit_mode, **hyperparams,
-        )
-        k = derived_coords.shape[1]
-        # Node-count floor.  The curved (spectral) path fits an RBF
-        # surface and needs the poisedness floor ``min_nodes(k) = 2k+1``.
-        # The flat (``pca``) path fits an *affine* subspace with no RBF —
-        # it only needs ``k+1`` affinely-independent centroids to span a
-        # k-dim subspace, so a rank-1 (k=1) fit is valid at K=2: that is a
-        # difference-of-means steering vector (ARCHITECTURE §3.1/§5.3, "a
-        # vector = a 2-node fit_mode=pca folder").
-        if mf.fit_mode == "pca":
-            floor = k + 1
-            floor_reason = "to span the affine subspace"
-        else:
-            floor = min_nodes(k)
-            floor_reason = "for the RBF fit"
-        if floor > K:
-            raise ManifoldSpecError(
-                f"discover manifold {mf.name!r}: picked k={k} needs "
-                f">= {floor} nodes {floor_reason}, got K={K}"
-            )
-        # The derived coords come out PCA-mean-centered (origin = the node
-        # centroid).  The per-layer fit below neutral-anchors each layer's
-        # *real* reduced frame (coord 0 = neutral), and the shared display
-        # layout is re-anchored on neutral in step 4a after the fit, so the
-        # display/`%`-authoring origin matches the steer origin.
-        domain = CustomDomain(k)
-        node_coords = derived_coords
-        node_params = derived_coords  # identity embedding
-        method = (
-            "manifold_discover_sae" if sae_backend is not None
-            else f"manifold_discover_{mf.fit_mode}"
-        )
-        # Record what we ran with — fit_mode + hyperparams (with
-        # any derived defaults filled in, e.g. spectral's resolved
-        # ``k_nn``/``bandwidth``) + the diagnostics for the sidecar
-        # and the inspector surfaces.
-        resolved_hyperparams = dict(hyperparams)
-        if max_subspace_dim_override is not None:
-            resolved_hyperparams["max_subspace_dim"] = max_subspace_dim_override
-        if curved_smoothing is not None:
-            resolved_hyperparams["smoothing"] = curved_smoothing
-        if isinstance(diagnostics, SpectralDiagnostics):
-            resolved_hyperparams["k_nn"] = int(diagnostics.k_nn)
-            resolved_hyperparams["bandwidth"] = float(
-                diagnostics.bandwidth,
-            )
-        discover_metadata = {
-            "fit_mode": mf.fit_mode,
-            "hyperparams": resolved_hyperparams,
-            "diagnostics": _diagnostics_to_dict(diagnostics),
-        }
+        knobs.pop("smoothing", None)
+        resolved.pop("smoothing", None)
+    return _GeometryPlan(knobs=knobs, hyperparams=resolved)
 
-    return _ResolvedGeometry(
-        domain=domain,
-        node_coords=node_coords,
-        node_params=node_params,
-        effective_fit_mode=effective_fit_mode,
-        method=method,
-        discover_metadata=discover_metadata,
-        curved_smoothing=curved_smoothing,
-        max_subspace_dim_override=max_subspace_dim_override,
-        rbf_plan=auto_rbf_plan,
-        fisher_bases=auto_fisher_bases,
-    )
 
+def _fit_method(fit_mode: str, sae: bool) -> str:
+    """The sidecar ``method`` for a node fit."""
+    if fit_mode == "authored":
+        return "manifold_sae" if sae else "manifold_pca"
+    if sae:
+        return "manifold_discover_sae"
+    return f"manifold_discover_{fit_mode}"
+
+
+class _SigmaRows:
+    """The σ-field's row source for drowse-core: the retained activation rows.
+
+    ``prepare`` recaptures any curved layer the capture did not retain (and
+    persists new rows); ``finish`` releases the spool once the covariances
+    are taken.
+    """
+
+    def __init__(
+        self,
+        pipeline: "ManifoldExtractionPipeline",
+        inputs: "FitInputs",
+        captured: "_Captured",
+        progress: Callable[[str], None],
+        *,
+        shadow: Any = None,
+    ) -> None:
+        self._pipeline = pipeline
+        self._inputs = inputs
+        self._captured = captured
+        self._progress = progress
+        self._source: Any = None
+        self._shadow = shadow
+
+    def prepare(self, layers: list[int]) -> None:
+        from drowse.fit.node_stats import StoreRows
+
+        store = self._pipeline._curved_rows(
+            self._inputs, self._captured, sorted(layers), self._progress,
+        )
+        self._source = StoreRows(store)
+
+    @property
+    def node_sizes(self) -> list[int]:
+        return self._source.node_sizes
+
+    def stream(self, layer: int) -> Any:
+        return self._source.stream(layer)
+
+    def finish(self) -> None:
+        if self._shadow is not None and self._source is not None:
+            self._shadow.on_rows(self._source.store)
+        self._source = None
+        self._captured.close()
 
 
 @dataclass(frozen=True)
@@ -1278,371 +1051,148 @@ class ManifoldExtractionPipeline:
         dls: bool,
         progress: Callable[[str], None],
     ) -> tuple["Manifold", dict[str, Any]]:
-        if inputs.manifold.fit_mode == "pca" and len(inputs.identity.node_groups) == 1:
-            return self._fit_monopolar(inputs, captured, fit_layers, progress)
-        return self._fit_nodes(
-            inputs, captured, fit_layers, dls=dls, progress=progress,
-        )
+        """Run drowse-core's geometry stage over the pooled centroids.
 
-    def _fit_monopolar(
-        self,
-        inputs: FitInputs,
-        captured: _Captured,
-        fit_layers: list[int],
-        progress: Callable[[str], None],
-    ) -> tuple["Manifold", dict[str, Any]]:
-        """A 1-node ``pca`` folder: the concept against the neutral baseline.
-
-        With no second pole to span an affine subspace, the steering direction
-        is the concept centroid's displacement from the model's neutral mean ν,
-        folded into a 1-node neutral-anchored ray — no discover coords, no
-        DLS, no synthetic second node.  ``concept − ν`` cancels common-mode
-        like DiM, so the raw δ̂ basis is appropriate.
+        A 1-node ``pca`` folder is the concept against the neutral baseline
+        (``concept − ν`` folded into a one-pole ray: no discover coords, no
+        DLS).  K ≥ 2 nodes run whitened geometry → topology → per-layer
+        subspaces (flat: whitened/Fisher affine + DLS + a neutral-centered
+        layout; curved: a neutral-anchored RBF surface, its σ-field over the
+        retained rows for raw fits, and the neutral origin).  Python keeps
+        the SAE round trip, the row recapture, and the sidecar provenance.
         """
-        from drowse.geometry.fold import fold_directions_to_subspace
-
-        mf = inputs.manifold
-        backend = inputs.sae_backend
-        means = self._handle.layer_means
-        label = inputs.identity.node_groups[0][0]
-        stacks = captured.take_stacks()
-        directions: dict[int, torch.Tensor] = {}
-        for idx in fit_layers:
-            concept = stacks.pop(idx)
-            if backend is not None:
-                concept = _sae_reconstruct(backend, idx, concept, self._handle.device)
-            directions[idx] = (
-                concept.reshape(-1) - means[idx].to(torch.float32).reshape(-1)
-            )
-        progress(
-            f"Folding monopolar '{label}' − neutral across "
-            f"{len(directions)} layers..."
-        )
-        manifold = fold_directions_to_subspace(
-            mf.name, directions, means, whitener=self._handle.whitener,
-            label=label, feature_space=inputs.feature_space,
-        )
-        # The fold primitive is role-agnostic; carry role/kind so steer-time
-        # role substitution (``nearest_node_role``) and provenance work.
-        manifold.node_roles = list(inputs.identity.node_roles)
-        manifold.node_kinds = list(inputs.identity.node_kinds)
-        metadata = inputs.base_metadata(
-            method=(
-                "manifold_monopolar_sae" if backend is not None
-                else "manifold_monopolar"
-            ),
-            fitted_layers=list(fit_layers),
-        )
-        metadata.update({
-            "fit_mode": mf.fit_mode,
-            "hyperparams": dict(mf.hyperparams),
-            "diagnostics": {},
-        })
-        return manifold, metadata
-
-    def _fit_nodes(
-        self,
-        inputs: FitInputs,
-        captured: _Captured,
-        fit_layers: list[int],
-        *,
-        dls: bool,
-        progress: Callable[[str], None],
-    ) -> tuple["Manifold", dict[str, Any]]:
-        """K ≥ 2 nodes: whitened geometry → topology → per-layer subspaces."""
-        from drowse.geometry.manifold import Manifold
+        from drowse.geometry.coreconv import manifold_from_core, np32
 
         mf = inputs.manifold
         handle = self._handle
-        whitener = handle.whitener
         backend = inputs.sae_backend
-        n_nodes = len(inputs.identity.node_groups)
+        identity = inputs.identity
+        n_nodes = len(identity.node_groups)
+        monopolar = mf.fit_mode == "pca" and n_nodes == 1
+        plan = _geometry_plan(mf)
 
         # Per-layer (K, D) fp32 centroid stacks, SAE-reconstructed when a
         # backend is set — one layer at a time, so no raw roster outlives its
-        # decoded replacement.
+        # decoded replacement.  drowse-core takes the request's stacks and
+        # releases them before the row pass; no alias stays here.
         stacks = captured.take_stacks()
-        if backend is not None:
-            for idx in fit_layers:
-                stacks[idx] = _sae_reconstruct(
-                    backend, idx, stacks.pop(idx), handle.device,
-                )
-        # Whitened between-node geometry, computed once and shared by
-        # discovery, topology scoring, the Fisher basis, and the neutral layout.
-        whitened = _whitened_node_geometry(stacks, fit_layers, whitener=whitener)
-        geometry = _resolve_fit_geometry(
-            mf,
-            K=n_nodes,
-            fit_layers=fit_layers,
-            stacks=stacks,
-            layer_grams=whitened.grams,
-            whitened_rows=whitened.rows,
-            whitener=whitener,
-            sae_backend=backend,
-            progress=progress,
+        core_stacks: dict[int, Any] = {}
+        shadow_stacks: dict[int, torch.Tensor] = {}
+        for idx in fit_layers:
+            stack = stacks.pop(idx)
+            if backend is not None:
+                stack = _sae_reconstruct(backend, idx, stack, handle.device)
+            core_stacks[idx] = np32(stack.reshape(n_nodes, -1))
+            if _shadow.ENABLED:
+                shadow_stacks[idx] = stack.reshape(n_nodes, -1).float().clone()
+            del stack
+        stacks.clear()
+        shadow = _shadow.pipeline(
+            mf, shadow_stacks, fit_layers, handle, dls=dls, node_count=n_nodes,
+            sae=backend is not None, monopolar=monopolar,
+        ) if _shadow.ENABLED else None
+        shadow_stacks.clear()
+        request: dict[str, Any] = {
+            **plan.knobs,
+            "name": mf.name,
+            "stacks": core_stacks,
+            "layer_means": {
+                idx: np32(handle.layer_means[idx].reshape(-1)) for idx in fit_layers
+            },
+            "dls": dls,
+            "node_labels": [label for label, _ in identity.node_groups],
+            "node_roles": list(identity.node_roles),
+            "node_kinds": list(identity.node_kinds),
+            "feature_space": inputs.feature_space,
+        }
+        del core_stacks
+        rows = (
+            _SigmaRows(self, inputs, captured, progress, shadow=shadow)
+            if backend is None and not monopolar else None
         )
-        node_coords = geometry.node_coords
-        progress(f"Fitting RBF interpolant across {len(fit_layers)} layers...")
-        rbf_smoothing: dict[int, dict[str, float]] = {}
-        rbf_plan: Any = None
-        if geometry.effective_fit_mode == "pca":
-            layer_subs, shares = self._fit_affine_layers(
-                stacks, whitened, geometry, fit_layers, dls=dls,
+        try:
+            out = _core.fit_geometry(
+                request, handle.whitener.core, rows=rows, progress=progress,
             )
-            note = dls_fit_note(mf.name, fit_layers, layer_subs) if dls else None
+        except Exception as error:
+            if shadow is not None:
+                shadow.failed(error)
+            raise
+        manifold = manifold_from_core(out["manifold"])
+        if shadow is not None:
+            shadow.after(manifold, out)
+
+        if monopolar:
+            metadata = inputs.base_metadata(
+                method=(
+                    "manifold_monopolar_sae" if backend is not None
+                    else "manifold_monopolar"
+                ),
+                fitted_layers=list(fit_layers),
+            )
+            metadata.update({
+                "fit_mode": mf.fit_mode,
+                "hyperparams": dict(mf.hyperparams),
+                "diagnostics": {},
+            })
+            return manifold, metadata
+
+        effective = out["effective_fit_mode"]
+        if effective == "pca" and dls:
+            note = dls_fit_note(mf.name, fit_layers, manifold.layers)
             if note is not None:
                 progress(note)
-            node_coords = _neutral_centered_layout(
-                node_coords, whitened, handle.layer_means, fit_layers,
-            )
-        else:
-            layer_subs, shares, rbf_smoothing, rbf_plan = self._fit_curved_layers(
-                stacks, whitened, geometry, fit_layers,
-            )
-        # The K×D×L centroid rosters and their whitened siblings have no
-        # consumer past this point; release them before the row pass.
-        geometry.fisher_bases.clear()
-        stacks.clear()
-        whitened.rows.clear()
-        whitened.grams.clear()
-        whitened.centroid_means.clear()
-
-        sigma_field: dict[int, dict[str, float]] = {}
-        origin: dict[int, torch.Tensor] = {}
-        if geometry.effective_fit_mode != "pca":
-            if backend is None and layer_subs:
-                sigma_field = self._fit_sigma(
-                    inputs, captured, layer_subs, geometry, node_coords,
-                    rbf_plan, progress,
-                )
-            origin = _neutral_origin(
-                layer_subs, geometry.domain, node_coords, handle.layer_means,
-            )
-
-        manifold = Manifold(
-            name=mf.name,
-            domain=geometry.domain,
-            node_labels=[label for label, _ in inputs.identity.node_groups],
-            node_coords=node_coords,
-            layers=layer_subs,
-            feature_space=inputs.feature_space,
-            node_roles=list(inputs.identity.node_roles),
-            node_kinds=list(inputs.identity.node_kinds),
-            mahalanobis_share=shares,
-            origin=origin,
-        )
         # ``save_manifold`` derives ``fitted_layers`` from the tensor roster;
         # ``node_spread_per_layer`` keeps the complete evaluated roster, so
         # DLS-pruned layers stay distinguishable from never-fitted ones.
         metadata = inputs.base_metadata(
-            method=geometry.method,
-            fitted_layers=sorted(layer_subs),
+            method=_fit_method(mf.fit_mode, backend is not None),
+            fitted_layers=sorted(manifold.layers),
         )
         # Diagnostic layer profile: the whitened between-node spread
         # ``tr(G_L)`` — surfaced by `manifold show`, consumed by nothing.
         metadata["node_spread_per_layer"] = {
-            str(idx): whitened.node_spread[idx] for idx in fit_layers
+            str(idx): float(out["node_spread"][idx]) for idx in fit_layers
         }
-        if rbf_smoothing:
+        if out["rbf_smoothing"]:
             # Penalized-RBF provenance (GCV λ + effective dof per layer).
             metadata["rbf_smoothing_per_layer"] = {
-                str(idx): info for idx, info in rbf_smoothing.items()
+                str(idx): dict(info) for idx, info in out["rbf_smoothing"].items()
             }
-        if sigma_field:
+        if out["sigma_field"]:
             # σ-field summary per layer; the σ-RBF tensors ride the safetensors.
             metadata["sigma_field_per_layer"] = {
-                str(idx): info for idx, info in sigma_field.items()
+                str(idx): dict(info) for idx, info in out["sigma_field"].items()
             }
-        metadata.update(geometry.discover_metadata)
+        diagnostics = out["diagnostics"]
+        if mf.fit_mode == "auto":
+            metadata["fit_mode"] = "auto"
+            metadata["resolved_fit_mode"] = effective
+            metadata["hyperparams"] = plan.hyperparams
+            metadata["topology_winner"] = out["topology_winner"]
+            metadata["topology_candidates"] = [
+                {
+                    "name": name,
+                    "fit_mode": fit_mode,
+                    "intrinsic_dim": int(dim),
+                    "score": float(score) if math.isfinite(score) else None,
+                    "viable": bool(viable),
+                    "reason": reason,
+                }
+                for name, fit_mode, dim, score, viable, reason in out["topology_candidates"]
+            ]
+            # The winner's coordinate diagnostics, so the inspector renders
+            # the same bars a pinned pca/spectral fit does.
+            if diagnostics is not None:
+                metadata["diagnostics"] = _diagnostics_to_dict(diagnostics)
+        elif mf.fit_mode != "authored":
+            # Record what we ran with: the hyperparams with derived defaults
+            # filled in (spectral's resolved ``k_nn`` / ``bandwidth``).
+            hyperparams = dict(plan.hyperparams)
+            if diagnostics["kind"] == "spectral":
+                hyperparams["k_nn"] = int(diagnostics["k_nn"])
+                hyperparams["bandwidth"] = float(diagnostics["bandwidth"])
+            metadata["fit_mode"] = mf.fit_mode
+            metadata["hyperparams"] = hyperparams
+            metadata["diagnostics"] = _diagnostics_to_dict(diagnostics)
         return manifold, metadata
-
-    def _fit_affine_layers(
-        self,
-        stacks: dict[int, torch.Tensor],
-        whitened: "_WhitenedNodeGeometry",
-        geometry: "_ResolvedGeometry",
-        fit_layers: list[int],
-        *,
-        dls: bool,
-    ) -> tuple[dict[int, "LayerSubspace"], dict[int, float]]:
-        """Flat fit: a whitened/Fisher rank-``k`` affine subspace per layer.
-
-        The steerable subspace is exactly the ``k``-dim layout span, so
-        ``n_components`` is the layout width (no ``max_subspace_dim`` knob);
-        the frame is neutral-anchored with real per-layer node coords.  DLS
-        then keeps each axis whose node projections straddle neutral
-        (``dls=False`` keeps every axis); a layer with no surviving axis drops.
-        """
-        from drowse.fit.capture import compute_dls_axes
-        from drowse.geometry.subspace import fit_affine_subspace, subspace_share
-
-        whitener = self._handle.whitener
-        means = self._handle.layer_means
-        width = int(geometry.node_coords.shape[1])
-        raw_fits = {}
-        for idx in fit_layers:
-            fit = fit_affine_subspace(
-                stacks[idx], neutral_mean=means[idx],
-                whitener=whitener, layer=idx,
-                whitened_gram=whitened.grams[idx],
-                whitened_rows=whitened.rows[idx],
-                orient_to=0,
-                basis_override=geometry.fisher_bases.get(idx),
-                n_components=width,
-            )
-            raw_fits[idx] = (fit.subspace, fit.mu_coords)
-        kept = compute_dls_axes(
-            {idx: stacks[idx] for idx in raw_fits},
-            {idx: sub.read for idx, (sub, _mu) in raw_fits.items()},
-            means if dls else None,
-        )
-        layer_subs: dict[int, LayerSubspace] = {}
-        shares: dict[int, float] = {}
-        for idx, (sub, mu_coords) in raw_fits.items():
-            axes = sorted(kept.get(idx, set()))
-            if not axes:
-                continue
-            if len(axes) < sub.rank:
-                sub = sub.select_axes(axes)
-                mu_coords = mu_coords[:, axes]
-            layer_subs[idx] = sub
-            # Per-layer budget = the μ-centered (anchor-independent) whitened
-            # spread: signal spread, not where neutral sits.
-            shares[idx] = subspace_share(
-                mu_coords, sub.basis, whitener=whitener, layer=idx,
-            )
-        return layer_subs, shares
-
-    def _fit_curved_layers(
-        self,
-        stacks: dict[int, torch.Tensor],
-        whitened: "_WhitenedNodeGeometry",
-        geometry: "_ResolvedGeometry",
-        fit_layers: list[int],
-    ) -> tuple[
-        dict[int, "LayerSubspace"], dict[int, float],
-        dict[int, dict[str, float]], Any,
-    ]:
-        """Curved fit: a neutral-anchored RBF surface per layer.
-
-        ``curved_smoothing`` is ``None`` for authored (exact interpolation:
-        node = steering target) and the GCV / fixed-λ selector for spectral.
-        """
-        from drowse.geometry.rbf import RbfFitPlan
-        from drowse.geometry.subspace import fit_curved_subspace, subspace_share
-
-        whitener = self._handle.whitener
-        means = self._handle.layer_means
-        plan = geometry.rbf_plan or RbfFitPlan.build(
-            geometry.node_params, smoothing=geometry.curved_smoothing,
-        )
-        extra: dict[str, Any] = {}
-        if geometry.max_subspace_dim_override is not None:
-            extra["n_components"] = geometry.max_subspace_dim_override
-        layer_subs: dict[int, LayerSubspace] = {}
-        shares: dict[int, float] = {}
-        smoothing: dict[int, dict[str, float]] = {}
-        for idx in fit_layers:
-            fit = fit_curved_subspace(
-                stacks[idx], plan,
-                whitener=whitener, layer=idx,
-                neutral_mean=means[idx],
-                whitened_gram=whitened.grams[idx],
-                whitened_rows=whitened.rows[idx],
-                smoothing=geometry.curved_smoothing,
-                basis_override=geometry.fisher_bases.get(idx),
-                **extra,
-            )
-            layer_subs[idx] = fit.subspace
-            # μ-centered share (NOT ``eval_rbf(node_params)`` — the surface is
-            # neutral-anchored, so its node values aren't μ-centered).
-            shares[idx] = subspace_share(
-                fit.mu_coords, fit.subspace.basis, whitener=whitener, layer=idx,
-            )
-            if fit.rbf is not None:
-                smoothing[idx] = fit.rbf.info()
-        return layer_subs, shares, smoothing, plan
-
-    def _fit_sigma(
-        self,
-        inputs: FitInputs,
-        captured: _Captured,
-        layer_subs: dict[int, "LayerSubspace"],
-        geometry: "_ResolvedGeometry",
-        node_coords: torch.Tensor,
-        rbf_plan: Any,
-        progress: Callable[[str], None],
-    ) -> dict[int, dict[str, float]]:
-        """The fuzzy-manifold σ-field over retained rows (curved + raw only).
-
-        Each node's within-node reduced covariance yields one off-surface σ;
-        a ``log σ`` RBF onto each ``LayerSubspace`` (mutated in place) gives
-        the surface the tube thickness soft-``onto`` steers into and the
-        monitor reads as a soft-assignment bandwidth.
-        """
-        from drowse.fit.node_stats import compute_store_reduced_covariances
-        from drowse.geometry.tube import fit_sigma_field
-
-        rows = self._curved_rows(inputs, captured, sorted(layer_subs), progress)
-        progress(
-            f"Fitting within-node σ-field across {len(layer_subs)} layers "
-            f"({len(inputs.identity.node_groups)} nodes, retained activation rows)..."
-        )
-        covariances = compute_store_reduced_covariances(rows, layer_subs)
-        captured.close()
-        return fit_sigma_field(
-            layer_subs, geometry.domain, node_coords, covariances,
-            smoothing=(
-                geometry.curved_smoothing
-                if geometry.curved_smoothing is not None else "auto"
-            ),
-            rbf_plan=rbf_plan,
-        )
-
-
-def _neutral_centered_layout(
-    node_coords: torch.Tensor,
-    whitened: "_WhitenedNodeGeometry",
-    layer_means: Mapping[int, torch.Tensor],
-    fit_layers: Sequence[int],
-) -> torch.Tensor:
-    """Re-anchor a flat fit's display layout on neutral (a pure translation).
-
-    ``discover_coords`` centers the layout on the node centroid, so a
-    coord-form ``% 0,…,0`` would mean "the average node".  Subtracting
-    neutral's landmark-MDS projection into the consensus layout — from its
-    whitened, node-mean-centered cross-Gram column
-    ``gᵢ = mean_L (ν_L − μ_L)ᵀ Σ_L⁻¹ (c_{L,i} − μ_L)`` — makes ``% 0,…,0`` read
-    as neutral and shares the geometry plot's origin.  Steering is unchanged:
-    the affine push blends per-layer neutral-anchored coords with
-    translation-invariant cardinal weights.
-    """
-    from drowse.geometry.topology import neutral_layout_coord
-
-    cross_gram = torch.stack([
-        whitened.rows[idx] @ (
-            layer_means[idx].to(torch.float32).reshape(1, -1)
-            - whitened.centroid_means[idx]
-        ).reshape(-1)
-        for idx in fit_layers
-    ]).mean(dim=0)
-    return (node_coords - neutral_layout_coord(node_coords, cross_gram)).contiguous()
-
-
-def _neutral_origin(
-    layer_subs: Mapping[int, "LayerSubspace"],
-    domain: Any,
-    node_coords: torch.Tensor,
-    layer_means: Mapping[int, torch.Tensor],
-) -> dict[int, torch.Tensor]:
-    """Per-layer foot of the neutral mean on a curved surface, authoring coords.
-
-    The cold-start foot seed.  Flat fits store none: neutral's foot on an
-    affine subspace is reduced coord 0 (the ``!`` ablation target).
-    """
-    from drowse.geometry.invert import neutral_origin
-
-    return {
-        idx: neutral_origin(sub, domain, layer_means[idx], node_coords)
-        for idx, sub in layer_subs.items()
-    }

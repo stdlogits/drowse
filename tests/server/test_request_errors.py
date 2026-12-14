@@ -182,11 +182,6 @@ def test_polled_preparation_renders_both_cases(error: Exception, status: int, te
 # The validation sites a request reaches raise the typed family
 # ---------------------------------------------------------------------------
 
-class _CoveringWhitener:
-    def covers_all(self, _layers: Any) -> bool:
-        return True
-
-
 def _parse_lens_corpus(*raw: str) -> Any:
     from drowse.lens.corpus import parse_lens_corpus
 
@@ -244,7 +239,11 @@ def _pca_coords(k: int) -> Any:
 def _project_disjoint() -> Any:
     from drowse.geometry.fold import project_profile
 
-    return project_profile({0: torch.ones(4)}, {1: torch.ones(4)}, "~", whitener=_CoveringWhitener())
+    from tests.support.whitener import isotropic_whitener
+
+    return project_profile(
+        {0: torch.ones(4)}, {1: torch.ones(4)}, "~", whitener=isotropic_whitener([0, 1], 4),
+    )
 
 
 @pytest.mark.parametrize(("call", "family", "match"), [

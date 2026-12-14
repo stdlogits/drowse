@@ -11,6 +11,10 @@ from __future__ import annotations
 
 import torch
 
+from drowse import _shadow
+
+from drowse import _core
+from drowse.geometry.coreconv import np32, subspace_to_core, t32
 from drowse.geometry.domains import ManifoldDomain
 from drowse.geometry.rbf import eval_rbf, eval_rbf_jet
 from drowse.geometry.subspace import LayerSubspace, StackedRbf
@@ -242,6 +246,7 @@ def _foot_solve(
     return pos, dist
 
 
+@_shadow.mirror("invert.neutral_origin", lambda: __import__("drowse._shadow.invert", fromlist=["x"]).neutral_origin, _shadow.cmp_values)
 def neutral_origin(
     subspace: LayerSubspace,
     domain: ManifoldDomain,
@@ -251,21 +256,20 @@ def neutral_origin(
     """A curved layer's origin: the foot of the neutral mean on its surface.
 
     Projects ``neutral_mean`` ``(D,)`` into the layer frame and inverts it onto
-    the surface; returns the ``(n,)`` fp32 CPU authoring coords that seed the
-    steering foot-follower and anchor ``along``'s translate.
+    the surface (drowse-core's ``fit::invert``, the same restarted LM solve
+    :func:`invert_parameterization` runs, in f64); returns the ``(n,)`` fp32
+    CPU authoring coords that seed the steering foot-follower and anchor
+    ``along``'s translate.
     """
-    sub = subspace.to(device=torch.device("cpu"), dtype=torch.float32)
-    mean = neutral_mean.to(device="cpu", dtype=torch.float32).reshape(-1)
-    if mean.shape != sub.mean.shape:
+    mean = neutral_mean.reshape(-1)
+    if mean.shape != subspace.mean.shape:
         raise ValueError(
             f"neutral mean has shape {tuple(mean.shape)}, expected "
-            f"{tuple(sub.mean.shape)}"
+            f"{tuple(subspace.mean.shape)}"
         )
-    query = (mean - sub.mean) @ sub.read.T
-    origin, _distance = invert_parameterization(
-        sub, domain, query, node_coords.to(device="cpu", dtype=torch.float32),
-    )
-    return origin.reshape(-1)
+    return t32(_core.neutral_origin(
+        subspace_to_core(subspace), domain.to_spec(), np32(mean), np32(node_coords),
+    ))
 
 
 __all__ = [

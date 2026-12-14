@@ -18,10 +18,12 @@ from typing import Any
 
 import torch
 
-from drowse.errors import SteeringCompositionError, WhitenerError
-from drowse.geometry.domains import CustomDomain
+from drowse import _shadow
+
+from drowse import _core
+from drowse.errors import WhitenerError
+from drowse.geometry.coreconv import manifold_from_core, np32, t32
 from drowse.geometry.manifold import Manifold
-from drowse.geometry.subspace import LayerSubspace
 
 __all__ = [
     "fold_directions_to_subspace",
@@ -31,6 +33,7 @@ __all__ = [
 ]
 
 
+@_shadow.mirror("fold.fold", lambda: __import__("drowse._shadow.fold", fromlist=["x"]).fold_directions_to_subspace, _shadow.cmp_manifold)
 def fold_directions_to_subspace(
     name: str,
     directions: dict[int, torch.Tensor],
@@ -80,56 +83,21 @@ def fold_directions_to_subspace(
             f"folding {name!r} requires a Mahalanobis whitener covering "
             f"every layer {present}"
         )
-
-    # Every fresh tensor follows the directions' device so the folded manifold
-    # is internally device-consistent.  The dispatch-time fold runs over a
-    # *loaded* manifold's directions, which may live on the model device (MPS /
-    # CUDA); a CPU-default ``node_coords`` would then mismatch the on-device
-    # ``basis`` inside ``synthesize_subspace`` (``c_i @ B_i``).  ``ν`` is moved to
-    # the same device too so the neutral-anchor projection stays co-located.
-    dev = directions[present[0]].device
-
-    layers: dict[int, LayerSubspace] = {}
-    mahalanobis_share: dict[int, float] = {}
-    for idx in present:
-        d = directions[idx].to(torch.float32).reshape(-1)
-        if float(d.norm()) <= 1e-12:
-            continue
-        sinv_d = whitener.apply_inv(idx, d).to(device=d.device, dtype=torch.float32)
-        norm_m = float((d @ sinv_d).clamp_min(0.0).sqrt())
-        if norm_m <= 1e-12:
-            continue
-        basis = (d / norm_m).reshape(1, -1)        # (1, D) Mahalanobis-unit write
-        read = (sinv_d / norm_m).reshape(1, -1)    # (1, D) its dual read
-        nu = neutral_means[idx].to(
-            device=d.device, dtype=torch.float32,
-        ).reshape(-1)
-        # Neutral-anchored: mean = P_basis(ν) (off-span part of ν dropped);
-        # the pole sits at the real coord ‖d‖_M from the origin, i.e. at ν + d.
-        mean = (nu @ read.T) @ basis
-        node_coords_L = torch.tensor([[norm_m]], dtype=torch.float32, device=d.device)
-        layers[idx] = LayerSubspace.affine(
-            mean, basis, read, node_coords=node_coords_L,
-        )
-        mahalanobis_share[idx] = norm_m
-
-    if not layers:
-        raise ValueError("cannot fold a direction profile containing only zero vectors")
-
-    # Shared display layout: a single ``+`` pole at coord 1 (the real per-layer
-    # pole distance ‖d_L‖ lives on each ``LayerSubspace.node_coords``).
-    node_coords = torch.tensor([[1.0]], dtype=torch.float32, device=dev)
-    manifold = Manifold(
-        name=name,
-        domain=CustomDomain(1),
-        node_labels=[label],
-        node_coords=node_coords,
-        layers=layers,
+    folded = _core.fold_directions_to_subspace(
+        name,
+        {int(L): np32(directions[L].reshape(-1)) for L in present},
+        {int(L): np32(neutral_means[L].reshape(-1)) for L in present},
+        whitener=whitener.core,
+        label=label,
         feature_space=feature_space,
-        node_roles=[None],
-        node_kinds=[None],
-        mahalanobis_share=mahalanobis_share,
     )
+    manifold = manifold_from_core(folded)
+    # The dispatch-time fold runs over a *loaded* manifold's directions,
+    # which may live on the model device; the folded manifold follows them
+    # so ``synthesize_subspace``'s ``c_i @ B_i`` stays co-located.
+    device = directions[present[0]].device
+    if device.type != "cpu":
+        manifold = manifold.to(device=device, dtype=torch.float32)
     manifold.validate_runtime_geometry()
     return manifold
 
@@ -182,6 +150,7 @@ def folded_directions(manifold: Manifold) -> dict[int, torch.Tensor]:
     return out
 
 
+@_shadow.mirror("fold.project_profile", lambda: __import__("drowse._shadow.fold", fromlist=["x"]).project_profile, _shadow.cmp_profile)
 def project_profile(
     base: dict[int, torch.Tensor],
     onto: dict[int, torch.Tensor],
@@ -213,7 +182,9 @@ def project_profile(
     are dropped (projection onto an absent direction is undefined).
 
     Near-zero ``||onto|| < 1e-12`` layers are treated the same way: ``"|"``
-    passes base through unchanged, ``"~"`` drops the layer.
+    passes base through unchanged, ``"~"`` drops the layer.  No layer left
+    raises :class:`~drowse.errors.SteeringCompositionError`.  The math is
+    drowse-core's ``fit::fold::project_profile`` (f64).
 
     The whitener (a :class:`drowse.geometry.whitener.LayerWhitener`) is
     **required** and must cover *every* projected layer (``base ∩ onto``),
@@ -233,24 +204,19 @@ def project_profile(
             f"projected layer {projected_layers}; regenerate the neutral "
             "activation cache for this model (the Euclidean path is gone)"
         )
+    projected = _core.project_profile(
+        [(int(L), np32(t.reshape(-1))) for L, t in base.items()],
+        {int(L): np32(t.reshape(-1)) for L, t in onto.items()},
+        operator,
+        whitener=whitener.core,
+    )
     out: dict[int, torch.Tensor] = {}
-    for layer, base_t in base.items():
-        onto_t = onto.get(layer)
-        if onto_t is None:
-            if operator == "|":
-                out[layer] = base_t
+    for layer, values in projected:
+        source = base[layer]
+        if layer not in onto:
+            out[layer] = source  # ``|`` passes an unmatched layer through as is
             continue
-        projected = whitener.leace_project(layer, base_t, onto_t, operator)
-        # Drop the layer for ``~`` when ``onto`` is degenerate under
-        # the Mahalanobis metric — leace_project returns a zero tensor
-        # in that case.
-        if operator == "~" and torch.all(projected == 0):
-            continue
-        out[layer] = projected
-    if not out:
-        raise SteeringCompositionError(
-            f"project_profile: no layers produced for operator {operator!r} "
-            f"(base layers: {sorted(base.keys())}, "
-            f"onto layers: {sorted(onto.keys())})"
+        out[layer] = t32(values).reshape(source.shape).to(
+            device=source.device, dtype=source.dtype,
         )
     return out

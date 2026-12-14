@@ -304,9 +304,8 @@ def test_tokens_in_selects_and_shares_in_the_whitened_metric() -> None:
     weight = torch.tensor([[10.0, 1.0], [-10.0, -1.0], [0.0, 1.0], [0.0, -1.0]])
     emb = TokenEmbeddings.build(weight, 1.0, torch.ones(4, dtype=torch.bool))
     # Σ_reg = λI + XᵀX/N = I + diag(99, 0) = diag(100, 1).
-    whitener = LayerWhitener(
-        {0: torch.tensor([[99.0**0.5, 0.0]])}, {0: torch.tensor([[0.01]])},
-        {0: 1.0}, {0: torch.zeros(2)},
+    whitener = LayerWhitener.from_factors(
+        {0: torch.tensor([[99.0**0.5, 0.0]])}, {0: 1.0}, {0: torch.zeros(2)},
     )
     dec = sparse_decompose(
         torch.tensor([1.0, 1.0]), TokensIn(torch.eye(2), emb, whitener, 0), layer=0, k=1,

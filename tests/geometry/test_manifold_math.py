@@ -184,7 +184,9 @@ def _rbf_eval(plan: RbfFitPlan, fit: Any, query: torch.Tensor) -> torch.Tensor:
 def _smoother(plan: RbfFitPlan, lam: float) -> torch.Tensor:
     """Reference hat matrix ``S_λ`` by solving the saddle against ``[I; 0]``, in fp64."""
     K = plan.node_count
-    E, Q = plan.E.double(), plan.Q.double()
+    nodes = plan.node_params.double()
+    E = torch.cdist(nodes, nodes).pow(3)
+    Q = torch.cat([torch.ones(K, 1, dtype=E.dtype), nodes], dim=1)
     saddle = torch.cat([
         torch.cat([E + lam * torch.eye(K, dtype=E.dtype), Q], dim=1),
         torch.cat([Q.T, torch.zeros(Q.shape[1], Q.shape[1], dtype=E.dtype)], dim=1),
@@ -516,7 +518,9 @@ def test_fit_curved_subspace_neutral_anchored():
 
 def test_fit_affine_subspace_reuses_precomputed_whitened_gram():
     """Extraction precomputes ``X Σ⁻¹ Xᵀ`` for diagnostics / discover coords;
-    the affine fit should consume that Gram instead of recomputing it."""
+    the affine fit should consume that Gram (and ``Σ⁻¹X``) instead of
+    recomputing it.  A whitener that does not even cover the layer proves the
+    precomputed path never touches it."""
     from drowse.geometry.subspace import fit_affine_subspace
     from tests.support.whitener import synthetic_means, synthetic_whitener
 
@@ -526,27 +530,13 @@ def test_fit_affine_subspace_reuses_precomputed_whitened_gram():
     base = synthetic_whitener([0], 14, means=means)
     X = centroids - centroids.mean(dim=0)
     gram = base.subspace_gram(0, X)
+    elsewhere = synthetic_whitener([5], 14, means=synthetic_means([5], 14))
 
-    class CountingWhitener:
-        def __init__(self, inner: Any) -> None:
-            self.inner = inner
-            self.subspace_gram_calls = 0
-            self.apply_inv_calls = 0
-
-        def subspace_gram(self, *args: Any, **kwargs: Any) -> torch.Tensor:
-            self.subspace_gram_calls += 1
-            return self.inner.subspace_gram(*args, **kwargs)
-
-        def apply_inv(self, *args: Any, **kwargs: Any) -> torch.Tensor:
-            self.apply_inv_calls += 1
-            return self.inner.apply_inv(*args, **kwargs)
-
-    counting = CountingWhitener(base)
     fit = fit_affine_subspace(
         centroids,
         neutral_mean=means[0],
         n_components=3,
-        whitener=counting,  # type: ignore[arg-type]
+        whitener=elsewhere,
         layer=0,
         whitened_gram=gram,
         whitened_rows=base.apply_inv(0, X),
@@ -559,8 +549,6 @@ def test_fit_affine_subspace_reuses_precomputed_whitened_gram():
         layer=0,
     )
 
-    assert counting.subspace_gram_calls == 0
-    assert counting.apply_inv_calls == 0
     assert torch.allclose(fit.subspace.basis, ref.subspace.basis, atol=1e-5)
     assert torch.allclose(fit.mu_coords, ref.mu_coords, atol=1e-5)
     assert fit.explained_variance == pytest.approx(ref.explained_variance, abs=1e-6)
@@ -682,11 +670,13 @@ def test_fit_curved_subspace_returns_reusable_mu_centered_coords():
     fit = fit_curved_subspace(centroids, node_params, neutral_mean=neutral)
     sub = fit.subspace
 
+    # The fit computes in f64; an fp32 reference would cancel catastrophically
+    # at a 1e5 offset, so the reference is f64 too.
     expected = (
-        (centroids.float() - centroids.float().mean(dim=0))
-        @ sub.basis.float().T
-    )
-    assert torch.equal(fit.mu_coords, expected)
+        (centroids.double() - centroids.double().mean(dim=0))
+        @ sub.basis.double().T
+    ).float()
+    assert torch.allclose(fit.mu_coords, expected, atol=1e-4)
     expected_anchor_coords = (
         (centroids.float() - neutral.float()) @ sub.basis.float().T
     )
@@ -1330,10 +1320,8 @@ def test_off_surface_variance_rank_deficient_when_r_le_n() -> None:
     ).item() == pytest.approx(7.0)
 
 
-def test_off_surface_variance_fuses_rank_and_projector_svd(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The fused SVD uses the matrix-rank tolerance at a near-rank fold."""
+def test_off_surface_variance_uses_the_matrix_rank_tolerance_at_a_fold() -> None:
+    """The tangent rank uses ``matrix_rank``'s fp32 tolerance at a near-rank fold."""
     R = n = 2
     eps = torch.finfo(torch.float32).eps
     threshold = max(R, n) * eps
@@ -1348,27 +1336,8 @@ def test_off_surface_variance_fuses_rank_and_projector_svd(
         torch.diag(torch.tensor([3.0, 7.0])),
     ])
 
-    original_svd = torch.linalg.svd
-    calls = 0
-
-    def counted_svd(*args: object, **kwargs: object):
-        nonlocal calls
-        calls += 1
-        return original_svd(*args, **kwargs)
-
-    monkeypatch.setattr(torch.linalg, "svd", counted_svd)
-    monkeypatch.setattr(
-        torch.linalg, "pinv",
-        lambda *_args, **_kwargs: pytest.fail("projector repeated the SVD"),
-    )
-    monkeypatch.setattr(
-        torch.linalg, "matrix_rank",
-        lambda *_args, **_kwargs: pytest.fail("rank repeated the SVD"),
-    )
-
     result = off_surface_vars(covs, tangents, R, n)
 
-    assert calls == 1
     # Above tolerance the tangent fills R, selecting the isotropic fallback;
     # below it the second axis is normal and its variance is isolated.
     assert result.tolist() == pytest.approx([5.0, 7.0, 5.0])

@@ -2021,7 +2021,8 @@ def test_rectangular_curved_transfer_keeps_the_surface_and_isotropizes_the_tube(
     ])
     sub = fit_curved_subspace(centroids, embedded).subspace
     assert sub.node_params is not None
-    sigma_rw, sigma_pc = RbfFitPlan.build(sub.node_params).solve(torch.zeros(3, 1), 0.0)
+    sigma = RbfFitPlan.build(sub.node_params).fit(torch.zeros(3, 1), smoothing=0)
+    sigma_rw, sigma_pc = sigma.weights, sigma.poly
     sub = replace(sub, sigma_rbf_weights=sigma_rw, sigma_poly_coeffs=sigma_pc)
     source = Manifold(
         name="rect-curve", domain=domain, node_labels=["a", "b", "c"],
@@ -2163,7 +2164,8 @@ def _fit_real_manifold(
         centroids = torch.randn(3, dim, generator=g)
         sub = fit_curved_subspace(centroids, embedded).subspace
         assert sub.node_params is not None
-        sigma_rw, sigma_pc = RbfFitPlan.build(sub.node_params).solve(torch.zeros(3, 1), 0.0)
+        sigma = RbfFitPlan.build(sub.node_params).fit(torch.zeros(3, 1), smoothing=0)
+        sigma_rw, sigma_pc = sigma.weights, sigma.poly
         sub = replace(
             sub,
             sigma_rbf_weights=sigma_rw,

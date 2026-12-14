@@ -15,7 +15,6 @@ the full selector through a synthetic whitener + per-layer consensus Gram.
 from __future__ import annotations
 
 import math
-from typing import Any
 
 import pytest
 import torch
@@ -24,7 +23,6 @@ from drowse.geometry.domains import BoxDomain, CustomDomain
 from drowse.geometry.topology import (
     _count_persistent_loops,
     _faint_cycle_coords,
-    _is_angular_harmonic,
     select_topology,
 )
 from drowse.geometry.whitener import LayerWhitener
@@ -88,28 +86,15 @@ def test_ph_dense_complete_complex_no_spurious_loops() -> None:
     complex is complete and its true H1 is 0.  But that is ``C(109,3) ≈ 210k``
     triangles; the old ``max_triangles=150_000`` cap dropped the largest-
     filtration ones, leaving ~800 cycles born-but-unfillable and miscounted as
-    essential (which routed the 107-node ``personas`` heap to a spurious
-    8-torus).  The raised cap keeps every triangle across the supported regime.
+    essential.  That a starved budget fails explicitly is drowse-core's
+    ``starved_triangle_budget_fails_instead_of_manufacturing_cycles``.
     """
-    from drowse.geometry.topology import _rips_h1_persistence
-
     g = torch.Generator().manual_seed(7)
     cluster = torch.randn(109, 6, generator=g) * 0.1
     outlier = torch.zeros(1, 6)
     outlier[0, 0] = 50.0
     D = torch.cdist(torch.cat([cluster, outlier]), torch.cat([cluster, outlier]))
-
-    # The fix: no spurious loops on the dense complex.
     assert _count_persistent_loops(D) == 0
-
-    # A starved budget must now fail explicitly, never manufacture cycles.
-    K = D.shape[0]
-    iu = torch.triu_indices(K, K, offset=1)
-    eps_max = 2.0 * float(D[iu[0], iu[1]].max())  # ≥ every pair ⇒ complete
-    with pytest.raises(ValueError, match="triangle budget exceeded"):
-        _rips_h1_persistence(D, eps_max, max_triangles=150_000)
-    ample = _rips_h1_persistence(D, eps_max, max_triangles=500_000)
-    assert sum(1 for _b, death in ample if math.isinf(death)) == 0
 
 
 def test_ph_noisy_circle_is_one_loop() -> None:
@@ -118,18 +103,7 @@ def test_ph_noisy_circle_is_one_loop() -> None:
     assert _count_persistent_loops(torch.cdist(pts, pts)) == 1
 
 
-# ------------------------------------------------------ harmonic dedup -------
-
-def test_angular_harmonic_detects_multiples() -> None:
-    side = 6
-    g = torch.linspace(0, 2 * math.pi, side + 1)[:-1]
-    a, b = torch.meshgrid(g, g, indexing="ij")
-    theta_a = a.flatten()
-    theta_b = b.flatten()              # an independent torus factor
-    second = (2.0 * theta_a) % (2.0 * math.pi)   # 2nd harmonic of theta_a
-    assert _is_angular_harmonic(second, [theta_a]) is True
-    # The other torus factor is genuinely independent — not a harmonic.
-    assert _is_angular_harmonic(theta_b, [theta_a]) is False
+# Harmonic dedup is drowse-core's ``angular_harmonic_detects_multiples``.
 
 
 # ----------------------------------------------------- full select_topology -
@@ -568,25 +542,6 @@ def test_select_topology_deterministic() -> None:
                {c.name: c.score for c in b.candidates}
 
 
-def test_select_topology_reuses_laplacian_eigensystem(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import drowse.geometry.topology as topology_mod
-
-    calls = 0
-    real = topology_mod._laplacian_eigen
-
-    def _counted(*args: Any, **kwargs: Any):
-        nonlocal calls
-        calls += 1
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(topology_mod, "_laplacian_eigen", _counted)
-    choice = _choose(_circle(40))
-    assert choice.winner_name == "torus-T1"
-    assert calls == 1
-
-
 def test_select_torus_t2_coarseness_floor() -> None:
     """T2 is reliably detected at >= 7 points per loop (the coarseness floor).
 
@@ -596,14 +551,3 @@ def test_select_torus_t2_coarseness_floor() -> None:
     """
     choice = _choose(_torus_t2(7))
     assert choice.winner_name == "torus-T2"
-
-
-def test_periodic_fit_must_improve_on_mean_only_predictions(monkeypatch: pytest.MonkeyPatch):
-    from drowse.geometry import topology
-
-    monkeypatch.setattr(topology, "_rbf_gcv_score", lambda *args, **kwargs: 1e20)
-    choice = _choose(_circle(40))
-    candidate = next(c for c in choice.candidates if c.name == "torus-T1")
-    assert not candidate.viable
-    assert "mean-only" in candidate.reason
-    assert choice.winner_name == "flat-pca"

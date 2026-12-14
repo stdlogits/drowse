@@ -41,6 +41,11 @@ Cost per ``Σ^{-1} v``: ``O(N D)`` (one ``X v`` matvec, one ``X^T (Kx)``
 matvec).  Storage cost: ``X`` already on disk; ``K`` is ``N × N`` (tens of
 KB per layer at these N), held in memory only.
 
+The math is drowse-core's (``fit::whitener``, through ``drowse._core``): it
+owns ``X`` (fp32), ``K`` (f64, by Cholesky) and the lazy whitening root,
+and computes in f64.  This class is the torch face: tensors in, CPU
+tensors of the input's dtype and shape out.
+
 Every activation-space metric in drowse is this one — the Fisher subspace
 fit and share bake, steering synthesis, ``~``/``|`` projection, monitor
 reads, transfer, and ``manifold compare``.  Consumers require a whitener
@@ -50,22 +55,15 @@ covering every layer they touch (:meth:`LayerWhitener.covers_all`) and raise
 
 from __future__ import annotations
 
-import logging
-import math
-from typing import Iterable, Mapping
+from typing import Any, Iterable, Mapping
 
+import numpy as np
 import torch
 
+from drowse import _shadow
+
+from drowse import _core
 from drowse.errors import WhitenerError
-
-log = logging.getLogger(__name__)
-
-
-# Numerical guard for Mahalanobis denominators.  Mirrors the ``1e-12``
-# guard used by ``project_profile`` and ``Profile.projected_away`` so
-# behavior at the near-zero edge stays consistent across metrics.
-_NEAR_ZERO_DENOM = 1e-12
-
 
 # Default ridge multiplier.  ``ridge_scale=1.0`` sets λ to the mean
 # diagonal of the un-regularized sample covariance — neither aggressive
@@ -75,56 +73,43 @@ _NEAR_ZERO_DENOM = 1e-12
 DEFAULT_RIDGE_SCALE = 1.0
 
 
+def _f32(t: torch.Tensor) -> np.ndarray:
+    """A contiguous fp32 CPU numpy view of ``t`` (copying only if needed)."""
+    return np.ascontiguousarray(
+        t.detach().to(device="cpu", dtype=torch.float32).numpy()
+    )
+
+
+def _rows(t: torch.Tensor, dim: int) -> np.ndarray:
+    return _f32(t).reshape(-1, dim)
+
+
 class LayerWhitener:
     """Per-layer Mahalanobis primitives over centered neutral activations.
 
-    Holds the centered observations ``X_L ∈ ℝ^(N, D_L)`` and the small
-    Woodbury inverses ``K_L = (NλI + X X^T)^{-1} ∈ ℝ^(N, N)`` per layer.
-    All computations route through :meth:`apply_inv`, which returns
-    ``Σ_reg^{-1} v`` without materializing ``D × D`` inverses.
+    Holds drowse-core's whitener (:class:`drowse._core.Whitener`): the
+    centered observations ``X_L ∈ ℝ^(N, D_L)`` and the small Woodbury
+    inverses ``K_L = (NλI + X X^T)^{-1} ∈ ℝ^(N, N)`` per layer.  Every
+    computation returns ``Σ_reg^{-1} v`` (or its relatives) without
+    materializing ``D × D`` matrices.
 
     Layers without neutral activations are simply absent — callers that
     iterate via ``in`` / :attr:`layers` see only the covered set.
     """
 
-    __slots__ = ("_K", "_X", "_dim", "_lambda", "_mean", "_root")
+    __slots__ = ("_core", "_dim", "_mean")
 
-    def __init__(
-        self,
-        centered: Mapping[int, torch.Tensor],
-        small_inv: Mapping[int, torch.Tensor],
-        ridge: Mapping[int, float],
-        layer_means: Mapping[int, torch.Tensor],
-    ) -> None:
-        if not centered:
-            raise WhitenerError("LayerWhitener requires at least one layer")
-        if (
-            set(centered) != set(small_inv)
-            or set(centered) != set(ridge)
-            or set(centered) != set(layer_means)
-        ):
-            raise WhitenerError(
-                "centered / small_inv / ridge must cover the same layer set"
-            )
-        self._X: dict[int, torch.Tensor] = dict(centered)
-        self._K: dict[int, torch.Tensor] = dict(small_inv)
-        self._lambda: dict[int, float] = dict(ridge)
+    def __init__(self, core: "_core.Whitener") -> None:
+        self._core = core
+        self._dim: dict[int, int] = {layer: core.dim(layer) for layer in core.layers()}
         self._mean = {
-            layer: mean.to(device="cpu", dtype=torch.float32).reshape(-1)
-            for layer, mean in layer_means.items()
+            layer: torch.from_numpy(core.mean(layer)) for layer in self._dim
         }
-        # Cache hidden-dim per layer for input-shape validation.  Allowing
-        # mismatched dims would silently corrupt the matvec.
-        self._dim: dict[int, int] = {
-            L: int(t.shape[-1]) for L, t in self._X.items()
-        }
-        # Per-layer ``(V, g)`` of the whitening transform, built on first
-        # :meth:`whiten` (see there).
-        self._root: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
 
     # ---- construction --------------------------------------------------
 
     @classmethod
+    @_shadow.mirror("whitener.fit", lambda: _shadow_old_whitener(), _shadow.cmp_whitener)
     def from_neutral_activations(
         cls,
         neutral_activations: Mapping[int, torch.Tensor],
@@ -140,89 +125,59 @@ class LayerWhitener:
         from the same activations (the session's neutral baseline).
 
         Layers present in ``neutral_activations`` but not in
-        ``layer_means`` are skipped (centering would be undefined).
-        Subtracts the mean per layer, computes the regularized covariance
-        on-the-fly, and inverts the small ``N × N`` Woodbury kernel
-        ``NλI + X X^T``.  Everything stays on CPU in fp32; this is one-
-        shot setup, not a hot-path operation.
+        ``layer_means`` are skipped (centering would be undefined), as is a
+        layer whose centered activations are non-finite (a corrupt or
+        legacy-fp16-overflowed cache): it stays *uncovered*, so
+        ``covers_all`` is False and consumers raise.  ``λ_L`` is the mean
+        diagonal of the sample covariance ``‖X_c‖²_F / (N·D)`` times
+        ``ridge_scale`` (``1.0`` for an all-zero layer, where Mahalanobis
+        collapses to Euclidean).
         """
         if ridge_scale <= 0:
-            raise WhitenerError(
-                f"ridge_scale must be positive, got {ridge_scale!r}"
-            )
-        centered: dict[int, torch.Tensor] = {}
-        small_inv: dict[int, torch.Tensor] = {}
-        ridge: dict[int, float] = {}
-        for L, X_raw in neutral_activations.items():
-            if L not in layer_means:
+            raise WhitenerError(f"ridge_scale must be positive, got {ridge_scale!r}")
+        acts: dict[int, np.ndarray] = {}
+        means: dict[int, np.ndarray] = {}
+        for layer, rows in neutral_activations.items():
+            if layer not in layer_means:
                 continue
-            mu = layer_means[L].to(dtype=torch.float32, device="cpu").reshape(-1)
-            X = X_raw.to(dtype=torch.float32, device="cpu")
-            if X.dim() != 2 or X.shape[1] != mu.shape[0]:
+            if rows.dim() != 2:
+                mean = layer_means[layer].reshape(-1)
                 raise WhitenerError(
-                    f"layer {L}: neutral activations shape {tuple(X.shape)} "
-                    f"does not match mean dim {mu.shape[0]}"
+                    f"layer {layer}: neutral activations shape {tuple(rows.shape)} "
+                    f"does not match mean dim {mean.shape[0]}"
                 )
-            X_c = X - mu  # (N, D)
-            n, d = X_c.shape
-            # Defensive: skip a layer whose centered activations are
-            # non-finite (a corrupt or legacy-fp16-overflowed neutral-
-            # activation cache — gemma-3's late-layer channels exceed the
-            # fp16 max and stored as ±inf).  Skipping leaves the layer
-            # *uncovered*, so ``covers_all`` is False and consumers raise
-            # (there is no Euclidean path; regenerate the fp32 neutral
-            # cache).  With the fp32 neutral-activation store this never
-            # triggers in practice; it is the single robustness guarantee
-            # that lets callers trust ``covers_all`` without their own
-            # finite-check.
-            if not bool(torch.isfinite(X_c).all()):
-                continue
-            # λ_L = mean diagonal of the un-regularized sample covariance
-            # Σ̂ = X^T X / N.  trace(Σ̂) = ||X||_F² / N, divided by D → mean
-            # eigenvalue of Σ̂ averaged over the standard basis.  Stable
-            # for any ``ridge_scale > 0``; degenerates only when ``X`` is
-            # exactly zero (covered by the all-zero guard below).
-            frob_sq = float(torch.sum(X_c * X_c).item())
-            # Activations can be degenerate at a layer (e.g. a layer the
-            # model zeros out). Fall back to lambda=1.0, where Mahalanobis
-            # collapses to plain Euclidean for that layer.
-            lam = (
-                1.0
-                if frob_sq <= _NEAR_ZERO_DENOM
-                else (frob_sq / (n * d)) * ridge_scale
+            acts[int(layer)] = _f32(rows)
+            means[int(layer)] = _f32(layer_means[layer].reshape(-1))
+        if any(a.shape[1] != means[layer].shape[0] for layer, a in acts.items()):
+            layer, a = next(
+                (layer, a) for layer, a in acts.items()
+                if a.shape[1] != means[layer].shape[0]
             )
-            # K = (NλI + X X^T)^{-1}, fp32, on CPU.  The ``(NλI + X X^T)``
-            # matrix is symmetric PD by construction (Gram matrix plus a
-            # positive multiple of identity), so use Cholesky rather than a
-            # general inverse.  This is setup-side work, but it runs once per
-            # layer for every whitener build; the SPD path is both cheaper and
-            # better conditioned.
-            G = X_c @ X_c.transpose(0, 1)  # (N, N) Gram
-            G.diagonal().add_(n * lam)
-            try:
-                chol = torch.linalg.cholesky(G)
-            except torch.linalg.LinAlgError:  # pyright: ignore[reportPrivateImportUsage]  # public runtime exception, absent from torch stubs
-                eye = torch.eye(n, dtype=G.dtype)
-                jitter = 1e-8 * float(G.diagonal().mean().clamp_min(1e-12))
-                chol = torch.linalg.cholesky(G + jitter * eye)
-            K = torch.cholesky_inverse(chol)
-            # Never carry non-finite factors into the hot path: if the
-            # regularized inverse came back inf/nan (e.g. ``frob_sq`` itself
-            # overflowed fp32, so ``λ``/``G`` did too), skip the layer —
-            # the same uncovered fallback as a non-finite input.
-            if not bool(torch.isfinite(K).all()):
-                continue
-            centered[L] = X_c
-            small_inv[L] = K
-            ridge[L] = lam
-        if not centered:
             raise WhitenerError(
-                "no layers shared between neutral_activations and layer_means"
+                f"layer {layer}: neutral activations shape {tuple(a.shape)} "
+                f"does not match mean dim {means[layer].shape[0]}"
             )
-        return cls(
-            centered, small_inv, ridge,
-            {layer: layer_means[layer] for layer in centered},
-        )
+        return cls(_core.Whitener.fit(acts, means, float(ridge_scale)))
+
+    @classmethod
+    def from_factors(
+        cls,
+        centered: Mapping[int, torch.Tensor],
+        ridge: Mapping[int, float],
+        layer_means: Mapping[int, torch.Tensor],
+    ) -> "LayerWhitener":
+        """A whitener from already-centered rows and ridges (fixtures);
+        ``K`` is recomputed from them."""
+        return cls(_core.Whitener.from_factors(
+            {int(layer): _f32(x) for layer, x in centered.items()},
+            {int(layer): float(lam) for layer, lam in ridge.items()},
+            {int(layer): _f32(m.reshape(-1)) for layer, m in layer_means.items()},
+        ))
+
+    @property
+    def core(self) -> "_core.Whitener":
+        """The drowse-core whitener this wraps."""
+        return self._core
 
     @property
     def layer_means(self) -> dict[int, torch.Tensor]:
@@ -234,7 +189,7 @@ class LayerWhitener:
     @property
     def layers(self) -> set[int]:
         """Layer indices the whitener covers."""
-        return set(self._X)
+        return set(self._dim)
 
     def covers_all(self, layers: "Iterable[int]") -> bool:
         """True iff every layer in ``layers`` is covered.
@@ -245,15 +200,15 @@ class LayerWhitener:
         factor that ``‖·‖_2`` doesn't), so mixing metrics across the layers
         of one cross-layer-normalized share weight would compare
         incommensurable magnitudes.  Callers RAISE when this returns
-        ``False`` (there is no Euclidean path); the gate is now
+        ``False`` (there is no Euclidean path); the gate is
         coverage-or-error.  Empty ``layers`` → ``True`` (vacuous).
         """
-        return all(layer in self._X for layer in layers)
+        return all(layer in self._dim for layer in layers)
 
     def ridge(self, layer: int) -> float:
         """Per-layer regularization parameter ``λ_L``."""
         self._require(layer)
-        return self._lambda[layer]
+        return self._core.ridge(layer)
 
     def _require(self, layer: int, *widths: int) -> int:
         """Return ``layer``'s hidden dim; raise ``WhitenerError`` if uncovered.
@@ -271,19 +226,23 @@ class LayerWhitener:
         return dim
 
     def __contains__(self, layer: object) -> bool:
-        return layer in self._X
+        return layer in self._dim
 
     def __repr__(self) -> str:
-        n_layers = len(self._X)
-        if n_layers == 0:
+        if not self._dim:
             return "LayerWhitener(empty)"
-        first = next(iter(self._X.values()))
+        first = next(iter(self._dim))
         return (
-            f"LayerWhitener(layers={n_layers}, "
-            f"N={first.shape[0]}, dtype=float32)"
+            f"LayerWhitener(layers={len(self._dim)}, "
+            f"N={self._core.centered(first).shape[0]}, dtype=float32)"
         )
 
     # ---- core math -----------------------------------------------------
+
+    def _rowwise(self, op: str, layer: int, v: torch.Tensor) -> torch.Tensor:
+        dim = self._require(layer, int(v.shape[-1]))
+        out = getattr(self._core, op)(layer, _rows(v, dim))
+        return torch.from_numpy(out).reshape(v.shape).to(dtype=v.dtype)
 
     def apply_inv(self, layer: int, v: torch.Tensor) -> torch.Tensor:
         """Return ``Σ_L^{-1} v`` via Woodbury (no ``D × D`` inverse).
@@ -293,28 +252,11 @@ class LayerWhitener:
             Σ_reg^{-1} v = (1/λ) [v - X^T K (X v)]
             K = (NλI + X X^T)^{-1}
 
-        ``v`` is promoted to fp32 on CPU regardless of input dtype/device
-        — ``LayerWhitener`` is an analysis-time tool, not a hot path.
-        The last dimension is the hidden dimension; leading dimensions
-        are batched through the same Woodbury factors so fit-time callers
-        can whiten several directions with one ``X``/``K`` pass. Output
-        matches ``v``'s original dtype and shape.
+        The last dimension is the hidden dimension; leading dimensions are
+        batched through the same factors.  The output is a CPU tensor with
+        ``v``'s dtype and shape.
         """
-        dim = self._require(layer, int(v.shape[-1]))
-        v_in_dtype = v.dtype
-        v32 = v.to(dtype=torch.float32, device="cpu")
-        X = self._X[layer]
-        K = self._K[layer]
-        lam = self._lambda[layer]
-        original_shape = v32.shape
-        rows = v32.reshape(-1, dim)
-        # X v  ∈ ℝ^N ; K (X v)  ∈ ℝ^N ; X^T (K X v)  ∈ ℝ^D.
-        # Batched as rows @ X.T so a rank-R fit whitens R directions with
-        # one BLAS call per Woodbury leg instead of R Python calls.
-        Xv = rows @ X.transpose(0, 1)        # (B, N)
-        KXv = Xv @ K.transpose(0, 1)         # (B, N)
-        out = (rows - KXv @ X) / lam         # (B, D)
-        return out.reshape(original_shape).to(dtype=v_in_dtype)
+        return self._rowwise("apply_inv", layer, v)
 
     def apply(self, layer: int, v: torch.Tensor) -> torch.Tensor:
         """Return ``Σ_L v`` (the regularized covariance), the inverse of :meth:`apply_inv`.
@@ -323,15 +265,9 @@ class LayerWhitener:
         ``D × D`` matrix.  This is the index-raising map from a read
         (covector) to the write (vector) that moves it furthest per unit of
         Mahalanobis displacement — the lens atoms' steering direction.
-        Promoted to fp32 on CPU like :meth:`apply_inv`; output keeps ``v``'s
-        dtype and shape.
+        Output keeps ``v``'s dtype and shape (on CPU).
         """
-        dim = self._require(layer, int(v.shape[-1]))
-        v_in_dtype = v.dtype
-        rows = v.to(dtype=torch.float32, device="cpu").reshape(-1, dim)
-        X = self._X[layer]
-        out = self._lambda[layer] * rows + (rows @ X.transpose(0, 1)) @ X / int(X.shape[0])
-        return out.reshape(v.shape).to(dtype=v_in_dtype)
+        return self._rowwise("apply", layer, v)
 
     def woodbury_factors(
         self, layer: int, *, device: torch.device, dtype: torch.dtype,
@@ -344,15 +280,14 @@ class LayerWhitener:
         ``K = (NλI + X Xᵀ)⁻¹ ∈ ℝ^(N, N)``, and the ridge ``λ``.  Exposed so
         a hot-path consumer (the trait monitor's Mahalanobis read) can
         precompute device-resident factors **once** at cache-build and run
-        the per-token ``Σ⁻¹ h_c`` apply inline on-device — without routing
-        every token through :meth:`apply_inv`, which force-promotes to
-        fp32 CPU and reshapes to 1-D.  ``apply_inv`` stays the canonical
-        analysis-time entry point; this is its hot-path companion.
+        the per-token ``Σ⁻¹ h_c`` apply inline on-device.  ``apply_inv``
+        stays the canonical analysis-time entry point; this is its hot-path
+        companion.
         """
         self._require(layer)
-        X = self._X[layer].to(device=device, dtype=dtype)
-        K = self._K[layer].to(device=device, dtype=dtype)
-        return X, K, float(self._lambda[layer])
+        X = torch.from_numpy(self._core.centered(layer)).to(device=device, dtype=dtype)
+        K = torch.from_numpy(self._core.small_inv(layer)).to(device=device, dtype=dtype)
+        return X, K, float(self._core.ridge(layer))
 
     def subspace_gram(self, layer: int, basis: torch.Tensor) -> torch.Tensor:
         """Return the reduced-space inverse-covariance Gram ``B Σ_L^{-1} Bᵀ``.
@@ -365,80 +300,29 @@ class LayerWhitener:
 
             cᵀ (B Σ^{-1} Bᵀ) c = ‖Bᵀ c‖²_M = (Bᵀ c)ᵀ Σ^{-1} (Bᵀ c).
 
-        Manifold steering uses this to whiten its per-layer share weight —
-        the subspace-restricted analogue of the vector path's ``‖d‖_M``
-        bake score.  When ``Σ = I`` and ``B`` is orthonormal it reduces to
-        ``B Bᵀ = I_R``, so the whitened share collapses to the Euclidean
-        spread (``‖coords‖_F``) the unwhitened path computes — the natural
-        sanity check.
-
-        Computed via the same Woodbury identity as :meth:`apply_inv`,
-        vectorized over the ``R`` basis rows (one ``X Bᵀ`` matvec, one
-        ``K``-apply, one ``Xᵀ`` matvec) so the cost is ``O(N D R)`` with no
-        ``D × D`` inverse::
-
-            Σ_reg^{-1} Bᵀ = (1/λ)[Bᵀ − Xᵀ K (X Bᵀ)]
-
-        Promoted to fp32 on CPU; this is fit-time setup, not a hot path.
+        Manifold steering uses this to whiten its per-layer share weight.
+        Symmetrized; a CPU fp32 tensor.
         """
         dim = self._require(layer)
-        B = basis.to(dtype=torch.float32, device="cpu")
-        if B.dim() != 2 or B.shape[1] != dim:
+        if basis.dim() != 2 or basis.shape[1] != dim:
             raise WhitenerError(
-                f"layer {layer}: basis shape {tuple(B.shape)} does not match "
+                f"layer {layer}: basis shape {tuple(basis.shape)} does not match "
                 f"whitener dim {dim}"
             )
-        X = self._X[layer]      # (N, D)
-        K = self._K[layer]      # (N, N)
-        lam = self._lambda[layer]
-        Bt = B.transpose(0, 1)          # (D, R)
-        XBt = X @ Bt                    # (N, R)
-        KXBt = K @ XBt                  # (N, R)
-        inv_Bt = (Bt - X.transpose(0, 1) @ KXBt) / lam  # (D, R) = Σ^{-1} Bᵀ
-        gram = B @ inv_Bt               # (R, R)
-        # The true Gram is symmetric PSD; symmetrize away finite-precision
-        # asymmetry so downstream quadratic forms can't pick up drift.
-        return 0.5 * (gram + gram.transpose(0, 1))
-
-    def _root_factors(self, layer: int) -> tuple[torch.Tensor, torch.Tensor]:
-        """``(V, g)`` with ``Σ_reg^{-1/2} = (1/√λ)(I − V diag(g) Vᵀ)``.
-
-        From the thin SVD ``X = U S Vᵀ`` (via the ``N × N`` eigenproblem of
-        ``X Xᵀ``, fp64): ``Σ_reg = λI + XᵀX/N`` has eigenvalue
-        ``λ + s²/N`` on ``V`` and ``λ`` off it, so its inverse root scales
-        ``V`` by ``√(Nλ/(Nλ+s²))/√λ``, i.e. ``g = 1 − √(Nλ/(Nλ+s²))``.
-        Directions with ``s ≈ 0`` have ``g ≈ 0`` and are dropped.
-        """
-        cached = self._root.get(layer)
-        if cached is not None:
-            return cached
-        X = self._X[layer].to(dtype=torch.float64)
-        n = int(X.shape[0])
-        lam = self._lambda[layer]
-        evals, U = torch.linalg.eigh(X @ X.transpose(0, 1))
-        keep = evals > max(float(evals.max()), 0.0) * 1e-12
-        s2 = evals[keep]
-        V = (X.transpose(0, 1) @ U[:, keep]) / s2.sqrt()
-        g = 1.0 - torch.sqrt(n * lam / (n * lam + s2))
-        cached = (V.to(torch.float32), g.to(torch.float32))
-        self._root[layer] = cached
-        return cached
+        gram = self._core.subspace_gram(layer, _f32(basis))
+        return torch.from_numpy(gram).to(torch.float32)
 
     def whiten(self, layer: int, rows: torch.Tensor) -> torch.Tensor:
         """Whitened coordinates ``W v`` of each row ``v``, ``W = Σ_L^{-1/2}``.
 
         Whitened rows' dot products are Mahalanobis:
-        ``whiten(u) · whiten(v) = uᵀ Σ⁻¹ v``.  ``W`` is symmetric, so for a
-        matrix ``M`` whose rows are residual vectors ``whiten(layer, M) =
-        M W``.  Low rank on the identity (:meth:`_root_factors`), never
-        ``D × D``.  Promoted to fp32 on CPU like :meth:`apply_inv` (analysis
-        time, not a hot path); the output keeps ``rows``' dtype and shape.
+        ``whiten(u) · whiten(v) = uᵀ Σ⁻¹ v``.  ``W`` is symmetric and low
+        rank on the identity — from the thin SVD of ``X``,
+        ``Σ_reg^{-1/2} = (1/√λ)(I − V diag(g) Vᵀ)`` with
+        ``g = 1 − √(Nλ/(Nλ+s²))`` — never ``D × D``.  The output keeps
+        ``rows``' dtype and shape (on CPU).
         """
-        dim = self._require(layer, int(rows.shape[-1]))
-        V, g = self._root_factors(layer)
-        flat = rows.to(dtype=torch.float32, device="cpu").reshape(-1, dim)
-        out = (flat - ((flat @ V) * g) @ V.transpose(0, 1)) / math.sqrt(self._lambda[layer])
-        return out.reshape(rows.shape).to(dtype=rows.dtype)
+        return self._rowwise("whiten", layer, rows)
 
     def whiten_dual(self, layer: int, rows: torch.Tensor) -> torch.Tensor:
         """Whitened coordinates ``Σ_L^{1/2} u`` of each *covector* row ``u``.
@@ -446,17 +330,10 @@ class LayerWhitener:
         The dual of :meth:`whiten`: a read ``u`` pairs with a vector ``v`` as
         ``u · v = (Σ^{1/2}u) · (Σ^{-1/2}v)``, so in whitened coordinates a
         covector carries ``Σ^{1/2}``, and dot products of dual-whitened rows
-        are the dual metric ``uᵀ Σ u``.  ``Σ^{1/2} = √λ (I + V diag(g/(1−g)) Vᵀ)``
-        inverts :meth:`whiten`'s factor exactly; low rank on the identity,
-        never ``D × D``.  Promoted to fp32 on CPU; output keeps ``rows``'
-        dtype and shape.
+        are the dual metric ``uᵀ Σ u``.  Output keeps ``rows``' dtype and
+        shape.
         """
-        dim = self._require(layer, int(rows.shape[-1]))
-        V, g = self._root_factors(layer)
-        h = g / (1.0 - g)
-        flat = rows.to(dtype=torch.float32, device="cpu").reshape(-1, dim)
-        out = (flat + ((flat @ V) * h) @ V.transpose(0, 1)) * math.sqrt(self._lambda[layer])
-        return out.reshape(rows.shape).to(dtype=rows.dtype)
+        return self._rowwise("whiten_dual", layer, rows)
 
     def mahalanobis_norms(self, layer: int, rows: torch.Tensor) -> torch.Tensor:
         """Row norms ``sqrt(vᵢᵀ Σ_L⁻¹ vᵢ)`` of ``rows`` ``(B, D)`` in one apply.
@@ -464,13 +341,13 @@ class LayerWhitener:
         Returns a CPU fp32 ``(B,)`` tensor.  Finite-precision drift below zero
         on near-zero rows clamps to ``0``.
         """
-        rows32 = rows.to(dtype=torch.float32, device="cpu")
-        if rows32.ndim != 2:
+        if rows.ndim != 2:
             raise WhitenerError(
-                f"mahalanobis_norms expects (B, D) rows, got {tuple(rows32.shape)}"
+                f"mahalanobis_norms expects (B, D) rows, got {tuple(rows.shape)}"
             )
-        quad = (rows32 * self.apply_inv(layer, rows32)).sum(dim=-1)
-        return quad.clamp_min(0.0).sqrt()
+        dim = self._require(layer, int(rows.shape[-1]))
+        norms = self._core.mahalanobis_norms(layer, _rows(rows, dim))
+        return torch.from_numpy(norms).to(torch.float32)
 
     def mahalanobis_norm(self, layer: int, v: torch.Tensor) -> float:
         """Return ``sqrt(v^T Σ_L^{-1} v)``."""
@@ -484,16 +361,10 @@ class LayerWhitener:
         Returns ``0.0`` when either argument has near-zero Mahalanobis
         norm — same convention as plain cosine on near-zero vectors.
         """
-        u32 = u.to(dtype=torch.float32, device="cpu").reshape(-1)
-        v32 = v.to(dtype=torch.float32, device="cpu").reshape(-1)
+        u32 = _f32(u).reshape(-1)
+        v32 = _f32(v).reshape(-1)
         self._require(layer, int(u32.shape[0]), int(v32.shape[0]))
-        si_u, si_v = self.apply_inv(layer, torch.stack((u32, v32)))
-        uu = float(torch.dot(u32, si_u).item())
-        vv = float(torch.dot(v32, si_v).item())
-        if uu < _NEAR_ZERO_DENOM or vv < _NEAR_ZERO_DENOM:
-            return 0.0
-        uv = float(torch.dot(u32, si_v).item())
-        return uv / math.sqrt(uu * vv)
+        return float(self._core.mahalanobis_cosine(layer, u32, v32))
 
     def leace_project(
         self,
@@ -504,7 +375,7 @@ class LayerWhitener:
     ) -> torch.Tensor:
         """LEACE-style projection of ``base`` against ``onto``.
 
-        For each shared layer (fp32 internal)::
+        For each shared layer::
 
             coef = <base, onto>_M / <onto, onto>_M
             proj = coef * onto
@@ -512,38 +383,29 @@ class LayerWhitener:
         - ``operator == "~"``  →  ``proj``  (Mahalanobis-aligned component).
         - ``operator == "|"``  →  ``base - proj``  (LEACE erasure of ``onto``).
 
-        Reduces to plain Gram-Schmidt projection when ``Σ = I`` — useful
-        sanity check.  Removes *linearly-decodable* information along
-        ``onto`` rather than raw Euclidean overlap; for a single direction
-        that's exactly the LEACE projector from Belrose et al. (2023).
-
-        Output dtype matches ``base``.
+        Reduces to plain Gram-Schmidt projection when ``Σ = I``.  Removes
+        *linearly-decodable* information along ``onto`` rather than raw
+        Euclidean overlap; for a single direction that's exactly the LEACE
+        projector from Belrose et al. (2023).  An ``onto`` of near-zero
+        Mahalanobis norm projects nothing: ``|`` passes ``base`` through,
+        ``~`` gives zero.  Output dtype matches ``base`` (flattened, CPU).
         """
         if operator not in ("~", "|"):
             raise ValueError(f"unknown projection operator: {operator!r}")
-        base_dtype = base.dtype
-        base32 = base.to(dtype=torch.float32, device="cpu").reshape(-1)
-        onto32 = onto.to(dtype=torch.float32, device="cpu").reshape(-1)
+        base32 = _f32(base).reshape(-1)
+        onto32 = _f32(onto).reshape(-1)
         self._require(layer, int(base32.shape[0]), int(onto32.shape[0]))
-        onto_inv = self.apply_inv(layer, onto32).float()
-        m_oo = float(torch.dot(onto32, onto_inv).item())
-        if m_oo < _NEAR_ZERO_DENOM:
-            # ``onto`` has effectively zero Mahalanobis norm — no
-            # projection is well-defined.  Mirror ``project_profile``'s
-            # near-zero behavior: ``|`` passes ``base`` through, ``~``
-            # produces zero (caller decides whether to drop the layer).
-            if operator == "|":
-                return base32.to(dtype=base_dtype)
-            return torch.zeros_like(base32).to(dtype=base_dtype)
-        m_bo = float(torch.dot(base32, onto_inv).item())
-        coef = m_bo / m_oo
-        proj = coef * onto32
-        if operator == "~":
-            return proj.to(dtype=base_dtype)
-        return (base32 - proj).to(dtype=base_dtype)
+        out = self._core.leace_project(layer, base32, onto32, operator)
+        return torch.from_numpy(out).to(dtype=base.dtype)
 
 
 __all__ = [
     "DEFAULT_RIDGE_SCALE",
     "LayerWhitener",
 ]
+
+
+def _shadow_old_whitener() -> Any:
+    from drowse._shadow.whitener import LayerWhitener as Old
+
+    return lambda _cls, *args, **kwargs: Old.from_neutral_activations(*args, **kwargs)

@@ -17,7 +17,6 @@ import pytest
 import torch
 
 from drowse.events import EventBus
-from drowse.fit import capture
 from drowse.fit.pipeline import (
     ManifoldExtractionPipeline,
     dls_drop_note,
@@ -70,14 +69,9 @@ def test_the_load_note_reads_only_sidecar_metadata() -> None:
 
 
 def _keep_first_layer(monkeypatch: pytest.MonkeyPatch) -> None:
-    real = capture.compute_dls_axes
+    from tests.support.core_fit import keep_first_layer, spy_core_fit
 
-    def keep_first(centroids: Any, bases: Any, means: Any) -> dict[int, set[int]]:
-        out = real(centroids, bases, means)
-        first = min(out)
-        return {first: out[first]}
-
-    monkeypatch.setattr(capture, "compute_dls_axes", keep_first)
+    spy_core_fit(monkeypatch, after=keep_first_layer)
 
 
 def _author(namespace: str, name: str, tags: list[str]) -> None:
