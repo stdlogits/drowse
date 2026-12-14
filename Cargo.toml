@@ -16,6 +16,7 @@ publish = false
 
 [workspace.dependencies]
 pyo3 = "0.30"
+pyo3-build-config = "0.30"
 serde = { version = "1", features = ["derive"] }
 proptest = "1"
 # Pinned exactly: scripts/build_core_wasm.sh runs the wasm-bindgen CLI of the

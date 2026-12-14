@@ -13,6 +13,11 @@ This module lives in ``store`` because both the lifecycle layer and the
 session need the grammar; importing it from ``cli`` would invert the layer
 dependency.  CLI runners parse argv with :func:`parse` and pass the resulting
 :class:`Selector` instances down.
+
+The bare-atom ladder (:func:`resolve_bare_atom` and its tiers) is
+drowse-core's (``crates/drowse-core/src/selectors.rs``, shared with
+drowse.ai); this module walks the manifold tree, hands the core a
+:class:`drowse._core.SelectorIndex`, and keeps the result types.
 """
 from __future__ import annotations
 
@@ -21,8 +26,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
+from drowse import _core
+from drowse._shadow import shadowed
 from drowse.errors import RequestError
-from drowse.naming import canonical_concept_name
 from drowse.base.integrity import NAME_REGEX
 from drowse.base.paths import VARIANT_SUFFIX_RE, manifolds_dir
 
@@ -98,23 +104,29 @@ def parse(raw: str) -> Selector:
     return Selector(kind="name", value=raw)
 
 
+#: One installed manifold as the core indexes it:
+#: ``(namespace, name, fit_mode, node_labels)``.
+ManifoldEntry = tuple[str, str, str, list[str]]
+
+
 @dataclass(frozen=True)
 class _ManifoldIndex:
-    """The three selector views, all projected from a single tree walk.
+    """The selector views, all projected from a single tree walk.
 
     ``concepts`` is every installed manifold as a :class:`ResolvedConcept`;
-    ``labels`` is the flattened ``(namespace, manifold, node label)`` index;
-    ``names`` is the 2-node ``pca`` subset addressable by manifold *name*.
+    ``entries`` the same manifolds as the core reads them, and ``core`` the
+    :class:`drowse._core.SelectorIndex` built from them, which answers the
+    label and composite-name tiers.
     """
 
     concepts: list[ResolvedConcept]
-    labels: list["ResolvedManifoldLabel"]
-    names: list["ResolvedManifoldName"]
+    entries: list[ManifoldEntry]
+    core: _core.SelectorIndex
 
 
 # One memoized walk per manifolds root.  Walking opens and parses every
-# ``manifold.json``, and a single compound steering expression hits all three
-# views, so the walk runs once and the views are projected from it.  The memo
+# ``manifold.json``, and a single compound steering expression hits every
+# view, so the walk runs once and the views are projected from it.  The memo
 # is keyed on a stat fingerprint of the tree, so a manifold created, installed,
 # fitted, or removed by *another process* (a CLI run beside ``drowse serve``)
 # is seen on the next resolve.  In-process mutators still call
@@ -175,29 +187,25 @@ def _manifold_index() -> _ManifoldIndex:
 
     folders = list(iter_manifold_folders())
 
-    concepts: list[ResolvedConcept] = []
-    labels: list[ResolvedManifoldLabel] = []
-    names: list[ResolvedManifoldName] = []
-    for ns, mf in folders:
-        concepts.append(ResolvedConcept(
-            namespace=ns, name=mf.name, folder=mf.folder,
-            tags=list(mf.tags or []),
-        ))
-        labels.extend(
-            ResolvedManifoldLabel(namespace=ns, manifold_name=mf.name, label=label)
-            for label in mf.node_labels
+    concepts = [
+        ResolvedConcept(
+            namespace=ns, name=mf.name, folder=mf.folder, tags=list(mf.tags or []),
         )
-        # Only a 2-node ``pca`` fit reads as a vector composite — its name maps
-        # to node 0. Multi-node / curved / authored manifolds are addressed by
-        # ``<name>%<label>`` only and never surface in the name view.
-        if mf.fit_mode == "pca" and len(mf.node_labels) == 2:
-            names.append(ResolvedManifoldName(
-                namespace=ns, manifold_name=mf.name, pole_label=mf.node_labels[0],
-            ))
-
-    index = _ManifoldIndex(concepts=concepts, labels=labels, names=names)
+        for ns, mf in folders
+    ]
+    entries: list[ManifoldEntry] = [
+        (ns, mf.name, mf.fit_mode, list(mf.node_labels)) for ns, mf in folders
+    ]
+    index = _ManifoldIndex(
+        concepts=concepts, entries=entries, core=_core.SelectorIndex(entries),
+    )
     _index_cache[root] = (fingerprint, index)
     return index
+
+
+def selector_index() -> _core.SelectorIndex:
+    """The core's view of the installed manifolds (memoized like every view)."""
+    return _manifold_index().core
 
 
 def invalidate() -> None:
@@ -267,6 +275,7 @@ def resolve(selector: Selector) -> list[ResolvedConcept]:
     raise SelectorError(f"unknown selector kind: {selector.kind}")
 
 
+@shadowed("legacy_selectors.canonicalize_atom")
 def canonicalize_atom(raw: str) -> tuple[str, str]:
     """Peel a ``:variant`` suffix and canonicalize a concept reference.
 
@@ -274,29 +283,16 @@ def canonicalize_atom(raw: str) -> tuple[str, str]:
     (the default when no suffix is present), ``sae`` (unique SAE variant),
     ``sae-<release>``, ``role``, ``role-<id>``, or ``from``/``from-<src>``.
     Returns ``(canonical, variant)`` — the canonicalized slug and the parsed
-    variant.  This is the surviving behavior of the retired ``resolve_pole``:
-    bipolar-pole alias resolution (``wolf`` → ``deer.wolf @ -0.5``) moved
-    entirely to the **manifold** tier (a bipolar concept is a 2-node ``pca``
-    manifold), so a bare pole resolves through the label tier of
-    :func:`resolve_bare_atom` as an affine ``%`` push and there is no distinct
-    pole artifact left to scan / sign-flip — only the slug + variant peel
-    remains.
+    variant.  Bipolar-pole alias resolution lives in the **manifold** tier (a
+    bipolar concept is a 2-node ``pca`` manifold), so a bare pole resolves
+    through the label tier of :func:`resolve_bare_atom` as an affine ``%``
+    push; only the slug + variant peel remains here.
 
     Raises:
         SelectorError: when the ``:variant`` suffix doesn't match
             ``VARIANT_SUFFIX_RE``.
     """
-    variant = "raw"
-    if ":" in raw:
-        name_part, maybe_variant = raw.rsplit(":", 1)
-        if VARIANT_SUFFIX_RE.match(maybe_variant):
-            variant = maybe_variant
-            raw = name_part
-        else:
-            raise SelectorError(f"unknown variant '{maybe_variant}' in '{raw}'")
-
-    slug = canonical_concept_name(raw)
-    return slug, variant
+    return _core.canonicalize_atom(raw)
 
 
 @dataclass(frozen=True)
@@ -318,48 +314,26 @@ class ResolvedManifoldLabel:
         return f"{self.namespace}/{self.manifold_name}"
 
 
+@shadowed("legacy_selectors.resolve_manifold_label")
 def resolve_manifold_label(
     label: str, *, namespace: Optional[str] = None,
 ) -> Optional[ResolvedManifoldLabel]:
     """Resolve a bare label to (namespace, manifold, label) — or ``None``.
 
-    Tier 1 of :func:`resolve_bare_atom`.  Scans the memoized manifold-label
-    index (every installed manifold, or every manifold inside ``namespace``
-    when set) for one whose ``node_labels`` contains ``label``.  Returns a
-    :class:`ResolvedManifoldLabel` on a single
-    match, ``None`` when nothing matches (the caller falls through to
-    other resolution tiers — e.g. a fresh concept), and raises
-    :class:`AmbiguousSelectorError` when multiple manifolds carry a
-    node by the same label.  The bare-pole/label collapse (a bipolar
-    concept *is* a 2-node manifold) lets ``persona`` (the manifold node)
-    and ``angry`` (the bipolar pole) resolve through this one surface; a hit
-    routes to a ``<manifold>%<label>``
-    :class:`~drowse.steering.grammar.ManifoldTerm`.
+    Tier 1 of :func:`resolve_bare_atom`: the installed manifold (inside
+    ``namespace`` when set) whose ``node_labels`` contains ``label``.  ``None``
+    when nothing matches (the caller falls through to other tiers), and
+    :class:`AmbiguousSelectorError` when several manifolds carry a node by
+    that label.  The bare-pole/label collapse (a bipolar concept *is* a
+    2-node manifold) lets ``persona`` (a manifold node) and ``angry`` (a
+    bipolar pole) resolve through this one surface; a hit routes to a
+    ``<manifold>%<label>`` :class:`~drowse.steering.grammar.ManifoldTerm`.
 
-    The index is the all-namespace walk, narrowed in memory — bare-label
-    resolution dominates and a namespace-scoped query is just a filter.
-    The lookup is a folder scan, not a fitted-tensor check — labels
-    exist on the artifact regardless of whether the manifold has been
-    fitted for the loaded model.  A persona manifold authored on
-    disk but never fitted still surfaces here.
+    The lookup is a folder scan, not a fitted-tensor check: a persona
+    manifold authored on disk but never fitted still surfaces here.
     """
-    index = _manifold_index().labels
-    matches = [
-        m for m in index
-        if m.label == label
-        and (namespace is None or m.namespace == namespace)
-    ]
-    if not matches:
-        return None
-    if len(matches) > 1:
-        qualified = ", ".join(
-            f"{m.manifold_key} (label '{m.label}')" for m in matches
-        )
-        raise AmbiguousSelectorError(
-            f"ambiguous manifold label '{label}': matches {qualified}. "
-            f"Specify the manifold explicitly as <ns>/<name>%{label}."
-        )
-    return matches[0]
+    hit = _core.resolve_manifold_label(selector_index(), label, namespace)
+    return None if hit is None else ResolvedManifoldLabel(*hit)
 
 
 @dataclass(frozen=True)
@@ -382,6 +356,7 @@ class ResolvedManifoldName:
         return f"{self.namespace}/{self.manifold_name}"
 
 
+@shadowed("legacy_selectors.resolve_manifold_name")
 def resolve_manifold_name(
     name: str, *, namespace: Optional[str] = None,
 ) -> Optional[ResolvedManifoldName]:
@@ -393,21 +368,8 @@ def resolve_manifold_name(
     other tiers), and raises :class:`AmbiguousSelectorError` when the same
     name lives in two namespaces and none was specified.
     """
-    index = _manifold_index().names
-    matches = [
-        m for m in index
-        if m.manifold_name == name
-        and (namespace is None or m.namespace == namespace)
-    ]
-    if not matches:
-        return None
-    if len(matches) > 1:
-        qualified = ", ".join(m.manifold_key for m in matches)
-        raise AmbiguousSelectorError(
-            f"ambiguous manifold name '{name}': matches {qualified}. "
-            f"Specify the namespace as <ns>/{name}."
-        )
-    return matches[0]
+    hit = _core.resolve_manifold_name(selector_index(), name, namespace)
+    return None if hit is None else ResolvedManifoldName(*hit)
 
 
 @dataclass(frozen=True)
@@ -434,6 +396,7 @@ class ResolvedBareAtom:
     pole: Optional[tuple[str, str]] = None
 
 
+@shadowed("legacy_selectors.resolve_bare_atom")
 def resolve_bare_atom(
     concept: str,
     *,
@@ -443,9 +406,8 @@ def resolve_bare_atom(
 ) -> ResolvedBareAtom:
     """Resolve a bare atom through the whole bare-atom tier ladder.
 
-    This is the **single owner** of the ordering + arbitration the steering
-    grammar used to hand-sequence (`steering.grammar`): a concept *is* a
-    manifold now, so a bare reference resolves, in order:
+    The ladder is drowse-core's (``selectors::resolve_bare_atom``), the one
+    the steering grammar runs for every bare atom.  In order:
 
     1. **manifold-label tier** (:func:`resolve_manifold_label`) — when the atom is a
        plain bare slug (``variant == "raw"``, no user-typed namespace, no
@@ -459,43 +421,24 @@ def resolve_bare_atom(
        ``namespace``.
     3. **pole canonicalization** (:func:`canonicalize_atom`) — neither manifold
        tier matched, so the atom is a plain vector concept: peel the
-       ``:variant`` suffix + canonicalize the slug.  Every bipolar pole is
-       itself a node label, so a bare pole has already resolved through tier 1
-       — this tier carries the genuine fresh-vector / variant / dotted-name
-       references.
+       ``:variant`` suffix + canonicalize the slug.
 
     ``namespace`` is the default (expression-level) namespace scope;
     ``typed_namespace`` is the namespace the user explicitly typed on the atom
     (``None`` for a bare reference).  The manifold tiers read the memoized
-    index, which already skips malformed folders, so any other failure there
-    is a real fault and propagates rather than silently demoting a label to
-    the pole tier.
+    index, which already skips malformed folders, and the index is read only
+    when a manifold tier runs.
 
     Raises:
         AmbiguousSelectorError: a cross-namespace / cross-manifold collision in
             either manifold tier.
         SelectorError: an unknown ``:variant`` suffix (from tier 3).
     """
-    # Tier 1 — manifold-label.  Gated to a plain bare slug: a typed namespace,
-    # a non-``raw`` variant, or a bipolar ``.`` all skip it (those forms are
-    # addressed explicitly and must not alias to an arbitrary node label).
-    if (
-        variant == "raw"
-        and typed_namespace is None
-        and "." not in concept
-    ):
-        label_hit = resolve_manifold_label(concept, namespace=namespace)
-        if label_hit is not None:
-            return ResolvedBareAtom(kind="label", manifold=label_hit)
-
-    # Tier 2 — composite-name (the 2-node ``pca`` vector-composite read path).
-    # ``formal.casual`` skips tier 1 on the ``.`` and lands here.
-    if variant == "raw":
-        ns_scope = typed_namespace or namespace
-        name_hit = resolve_manifold_name(concept, namespace=ns_scope)
-        if name_hit is not None:
-            return ResolvedBareAtom(kind="name", manifold_name=name_hit)
-
-    # Tier 3 — plain vector concept: peel + canonicalize.
-    raw = concept if variant == "raw" else f"{concept}:{variant}"
-    return ResolvedBareAtom(kind="pole", pole=canonicalize_atom(raw))
+    hit = _core.resolve_bare_atom(
+        concept, namespace, typed_namespace, variant, selector_index,
+    )
+    if hit[0] == "label":
+        return ResolvedBareAtom(kind="label", manifold=ResolvedManifoldLabel(*hit[1:]))
+    if hit[0] == "name":
+        return ResolvedBareAtom(kind="name", manifold_name=ResolvedManifoldName(*hit[1:]))
+    return ResolvedBareAtom(kind="pole", pole=(hit[1], hit[2]))

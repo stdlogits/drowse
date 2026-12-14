@@ -149,7 +149,7 @@ def resolve_fit_layers(
     mode, not a wall-time lever); so is a layer outside the model, a layer
     no requested site holds, or a site left with no layer.
     """
-    from drowse.model.arch import workspace_layer_indices
+    from drowse.model.layers import workspace_layer_indices
 
     chosen = [site for site in LENS_SITES if site in set(sites)]
     if not chosen or len(chosen) != len(tuple(sites)):

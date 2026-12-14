@@ -140,18 +140,6 @@ def config_model_shape(model_id: str) -> tuple[int, int]:
     return int(n_layers), int(hidden)
 
 
-def workspace_layer_indices(
-    candidates: "list[int] | range", n_layers: int,
-) -> list[int]:
-    """Canonical 40–90% workspace-band filter with shallow-model fallback."""
-    available = [int(layer) for layer in candidates]
-    band = [
-        layer for layer in available
-        if 0.40 <= layer / max(n_layers - 1, 1) <= 0.90
-    ]
-    return band or available
-
-
 def _config_width(config: Any, name: str) -> int | None:
     """A config's per-layer width ``name``; the widest when it is per layer, else ``None``."""
     value = getattr(config, name, None)

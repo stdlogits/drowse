@@ -121,6 +121,7 @@ version = "0.1.0"
 dependencies = [
  "drowse-core",
  "pyo3",
+ "pyo3-build-config",
 ]
 
 [[package]]

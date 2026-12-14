@@ -4,17 +4,18 @@ namespaces, and unit references.
 Pure string rules, no model or IO, at the bottom of the layer order so the
 store, the steering grammar and the session share one definition
 (:func:`canonical_concept_name`, :data:`RESERVED_NAMESPACES`,
-:func:`parse_unit_ref`).
+:func:`parse_unit_ref`).  drowse-core implements them
+(``crates/drowse-core/src/naming.rs``); this module keeps the unit reference
+classes Python code holds and delegates the rules.
 """
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import ClassVar
 
-from drowse.errors import UnitRefError
+from drowse import _core
+from drowse._shadow import shadowed
 
-_SLUG_RE = re.compile(r"[^a-z0-9]+")
 BIPOLAR_SEP = "."
 
 #: The reserved namespaces whose names are model units, the kinds
@@ -22,15 +23,16 @@ BIPOLAR_SEP = "."
 #: (:class:`HeadRef`), attention neurons (:class:`AttnNeuronRef`), query
 #: neurons (:class:`QueryNeuronRef`) and experts (:class:`ExpertRef`).  A unit
 #: name carries its layer.
-UNIT_NAMESPACES = frozenset({"neuron", "head", "attn", "query", "expert"})
+UNIT_NAMESPACES = frozenset(_core.UNIT_NAMESPACES)
 
 #: Instrument namespaces: atoms under them name instrument units (J-/S-lens
 #: tokens, SAE features, the model's units), not fitted concepts.  Their
 #: names skip slug canonicalization and take no variant, and no manifold may
 #: be authored under them.
-RESERVED_NAMESPACES = frozenset({"jlens", "slens", "sae"}) | UNIT_NAMESPACES
+RESERVED_NAMESPACES = frozenset(_core.RESERVED_NAMESPACES)
 
 
+@shadowed("legacy_naming._slug")
 def _slug(s: str) -> str:
     """Normalize a single pole label to `[a-z0-9_]`.
 
@@ -38,9 +40,10 @@ def _slug(s: str) -> str:
     separator `.` — that is reserved for joining two slugged poles in
     `canonical_concept_name`.
     """
-    return _SLUG_RE.sub("_", s.strip().lower()).strip("_")
+    return _core.slug(s)
 
 
+@shadowed("legacy_naming.canonical_concept_name")
 def canonical_concept_name(concept: str, baseline: str | None = None) -> str:
     """Return the canonical on-disk name for a concept.
 
@@ -52,22 +55,10 @@ def canonical_concept_name(concept: str, baseline: str | None = None) -> str:
     and each side is slugged independently. This makes `/steer happy.sad`
     and `/steer happy - sad` resolve to the same cache entry.
     """
-    if baseline is None:
-        if BIPOLAR_SEP in concept:
-            pos, neg = concept.split(BIPOLAR_SEP, 1)
-            return f"{_slug(pos)}{BIPOLAR_SEP}{_slug(neg)}"
-        return _slug(concept)
-    return f"{_slug(concept)}{BIPOLAR_SEP}{_slug(baseline)}"
+    return _core.canonical_concept_name(concept, baseline)
 
 
 # -- unit references ----------------------------------------------------------
-
-#: ``L<layer><letter><index>``, case-insensitive, the letter as neuron-lens.com
-#: addresses the unit (``/<model>/L<layer>/<letter><index>``).  The letter
-#: form (rather than ``8.344``) is what the steering lexer can keep as one
-#: identifier.  ASCII digits only: ``\d`` would take any Unicode decimal
-#: digit and canonicalize ``L٨n344`` to ``L8n344``.
-_UNIT_RE = re.compile(r"[Ll]([0-9]+)([A-Za-z])([0-9]+)")
 
 
 @dataclass(frozen=True, order=True)
@@ -160,6 +151,7 @@ UNIT_TYPES: dict[str, type[UnitRef]] = {
 assert set(UNIT_TYPES) == UNIT_NAMESPACES
 
 
+@shadowed("legacy_naming.parse_unit_ref")
 def parse_unit_ref(namespace: str, text: str) -> UnitRef:
     """Parse the name after a unit namespace into its reference.
 
@@ -169,18 +161,7 @@ def parse_unit_ref(namespace: str, text: str) -> UnitRef:
     (``neuron/`` ``n``, ``head/`` ``h``, ``attn/`` ``a``, ``query/`` ``q``,
     ``expert/`` ``e``).  Raises :class:`~drowse.errors.UnitRefError` (400)
     otherwise.  Whether the layer and index exist is checked against the
-    model, not here.
+    model, not here.  A layer or index past 2**32 counts as malformed.
     """
-    cls = UNIT_TYPES.get(namespace)
-    if cls is None:
-        raise UnitRefError(
-            f"'{namespace}/' is not a unit namespace "
-            f"(units: {', '.join(sorted(UNIT_NAMESPACES))})"
-        )
-    match = _UNIT_RE.fullmatch(text)
-    if match is None or match.group(2).lower() != cls.letter:
-        raise UnitRefError(
-            f"'{namespace}/{text}' is not a well-formed {namespace}/ name; write "
-            f"L<layer>{cls.letter}<index> (e.g. '{namespace}/{cls.example}')"
-        )
-    return cls(int(match.group(1)), int(match.group(3)))
+    kind, layer, index = _core.parse_unit_ref(namespace, text)
+    return UNIT_TYPES[kind](layer, index)
