@@ -2497,24 +2497,8 @@ pub fn select_topology_from_targets(
             } else {
                 topology.persistent_loops
             };
-            let mut null_score = 0.0;
-            for offsets in target_offsets.windows(2) {
-                let layer = &targets[offsets[0] as usize..offsets[1] as usize];
-                let columns = layer.len() / node_count;
-                for column in 0..columns {
-                    let mean = layer
-                        .chunks_exact(columns)
-                        .map(|row| row[column])
-                        .sum::<f64>()
-                        / node_count as f64;
-                    let rss = layer
-                        .chunks_exact(columns)
-                        .map(|row| math::square(row[column] - mean))
-                        .sum::<f64>();
-                    null_score += node_count as f64 * rss / (node_count - 1).pow(2) as f64;
-                }
-            }
-            let viable = score.is_finite() && null_score > 0.0 && score <= null_score;
+            let viable =
+                periodic_beats_mean(score, mean_only_gcv(&targets, target_offsets, node_count));
             candidates.push(TopologyCandidate {
                     name: format!("torus-T{}", topology.dimensions),
                     fit_mode: "spectral".to_string(),
@@ -2806,6 +2790,40 @@ fn ols_gcv_score(
         total += node_count as f64 * rss / (slack * slack) as f64;
     }
     Ok(total)
+}
+
+/// The mean-only GCV baseline: `Σ K·RSS₀/(K − 1)²` over every target column
+/// of every layer, `RSS₀` the residual of predicting the column by its mean
+/// (one effective degree of freedom), on the same scale as [`rbf_gcv_score`].
+fn mean_only_gcv(targets: &[f64], target_offsets: &[u32], node_count: usize) -> f64 {
+    let mut total = 0.0;
+    for offsets in target_offsets.windows(2) {
+        let layer = &targets[offsets[0] as usize..offsets[1] as usize];
+        let columns = layer.len() / node_count;
+        for column in 0..columns {
+            let mean = layer
+                .chunks_exact(columns)
+                .map(|row| row[column])
+                .sum::<f64>()
+                / node_count as f64;
+            let rss = layer
+                .chunks_exact(columns)
+                .map(|row| math::square(row[column] - mean))
+                .sum::<f64>();
+            total += node_count as f64 * rss / (node_count - 1).pow(2) as f64;
+        }
+    }
+    total
+}
+
+/// Whether a periodic chart's GCV `score` earns it a place in the `auto`
+/// contest: finite and no worse than the mean-only baseline. A loop in the
+/// node geometry whose chart predicts the targets no better than their mean
+/// is not evidence for a periodic domain, so the candidate is recorded as
+/// non-viable ("does not improve on the mean-only prediction baseline").
+/// Constant targets (a zero baseline) give nothing to improve on.
+fn periodic_beats_mean(score: f64, mean_only: f64) -> bool {
+    score.is_finite() && mean_only > 0.0 && score <= mean_only
 }
 
 fn rbf_gcv_score(
@@ -4362,6 +4380,73 @@ fn restricted_softmax(values: &[f64], excluded: &[bool]) -> KernelResult<Vec<f64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A 12-node ring's periodic chart (`cos θ, sin θ`), its RBF plan and the
+    /// GCV score that chart earns on `targets` (one layer), beside the
+    /// mean-only baseline the guard compares it with.
+    fn ring_scores(targets: &[f64]) -> (f64, f64) {
+        let nodes = 12;
+        let angles: Vec<f64> = (0..nodes)
+            .map(|k| 2.0 * core::f64::consts::PI * k as f64 / nodes as f64)
+            .collect();
+        let embedded = embed_periodic_angles(&angles, nodes, 1).unwrap();
+        let plan = prepare_rbf_fit_plan(&embedded, nodes, 2).unwrap();
+        let offsets = [0, targets.len() as u32];
+        let score = rbf_gcv_score(&plan, targets, &offsets, None).unwrap();
+        (score, mean_only_gcv(targets, &offsets, nodes))
+    }
+
+    #[test]
+    fn periodic_guard_accepts_a_chart_that_beats_the_mean() {
+        // Targets that move around the ring: the chart predicts them.
+        let targets: Vec<f64> = (0..12)
+            .flat_map(|k| {
+                let theta = 2.0 * core::f64::consts::PI * k as f64 / 12.0;
+                let wobble = 0.05 * math::sin(3.0 * theta);
+                [
+                    3.0 * math::cos(theta) + wobble,
+                    2.0 * math::sin(theta) - wobble,
+                ]
+            })
+            .collect();
+        let (score, mean_only) = ring_scores(&targets);
+        assert!(score < mean_only, "GCV {score} vs mean-only {mean_only}");
+        assert!(periodic_beats_mean(score, mean_only));
+    }
+
+    #[test]
+    fn periodic_guard_refuses_a_chart_that_does_not_beat_the_mean() {
+        // Targets that alternate node to node: orthogonal to the chart's
+        // affine part, so no smoothing of the ring predicts them better than
+        // their mean does.
+        let targets: Vec<f64> = (0..12)
+            .flat_map(|k| {
+                let sign = if k % 2 == 0 { 1.0 } else { -1.0 };
+                [sign, -0.5 * sign]
+            })
+            .collect();
+        let (score, mean_only) = ring_scores(&targets);
+        assert!(score > mean_only, "GCV {score} vs mean-only {mean_only}");
+        assert!(!periodic_beats_mean(score, mean_only));
+    }
+
+    #[test]
+    fn periodic_guard_edges() {
+        // A tie stands; a non-finite score or a zero baseline (constant
+        // targets) never does.
+        assert!(periodic_beats_mean(1.0, 1.0));
+        assert!(!periodic_beats_mean(f64::INFINITY, 1.0));
+        assert!(!periodic_beats_mean(f64::NAN, 1.0));
+        assert!(!periodic_beats_mean(0.0, 0.0));
+        let constant = vec![2.5; 24];
+        assert_eq!(mean_only_gcv(&constant, &[0, 24], 12), 0.0);
+        // Two layers sum: K·RSS₀/(K − 1)² per column.
+        let layer: Vec<f64> = (0..4).map(f64::from).collect();
+        let both: Vec<f64> = layer.iter().chain(&layer).copied().collect();
+        let one = mean_only_gcv(&layer, &[0, 4], 4);
+        assert!((one - 4.0 * 5.0 / 9.0).abs() < 1e-12);
+        assert!((mean_only_gcv(&both, &[0, 4, 8], 4) - 2.0 * one).abs() < 1e-12);
+    }
 
     #[test]
     fn angular_harmonic_detects_multiples() {

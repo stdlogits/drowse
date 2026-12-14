@@ -167,6 +167,49 @@ def test_select_circle_is_periodic() -> None:
     assert choice.coords.shape[1] == 1
 
 
+def _ring_with_targets(alternate: bool):
+    """A 12-node ring as the consensus geometry, over per-layer centroids that
+    either follow the ring or alternate node to node along it."""
+    k = 12
+    wh = isotropic_whitener(_LAYERS, _D)
+    ring = _stacks_from_coords(_circle(k), noise=0.0)
+    if alternate:
+        signs = torch.tensor([1.0 if i % 2 == 0 else -1.0 for i in range(k)])
+        stacks = {
+            layer: signs[:, None] * ring[layer][:1] + 0.01 * ring[layer]
+            for layer in _LAYERS
+        }
+    else:
+        stacks = ring
+    grams = {
+        layer: wh.subspace_gram(layer, stacks[layer] - stacks[layer].mean(0, keepdim=True))
+        for layer in _LAYERS
+    }
+    ring_grams = [
+        wh.subspace_gram(layer, ring[layer] - ring[layer].mean(0, keepdim=True))
+        for layer in _LAYERS
+    ]
+    consensus = torch.stack(ring_grams).mean(0)
+    choice = select_topology(stacks, grams, consensus, whitener=wh, max_dim=6)
+    (periodic,) = [c for c in choice.candidates if c.name == "torus-T1"]
+    return choice, periodic
+
+
+def test_periodic_chart_must_beat_the_mean_only_baseline() -> None:
+    """The ring is detected either way; its chart enters the contest only when
+    it predicts the node targets better than their mean (drowse-core's
+    ``periodic_guard_*`` tests pin the guard itself)."""
+    choice, periodic = _ring_with_targets(alternate=False)
+    assert periodic.viable
+    assert choice.winner_name == "torus-T1"
+
+    choice, periodic = _ring_with_targets(alternate=True)
+    assert not periodic.viable
+    assert periodic.reason == "Periodic fit does not improve on the mean-only prediction baseline"
+    assert choice.winner_name != "torus-T1"
+    assert not any(getattr(axis, "periodic", False) for axis in getattr(choice.domain, "axes", ()))
+
+
 def test_select_ellipse_is_periodic() -> None:
     # The case that defeated the geometric heuristic: a linearly-mapped circle
     # is an ellipse, but PH still reads one loop.
