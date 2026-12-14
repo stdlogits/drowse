@@ -32,6 +32,8 @@ class is patched.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
@@ -71,6 +73,23 @@ def _restore_states(snapshot: tuple[_StateSnapshot, ...]) -> None:
     with torch.inference_mode():
         for layer, kind, idx, saved in snapshot:
             getattr(layer, kind)[idx].copy_(saved)
+
+
+@contextmanager
+def _recurrent_hidden(snapshot: tuple[_StateSnapshot, ...]) -> Iterator[None]:
+    """Mark the snapshotted recurrent states uninitialized while upstream crops."""
+    flags = [
+        (layer.is_recurrent_states_initialized, idx)
+        for layer, kind, idx, _saved in snapshot
+        if kind == "recurrent_states"
+    ]
+    for initialized, idx in flags:
+        initialized[idx] = False
+    try:
+        yield
+    finally:
+        for initialized, idx in flags:
+            initialized[idx] = True
 
 
 def _rewind_static(cache: Any, prefix_len: int) -> bool:
@@ -168,17 +187,26 @@ class PrefixCacheEntry:
         """Rewind the cache to the prefix; ``False`` means drop the entry."""
         cache = self.past_key_values
         try:
-            if self.static:
-                if not _rewind_static(cache, self.prefix_len):
-                    return False
-            else:
-                extra = int(cache.get_seq_length()) - self.prefix_len
-                if extra < 0:
-                    return False
-                # ``crop(0)`` still trims recorded conv / sliding tails back to
-                # their working size, so it runs even with nothing to drop.
-                cache.crop(-extra)
-            _restore_states(self.state_snapshot)
+            # The cache's tensors were made under generation's inference mode
+            # (a hybrid layer's ``cumulative_length_linear`` among them), and an
+            # inference tensor takes in-place updates only inside it.
+            with torch.inference_mode():
+                if self.static:
+                    if not _rewind_static(cache, self.prefix_len):
+                        return False
+                else:
+                    extra = int(cache.get_seq_length()) - self.prefix_len
+                    if extra < 0:
+                        return False
+                    # ``crop(0)`` still trims recorded conv / sliding tails back to
+                    # their working size, so it runs even with nothing to drop.
+                    # Upstream's crop rewinds a recurrent state from its own
+                    # per-step history, which the entry never records (a state a
+                    # step is the memory upstream warns about); the snapshot
+                    # restores those states instead, so the crop skips them.
+                    with _recurrent_hidden(self.state_snapshot):
+                        cache.crop(-extra)
+                _restore_states(self.state_snapshot)
         except (AttributeError, TypeError, ValueError, RuntimeError):
             return False
         return True
