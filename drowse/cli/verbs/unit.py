@@ -230,7 +230,7 @@ def run_ls(args: argparse.Namespace) -> None:
         return
     for row in rows:
         state = "bound" if row["bound"] else ("available" if row["available"] else "none")
-        line = f"{row['model_id']:<24} {state:<10}"
+        line = f"{row['model_id']:<36} {state:<10}"
         if row["binding"]:
             line += f" {row['repo']}@{str(row['binding']['revision'])[:12]} · {row['binding']['files']} tables"
             line += f" · fetched {row['binding']['fetched_at']}"
@@ -259,7 +259,7 @@ GROUP = Verb(
                 "the depth rule (S early, R late): what a neuron writes and fires "
                 "on per pole, what a head copies and reads, which neurons write a "
                 "token or make up a direction; with the neuron-lens catalog's "
-                "labels where one exists (Qwen3-8B, Gemma 4 12B).",
+                "labels where one exists (every model neuron-lens catalogs).",
     verbs=(
         Verb(
             "read", "What one unit is about, from its weights",

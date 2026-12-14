@@ -262,21 +262,33 @@ bound catalog, else is absent with the reason.
 
 ## The catalog (`catalog.py`)
 
-`stdlogits/neuron-lens` catalogues every pole and head of `Qwen/Qwen3-8B` and
-`google/gemma-4-12B` (base models; an instruction-tuned checkpoint has other
-neurons and gets none). `unit fetch` binds it at `CATALOG_REVISION`, copying
-`neurons/labels/L<LL>.parquet` and `heads/labels.parquet` whole and the `acts` and
-`legible` tables projected to their scalar columns (`NEURON_COLUMNS`/
-`HEAD_COLUMNS`) over HTTP ranges, so bulk columns never download, plus
-`token_counts.pt`'s total counts (loaded `weights_only`, stored as
-`token_counts.safetensors`: the S read's token mask, `drowse/lens/AGENTS.md`).
-`reads`, `drivers`, media and the causal sample are not fetched. The binding is
-staged and promoted to `models/<id>/units/catalog/` with `catalog.json`; one of
-another format, repository or commit is not read (fetch again with `-f`). Every
-label carries `LABEL_CREDIT` ("Labels by Claude Haiku 5.5") and the unit's page,
-`https://neuron-lens.com/<slug>/L<layer>/n<index>` or `/h<index>`. An
-uncatalogued model is `NoUnitCatalogError` (404); reading or fetching needs
-pyarrow (`drowse.ai[hf]`), else `UnitCatalogDependencyError` (503).
+neuron-lens catalogs every model it releases (`CATALOG_MODELS`, built from
+`base.neuron_lens.RELEASED`: Qwen3, Qwen3.5, Gemma 4, OLMo 3, OLMo Hybrid,
+Olmicro and Pythia, base and post-trained checkpoints alike), one dataset per
+family, `stdlogits/neuron-lens-<family>` (the 2.x `stdlogits/neuron-lens` holds
+only a card). `unit fetch` binds a model at its family's `CATALOG_REVISIONS`
+commit, copying each kind's `labels` whole and its `acts` projected to scalar
+columns (`KINDS`: `neurons/`, `attn_neurons/`, `query_neurons/` per layer,
+`L<LL>.parquet`, `+` poles then `−`; `heads/`, `experts/` one keyed table)
+over HTTP ranges, so bulk columns never download, plus `token_counts.pt`'s
+total counts (loaded `weights_only`, stored as `token_counts.safetensors`: the
+S read's token mask, `drowse/lens/AGENTS.md`). `reads`, `drivers`, `edges`,
+`firings`, media and the causal sample are not fetched. Labels cover the
+post-trained models and carry `labelled_on` (a base takes its sibling's); the
+sparse models and Pythia are unlabelled, experts everywhere. A hybrid model's
+head table is ragged (a DeltaNet layer's value heads beside an attention
+layer's query heads), so keyed tables are read through their `(layer, unit)`
+keys, never a stride. The binding is staged and promoted to
+`models/<id>/units/catalog/` with `catalog.json` (`CATALOG_FORMAT` 3); one of
+another format, repository or commit is not read (fetch again with `-f`).
+`UnitCatalog.label(ref, pole)` and `acts(ref, pole)` answer every kind;
+`pole_tops(kind, layer, column)` and `expert_tops()` give the per-kind
+`act_top`/`out_top` a reading scale divides by. Every label carries
+`LABEL_CREDIT` ("Labels by Claude Haiku 5.5") and the unit's page,
+`https://neuron-lens.com/<slug>/L<layer>/<letter><index>` (`n`, `h`, `a`, `q`,
+`e`: `unit_url`). An uncatalogued model is `NoUnitCatalogError` (404); reading
+or fetching needs pyarrow (`drowse.ai[hf]`), else `UnitCatalogDependencyError`
+(503).
 `CatalogBinding` opens lazily and checks `catalog.json`'s on-disk identity (inode,
 mtime, size; one `stat`) on every `get`, so a fetch or removal from another
 process (`drowse unit fetch` beside a running server) reaches the session at

@@ -1349,16 +1349,16 @@ export interface UnitCatalogBlockJSON {
 
 /**
  * ``GET .../instruments/units/catalog`` — the model's neuron-lens catalog:
- * ``available`` (catalogued), ``bound`` (fetched at the pinned commit) or
- * why not.
+ * ``available`` (catalogued: its family's dataset ``repo`` at the pinned
+ * ``revision``), ``bound`` (fetched at that commit) or why not.
  */
 export interface UnitCatalogJSON {
   model_id: string;
   available: boolean;
   bound: boolean;
   slug: string | null;
-  repo: string;
-  revision: string;
+  repo: string | null;
+  revision: string | null;
   credit: string | null;
   reason: string | null;
   binding: UnitCatalogBindingJSON | null;
@@ -1430,18 +1430,23 @@ export interface UnitHalfJSON {
 
 /**
  * A catalog label (neuron-lens, by Claude Haiku 5.5): what the unit fires
- * on, attends to (heads) and writes, with confidences; its legibility
- * tests; the credit and the unit's neuron-lens.com page.
+ * on, attends to (heads), keys and queries on (query neurons) and writes,
+ * with confidences; the model whose label it is (``labelled_on``: a base
+ * takes its post-trained sibling's); the credit and the unit's
+ * neuron-lens.com page.
  */
 export interface UnitLabelJSON {
   fires?: string | null;
   fires_conf?: number | null;
   attends?: string | null;
   attends_conf?: number | null;
+  key?: string | null;
+  key_conf?: number | null;
+  query?: string | null;
+  query_conf?: number | null;
   writes?: string | null;
   writes_conf?: number | null;
-  note?: string | null;
-  legible?: Record<string, unknown> | null;
+  labelled_on?: string | null;
   credit: string;
   url: string;
   /** Open shape — the producer may carry more than the

@@ -282,12 +282,13 @@ the rest of the layer. `drowse unit top owl --by writes` finds the neurons that
 write a token most specifically, and `drowse unit find deceptive` the neurons a
 steering direction is made of.
 
-For Qwen3-8B and Gemma 4 12B the
-[neuron-lens catalog](https://huggingface.co/datasets/stdlogits/neuron-lens)
-adds a label to every neuron pole and head, written by Claude Haiku 5.5, and
-how often each fires; `drowse unit fetch MODEL` binds it (labels and small
-tables only, pinned to a commit), and every unit view then links to the unit's
-page on [neuron-lens.com](https://neuron-lens.com). A unit's readings then
+For every model [neuron-lens](https://neuron-lens.com) catalogs (Qwen3,
+Qwen3.5, Gemma 4, OLMo 3, OLMo Hybrid, Olmicro, Pythia; one dataset per family,
+`stdlogits/neuron-lens-<family>`) the catalog adds how often each unit fires
+and, on the labelled models, a label written by Claude Haiku 5.5, for every
+neuron pole, head, attention neuron, query neuron and expert; `drowse unit
+fetch MODEL` binds it (labels and small tables only, pinned to a commit), and
+every unit view then links to the unit's page on neuron-lens.com. A unit's readings then
 divide by the catalog's typical high firing, so 1.0 means "as strong as this
 unit usually fires in text"; without a catalog they divide by its typical
 firing on Drowse's neutral statements, a smaller sample, so the same firing
@@ -451,7 +452,7 @@ drowse lens top Qwen/Qwen3-8B "The capital of France is" --site out
 drowse lens decompose deceptive -m Qwen/Qwen3-8B --dictionary tokens-in
 
 # Neurons and heads: what one is about, who writes a token, what a direction is made of
-drowse unit fetch Qwen/Qwen3-8B                      # the neuron-lens labels (Qwen3-8B, Gemma 4 12B)
+drowse unit fetch Qwen/Qwen3-8B                      # the neuron-lens catalog (any model it catalogs)
 drowse unit read neuron/L8n344 -m Qwen/Qwen3-8B --hide-hubs
 drowse unit read head/L20h17 -m Qwen/Qwen3-8B
 drowse unit top owl -m Qwen/Qwen3-8B --by fires --layers 0-12

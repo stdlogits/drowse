@@ -299,17 +299,18 @@ export function patternRows(
   return patterns.map(p => ({ unit: p.unit, short: unitShort(p.unit), layer: p.layer, contribution: p.contribution, ...heatRow(p.weights, context) }));
 }
 
-/** A unit's label as a row shows it: what it writes, else what it fires on or attends to, else
- *  the note; the tip holds every part. */
+/** A unit's label as a row shows it: what it writes, else what it fires on or attends to, else a
+ *  query neuron's key and query; the tip holds every part. */
 export function labelText(label: UnitLabelJSON | null | undefined, kind: "neuron" | "head"): { text: string; tip: string } | null {
   if (!label) return null;
-  const text = label.writes ?? (kind === "head" ? label.attends : label.fires) ?? label.fires ?? label.attends ?? label.note ?? null;
+  const text = label.writes ?? (kind === "head" ? label.attends : label.fires) ?? label.fires ?? label.attends ?? label.key ?? label.query ?? null;
   if (!text) return null;
   const parts = [
     label.fires ? `fires on ${label.fires}` : "",
     label.attends ? `attends to ${label.attends}` : "",
+    label.key ? `keys on ${label.key}` : "",
+    label.query ? `queries on ${label.query}` : "",
     label.writes ? `writes ${label.writes}` : "",
-    label.note ?? "",
   ].filter(Boolean);
   return { text, tip: parts.join(" · ") };
 }

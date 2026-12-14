@@ -68,7 +68,10 @@ def test_catalog_verbs_never_load_a_model(
     attempts = poison_session(monkeypatch)
     main(["unit", "ls", "-j"])
     rows = _json(capsys)
-    assert {row["model_id"] for row in rows} == {"Qwen/Qwen3-8B", "google/gemma-4-12B"}
+    from drowse.units.catalog import CATALOG_MODELS
+
+    assert {row["model_id"] for row in rows} == {m.model_id for m in CATALOG_MODELS.values()}
+    assert {"Qwen/Qwen3-8B", "Qwen/Qwen3.5-2B", "allenai/Olmo-Hybrid-7B"} <= {row["model_id"] for row in rows}
     assert all(row["available"] and not row["bound"] for row in rows)
     main(["unit", "ls", "Qwen/Qwen3-8B"])
     assert "not fetched" in capsys.readouterr().out
@@ -91,7 +94,8 @@ def test_fetch_reports_the_binding(monkeypatch: pytest.MonkeyPatch, capsys: pyte
     def fetch(model_id: str, *, force: bool, on_progress: Any) -> dict[str, Any]:
         on_progress("1/1 qwen3-8b/heads/labels.parquet")
         return {
-            "model_id": "Qwen/Qwen3-8B", "repo": cat.CATALOG_REPO, "revision": cat.CATALOG_REVISION,
+            "model_id": "Qwen/Qwen3-8B", "repo": "stdlogits/neuron-lens-qwen3",
+            "revision": cat.CATALOG_REVISIONS["qwen3"],
             "files": {"heads/labels.parquet": {}}, "site": "https://neuron-lens.com/qwen3-8b",
             "credit": cat.LABEL_CREDIT, "force": force,
         }
@@ -99,7 +103,7 @@ def test_fetch_reports_the_binding(monkeypatch: pytest.MonkeyPatch, capsys: pyte
     monkeypatch.setattr(cat, "fetch_catalog", fetch)
     main(["unit", "fetch", "Qwen/Qwen3-8B", "-f"])
     captured = capsys.readouterr()
-    assert "Bound stdlogits/neuron-lens@b5bf11a2b9e3" in captured.out
+    assert "Bound stdlogits/neuron-lens-qwen3@9b242901cf84" in captured.out
     assert "Labels by Claude Haiku 5.5" in captured.out
     assert "1/1 qwen3-8b/heads/labels.parquet" in captured.err
     main(["unit", "fetch", "Qwen/Qwen3-8B", "-j"])

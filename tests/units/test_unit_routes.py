@@ -69,7 +69,7 @@ def test_catalog_status_and_fetch_preparation(
 
     monkeypatch.setattr(cat, "CATALOG_MODELS", {
         **cat.CATALOG_MODELS,
-        tiny_session.model_id.lower(): cat.CatalogModel(tiny_session.model_id, "tiny-test"),
+        tiny_session.model_id.lower(): cat.CatalogModel(tiny_session.model_id, "tiny-test", "qwen3"),
     })
     calls: list[bool] = []
 

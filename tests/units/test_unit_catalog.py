@@ -9,44 +9,69 @@ import pytest
 
 pa = pytest.importorskip("pyarrow")
 
-from drowse.naming import HeadRef, NeuronRef  # noqa: E402
+from drowse.naming import (  # noqa: E402
+    AttnNeuronRef, ExpertRef, HeadRef, NeuronRef, QueryNeuronRef,
+)
 from drowse.units import catalog as cat  # noqa: E402
 from drowse.units.reads import HeadRead, NeuronRead  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("isolated_home")
 
 SLUG = "tiny-test"
+#: The fake catalog's family: its dataset and pinned commit.
+FAMILY = "qwen3"
 N_LAYERS, D_FF, N_HEADS = 4, 64, 4
+#: The fake gated layers' attention-neuron width (every layer) and query
+#: neurons (layers 0 and 2, the "DeltaNet" layers), and two experts per layer.
+ATTN_WIDTH, QUERY_WIDTH, QUERY_LAYERS, N_EXPERTS = 16, 8, (0, 2), 2
+_ACTS = cast(tuple[str, ...], cat.KINDS["neuron"].columns["acts"])[3:]
 
 
-def _neuron_table(table: str, layer: int) -> Any:
-    f = D_FF
-    keys = {
+def _pole_table(kind: str, table: str, layer: int) -> Any:
+    """A per-layer pole table (``+`` poles, then ``−``) of ``kind``."""
+    f = {"neuron": D_FF, "attn": ATTN_WIDTH, "query": QUERY_WIDTH}[kind]
+    keys: dict[str, Any] = {
         "layer": pa.array([layer] * 2 * f, pa.int16()),
         "neuron": pa.array(list(range(f)) * 2, pa.int16()),
         "pole": pa.array([1] * f + [-1] * f, pa.int8()),
     }
+    if kind != "neuron":
+        keys["head"] = pa.array([(r % f) // 4 for r in range(2 * f)], pa.int16())
+        keys["channel"] = pa.array([(r % f) % 4 for r in range(2 * f)], pa.int16())
     rows = range(2 * f)
+    letter = {"neuron": "n", "attn": "a", "query": "q"}[kind]
     if table == "labels":
         extra = {
-            "fires": pa.array([f"L{layer} n{r % f} {'+' if r < f else '-'} fires" for r in rows]),
-            "fires_conf": pa.array([0.5] * 2 * f, pa.float32()),
-            "writes": pa.array([f"L{layer} n{r % f} writes" for r in rows]),
+            "writes": pa.array([f"L{layer} {letter}{r % f} writes" for r in rows]),
             "writes_conf": pa.array([0.25] * 2 * f, pa.float32()),
-            "note": pa.array(["a note"] * 2 * f),
+            "labelled_on": pa.array(["tiny-test-post"] * 2 * f),
         }
-    elif table == "acts":
-        extra = {
-            name: pa.array([0.001 * r + layer for r in rows], pa.float32())
-            for name in cast(tuple[str, ...], cat.NEURON_COLUMNS["acts"])[3:]
-        }
-        extra["contexts"] = pa.array(["bulk context text"] * 2 * f)  # never fetched
+        if kind == "query":
+            extra["key"] = pa.array([f"L{layer} q{r % f} {'+' if r < f else '-'} keys" for r in rows])
+            extra["query"] = pa.array([f"L{layer} q{r % f} queries" for r in rows])
+        else:
+            extra["fires"] = pa.array([f"L{layer} {letter}{r % f} {'+' if r < f else '-'} fires" for r in rows])
+            extra["fires_conf"] = pa.array([0.5] * 2 * f, pa.float32())
     else:
-        extra = {
-            name: pa.array([False] * 2 * f) if name in ("silent", "dark") else pa.array([0.5] * 2 * f, pa.float32())
-            for name in cast(tuple[str, ...], cat.NEURON_COLUMNS["legible"])[3:]
-        }
-        extra["cur_mode"] = pa.array([0.0] * 2 * f, pa.float32())  # never fetched
+        names = [f"{side}_{name}" for side in "kq" for name in _ACTS] if kind == "query" else _ACTS
+        extra = {name: pa.array([0.001 * r + layer for r in rows], pa.float32()) for name in names}
+        extra["contexts"] = pa.array(["bulk context text"] * 2 * f)  # never fetched
+    return pa.table({**keys, **extra})
+
+
+def _neuron_table(table: str, layer: int) -> Any:
+    return _pole_table("neuron", table, layer)
+
+
+def _expert_table(table: str) -> Any:
+    n = N_LAYERS * N_EXPERTS
+    keys = {
+        "layer": pa.array([i // N_EXPERTS for i in range(n)], pa.int16()),
+        "expert": pa.array([i % N_EXPERTS for i in range(n)], pa.int16()),
+    }
+    names = cast(tuple[str, ...], cat.KINDS["expert"].columns["acts"])[2:]
+    extra = {name: pa.array([0.1 * i for i in range(n)], pa.float32()) for name in names}
+    extra["mean_cg"] = pa.array([[0.0] * 4] * n, pa.list_(pa.float32(), 4))  # never fetched
     return pa.table({**keys, **extra})
 
 
@@ -65,27 +90,38 @@ def _head_table(table: str) -> Any:
             "attends_conf": pa.array([0.75] * n, pa.float32()),
             "writes": pa.array(["copies"] * n),
             "writes_conf": pa.array([0.5] * n, pa.float32()),
-            "note": pa.array([""] * n),
-        }
-    elif table == "acts":
-        extra = {
-            name: pa.array([0.01 * i for i in range(n)], pa.float32())
-            for name in cast(tuple[str, ...], cat.HEAD_COLUMNS["acts"])[3:]
+            "labelled_on": pa.array(["tiny-test-post"] * n),
         }
     else:
         extra = {
-            name: pa.array([True] * n) if name in ("pattern", "dark") else pa.array([0.1] * n, pa.float32())
-            for name in cast(tuple[str, ...], cat.HEAD_COLUMNS["legible"])[3:]
+            name: pa.array([0.01 * i for i in range(n)], pa.float32())
+            for name in cast(tuple[str, ...], cat.KINDS["head"].columns["acts"])[3:]
         }
     return pa.table({**keys, **extra})
 
 
 def _parquet_paths() -> list[str]:
     paths = [
-        f"{SLUG}/neurons/{table}/L{layer:02d}.parquet"
-        for table in ("labels", "acts", "legible") for layer in range(N_LAYERS)
+        f"{SLUG}/{folder}/{table}/L{layer:02d}.parquet"
+        for folder, layers in (
+            ("neurons", range(N_LAYERS)), ("attn_neurons", range(N_LAYERS)),
+            ("query_neurons", QUERY_LAYERS),
+        )
+        for table in ("labels", "acts") for layer in layers
     ]
-    return paths + [f"{SLUG}/heads/{table}.parquet" for table in ("labels", "acts", "legible")]
+    return paths + [f"{SLUG}/heads/{table}.parquet" for table in ("labels", "acts")] + [
+        f"{SLUG}/experts/acts.parquet",
+    ]
+
+
+def _remote_table(path: str) -> Any:
+    parts = path.split("/")
+    if parts[1] == "heads":
+        return _head_table(parts[2].split(".")[0])
+    if parts[1] == "experts":
+        return _expert_table(parts[2].split(".")[0])
+    kind = {"neurons": "neuron", "attn_neurons": "attn", "query_neurons": "query"}[parts[1]]
+    return _pole_table(kind, parts[2], int(parts[3][1:3]))
 
 
 #: The catalog's token counts upstream (a torch pickle of plain tensors).
@@ -114,8 +150,14 @@ def _remote_paths() -> list[str]:
 _SKIPPED_PATHS = (
     f"{SLUG}/neurons/reads/L00.parquet",
     f"{SLUG}/neurons/drivers/L01.parquet",
+    f"{SLUG}/neurons/legible/L01.parquet",
     f"{SLUG}/heads/reads.parquet",
     f"{SLUG}/heads/drivers.parquet",
+    f"{SLUG}/attn_neurons/edges/L00.parquet",
+    f"{SLUG}/query_neurons/firings/L00.parquet",
+    f"{SLUG}/experts/reads.parquet",
+    f"{SLUG}/experts/shared.parquet",
+    f"{SLUG}/tokens/reads.parquet",
     f"{SLUG}/causal/sample.parquet",
     f"{SLUG}/media/L00/n0.png",
     f"{SLUG}/docs.parquet",
@@ -140,7 +182,7 @@ def hub(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]:
 
     class FakeApi:
         def dataset_info(self, repo_id: str, *, revision: str) -> Any:
-            assert (repo_id, revision) == (cat.CATALOG_REPO, cat.CATALOG_REVISION)
+            assert (repo_id, revision) == (REPO, REVISION)
             calls["listings"] += 1
             siblings = [
                 SimpleNamespace(rfilename=path)
@@ -148,20 +190,16 @@ def hub(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]:
             ]
             return SimpleNamespace(siblings=siblings)
 
-    def read_remote(path: str, revision: str, columns: Any) -> Any:
-        assert revision == cat.CATALOG_REVISION
+    def read_remote(entry: Any, path: str, columns: Any) -> Any:
+        assert (entry.repo, entry.revision) == (REPO, REVISION)
         calls["reads"].append((path, None if columns is None else tuple(columns)))
-        parts = path.split("/")
-        table = (
-            _neuron_table(parts[2], int(parts[3][1:3])) if parts[1] == "neurons"
-            else _head_table(parts[2].split(".")[0])
-        )
+        table = _remote_table(path)
         return table if columns is None else table.select(list(columns))
 
-    def download(path: str, revision: str) -> Path:
+    def download(entry: Any, path: str) -> Path:
         import torch
 
-        assert (path, revision) == (COUNTS_PATH, cat.CATALOG_REVISION)
+        assert (entry.repo, entry.revision, path) == (REPO, REVISION, COUNTS_PATH)
         calls["downloads"].append(path)
         target = tmp_path / f"download-{len(calls['downloads'])}" / "token_counts.pt"
         target.parent.mkdir()
@@ -176,11 +214,19 @@ def hub(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]:
     return calls
 
 
+REPO = f"stdlogits/neuron-lens-{FAMILY}"
+REVISION = cat.CATALOG_REVISIONS[FAMILY]
+
+
+def _entry(model_id: str) -> Any:
+    return cat.CatalogModel(model_id, SLUG, FAMILY)
+
+
 @pytest.fixture
 def catalogued(monkeypatch: pytest.MonkeyPatch) -> str:
     model_id = "test-org/Tiny-Catalogued"
     monkeypatch.setattr(cat, "CATALOG_MODELS", {
-        **cat.CATALOG_MODELS, model_id.lower(): cat.CatalogModel(model_id, SLUG),
+        **cat.CATALOG_MODELS, model_id.lower(): _entry(model_id),
     })
     return model_id
 
@@ -189,7 +235,7 @@ def test_fetch_binds_labels_and_projected_tables(hub: dict[str, Any], catalogued
     progress: list[str] = []
     record = cat.fetch_catalog(catalogued, on_progress=progress.append)
     root = cat.catalog_dir(catalogued)
-    assert record["repo"] == cat.CATALOG_REPO and record["revision"] == cat.CATALOG_REVISION
+    assert record["repo"] == REPO and record["revision"] == REVISION and record["family"] == FAMILY
     assert record["slug"] == SLUG and record["credit"] == "Labels by Claude Haiku 5.5"
     assert len(record["files"]) == len(_remote_paths())
     on_disk = cat._read_binding(root)
@@ -197,19 +243,21 @@ def test_fetch_binds_labels_and_projected_tables(hub: dict[str, Any], catalogued
     entry = record["files"]["neurons/acts/L02.parquet"]
     assert entry["upstream"] == f"{SLUG}/neurons/acts/L02.parquet"
     assert entry["rows"] == 2 * D_FF
-    # The listing's path filter keeps exactly this model's label, acts and
-    # legible tables (4-part neuron paths, 3-part head paths); nothing else
-    # is read.
+    # The listing's path filter keeps exactly this model's label and acts
+    # tables (per-layer kinds 4-part paths, keyed kinds 3-part); nothing
+    # else is read.
     assert sorted(item["upstream"] for item in record["files"].values()) == sorted(_remote_paths())
     assert sorted(path for path, _ in hub["reads"]) == sorted(_parquet_paths())
     assert hub["downloads"] == [COUNTS_PATH]
     entry = record["files"][cat.TOKEN_COUNTS_FILE]
     assert entry["upstream"] == COUNTS_PATH and entry["rows"] == COUNTS_VOCAB
-    # Labels whole; acts and legible projected (the bulk columns never asked for).
+    # Labels whole; acts projected (the bulk columns never asked for).
     asked = dict(hub["reads"])
     assert asked[f"{SLUG}/neurons/labels/L00.parquet"] is None
     acts_columns = asked[f"{SLUG}/neurons/acts/L00.parquet"]
-    assert acts_columns == cat.NEURON_COLUMNS["acts"] and "contexts" not in acts_columns
+    assert acts_columns == cat.KINDS["neuron"].columns["acts"] and "contexts" not in acts_columns
+    assert asked[f"{SLUG}/query_neurons/acts/L02.parquet"] == cat.KINDS["query"].columns["acts"]
+    assert "mean_cg" not in cast(tuple[str, ...], asked[f"{SLUG}/experts/acts.parquet"])
     import pyarrow.parquet as pq
 
     assert "contexts" not in pq.read_table(root / "neurons/acts/L00.parquet").column_names
@@ -228,37 +276,107 @@ def test_catalog_reads_rows_labels_and_links(hub: dict[str, Any], catalogued: st
     cat.fetch_catalog(catalogued)
     catalog = cat.UnitCatalog.open(catalogued)
     assert catalog is not None
-    plus = catalog.neuron_label(2, 7, 1)
-    minus = catalog.neuron_label(2, 7, -1)
+    neuron = NeuronRef(layer=2, index=7)
+    plus = catalog.label(neuron, 1)
+    minus = catalog.label(neuron, -1)
     assert plus is not None and minus is not None
     assert plus["fires"] == "L2 n7 + fires" and minus["fires"] == "L2 n7 - fires"
     assert plus["writes_conf"] == pytest.approx(0.25)
+    assert plus["labelled_on"] == "tiny-test-post"
     assert plus["credit"] == "Labels by Claude Haiku 5.5"
     assert plus["url"] == f"https://neuron-lens.com/{SLUG}/L2/n7"
-    assert plus["legible"] is not None and plus["legible"]["dark"] is False
-    acts = catalog.neuron_acts(2, 7, -1)
+    acts = catalog.acts(neuron, -1)
     assert acts is not None and acts["rate"] == pytest.approx(0.001 * (D_FF + 7) + 2, rel=1e-5)
-    assert set(acts) == set(cast(tuple[str, ...], cat.NEURON_COLUMNS["acts"])[3:])
-    head = catalog.head_label(3, 1)
+    assert set(acts) == set(_ACTS)  # the identity keys dropped
+    head = catalog.label(HeadRef(layer=3, index=1))
     assert head is not None and head["fires"] == "head 3.1 fires" and head["attends"] == "the previous token"
     assert head["url"] == f"https://neuron-lens.com/{SLUG}/L3/h1"
-    head_acts = catalog.head_acts(3, 1)
+    head_acts = catalog.acts(HeadRef(layer=3, index=1))
     assert head_acts is not None and head_acts["rate"] == pytest.approx(0.01 * (3 * N_HEADS + 1), rel=1e-5)
-    assert catalog.neuron_label(2, D_FF, 1) is None and catalog.head_label(N_LAYERS, 0) is None
+    assert catalog.label(NeuronRef(layer=2, index=D_FF), 1) is None
+    assert catalog.label(HeadRef(layer=N_LAYERS, index=0)) is None
+    # The other kinds: attention and query neurons by pole, experts keyed.
+    attn = catalog.label(AttnNeuronRef(layer=1, index=5), -1)
+    assert attn is not None and attn["fires"] == "L1 a5 - fires"
+    assert attn["url"] == f"https://neuron-lens.com/{SLUG}/L1/a5"
+    query = catalog.label(QueryNeuronRef(layer=2, index=3), 1)
+    assert query is not None and query["key"] == "L2 q3 + keys" and query["query"] == "L2 q3 queries"
+    assert query["url"] == f"https://neuron-lens.com/{SLUG}/L2/q3"
+    query_acts = catalog.acts(QueryNeuronRef(layer=2, index=3), 1)
+    assert query_acts is not None and {"k_act_top", "q_act_top", "head", "channel"} <= set(query_acts)
+    assert catalog.label(QueryNeuronRef(layer=1, index=3), 1) is None  # an attention layer
+    expert = catalog.acts(ExpertRef(layer=3, index=1))
+    assert expert is not None and expert["out_top"] == pytest.approx(0.1 * (3 * N_EXPERTS + 1), rel=1e-5)
+    assert catalog.label(ExpertRef(layer=3, index=1)) is None  # experts are unlabelled
+    assert cat.unit_url(SLUG, ExpertRef(layer=3, index=1)).endswith("/L3/e1")
+    tops = catalog.pole_tops("query", 2, "q_act_top")
+    assert tops is not None and tuple(tops.shape) == (2, QUERY_WIDTH)
+    assert catalog.pole_tops("query", 1) is None
+    assert sorted(catalog.expert_tops()) == list(range(N_LAYERS))
+
+
+def test_a_hybrid_models_head_table_is_keyed_by_layer_and_head(
+    hub: dict[str, Any], catalogued: str,
+) -> None:
+    """A Gated DeltaNet layer has more (value) heads than an attention
+    layer, so a layer's rows are found by their keys, not by a stride."""
+    import pyarrow.parquet as pq
+
+    cat.fetch_catalog(catalogued)
+    root = cat.catalog_dir(catalogued)
+    counts = [4, 4, 2, 4]
+    rows = [(layer, head) for layer, n in enumerate(counts) for head in range(n)]
+    pq.write_table(pa.table({
+        "layer": pa.array([layer for layer, _ in rows], pa.int16()),
+        "head": pa.array([head for _, head in rows], pa.int16()),
+        "kv_head": pa.array([0] * len(rows), pa.int16()),
+        "out_top": pa.array([10.0 * layer + head for layer, head in rows], pa.float32()),
+        "fires": pa.array([f"head {layer}.{head}" for layer, head in rows]),
+    }), str(root / "heads" / "labels.parquet"))
+    pq.write_table(pa.table({
+        "layer": pa.array([layer for layer, _ in rows], pa.int16()),
+        "head": pa.array([head for _, head in rows], pa.int16()),
+        "out_top": pa.array([10.0 * layer + head for layer, head in rows], pa.float32()),
+    }), str(root / "heads" / "acts.parquet"))
+    catalog = cat.UnitCatalog.open(catalogued)
+    assert catalog is not None
+    label = catalog.label(HeadRef(layer=3, index=2))
+    assert label is not None and label["fires"] == "head 3.2"
+    assert catalog.label(HeadRef(layer=2, index=3)) is None
+    scales = catalog.reading_scales
+    assert [tuple(scales.layer(layer).head_top.shape) for layer in range(4)] == [(4,), (4,), (2,), (4,)]
+    assert float(scales.layer(3).head_top[2]) == pytest.approx(32.0)
 
 
 def test_neuron_lens_urls_match_the_explorer_routes() -> None:
     assert cat.unit_url("qwen3-8b", NeuronRef(layer=8, index=344)) == "https://neuron-lens.com/qwen3-8b/L8/n344"
     assert cat.unit_url("gemma-4-12b", HeadRef(layer=35, index=14)) == "https://neuron-lens.com/gemma-4-12b/L35/h14"
-    assert cat.catalog_model("qwen/QWEN3-8b") == cat.CatalogModel("Qwen/Qwen3-8B", "qwen3-8b")
-    assert cat.catalog_model("google/gemma-4-12b-it") is None
+    assert cat.unit_url("qwen3.5-2b", AttnNeuronRef(layer=3, index=165)) == "https://neuron-lens.com/qwen3.5-2b/L3/a165"
+    assert cat.unit_url("qwen3.5-2b", QueryNeuronRef(layer=7, index=440)) == "https://neuron-lens.com/qwen3.5-2b/L7/q440"
+    assert cat.unit_url("qwen3-30b-a3b", ExpertRef(layer=5, index=12)) == "https://neuron-lens.com/qwen3-30b-a3b/L5/e12"
+
+
+def test_every_released_model_is_catalogued_in_its_familys_dataset() -> None:
+    from drowse.base.neuron_lens import RELEASED
+
+    assert len(cat.CATALOG_MODELS) == sum(len(models) for models in RELEASED.values())
+    assert cat.catalog_model("qwen/QWEN3-8b") == cat.CatalogModel("Qwen/Qwen3-8B", "qwen3-8b", "qwen3")
+    entry = cat.catalog_model("Qwen/Qwen3.5-2B-Base")
+    assert entry is not None and entry.slug == "qwen3.5-2b-base" and entry.family == "qwen3.5"
+    assert entry.repo == "stdlogits/neuron-lens-qwen3.5"
+    assert cat.catalog_model("google/gemma-4-12b-it") == cat.CatalogModel(
+        "google/gemma-4-12B-it", "gemma-4-12b-it", "gemma-4",
+    )
+    olmo = cat.catalog_model("allenai/Olmo-Hybrid-Instruct-DPO-7B")
+    assert olmo is not None and olmo.slug == "olmo-hybrid-instruct-dpo-7b"
+    assert cat.catalog_model("Qwen/Qwen3-32B") is None
 
 
 def test_uncatalogued_models_are_a_clear_404(hub: dict[str, Any]) -> None:
     with pytest.raises(cat.NoUnitCatalogError) as caught:
         cat.fetch_catalog("HuggingFaceTB/SmolLM2-360M-Instruct")
     status, message = caught.value.user_message()
-    assert status == 404 and "Qwen/Qwen3-8B" in message and "google/gemma-4-12B" in message
+    assert status == 404 and "qwen3.5" in message and "olmo-hybrid" in message
     assert hub["listings"] == 0
     status_row = cat.catalog_status("HuggingFaceTB/SmolLM2-360M-Instruct")
     assert not status_row["available"] and not status_row["bound"]
@@ -299,7 +417,7 @@ def test_session_unit_views_carry_the_catalog(
 ) -> None:
     session = make_tiny_session()
     monkeypatch.setattr(cat, "CATALOG_MODELS", {
-        **cat.CATALOG_MODELS, session.model_id.lower(): cat.CatalogModel(session.model_id, SLUG),
+        **cat.CATALOG_MODELS, session.model_id.lower(): _entry(session.model_id),
     })
     before = cast(NeuronRead, session.units.read("neuron/L1n3")).to_dict()
     assert before["catalog"]["bound"] is False and "not fetched" in before["catalog"]["reason"]
@@ -332,7 +450,7 @@ def test_a_catalog_bound_by_another_process_reaches_a_running_session(
     no reason.  Every view now rechecks ``catalog.json`` on disk."""
     session = make_tiny_session()
     monkeypatch.setattr(cat, "CATALOG_MODELS", {
-        **cat.CATALOG_MODELS, session.model_id.lower(): cat.CatalogModel(session.model_id, SLUG),
+        **cat.CATALOG_MODELS, session.model_id.lower(): _entry(session.model_id),
     })
     binding = session.units.reads.catalog
     before = cast(NeuronRead, session.units.read("neuron/L1n3")).to_dict()
@@ -385,7 +503,7 @@ def test_unit_activity_peaks_carry_the_label_of_the_pole_that_peaked(
 
     session = make_tiny_session()
     monkeypatch.setattr(cat, "CATALOG_MODELS", {
-        **cat.CATALOG_MODELS, session.model_id.lower(): cat.CatalogModel(session.model_id, SLUG),
+        **cat.CATALOG_MODELS, session.model_id.lower(): _entry(session.model_id),
     })
     session.generate("hello", sampling=SamplingConfig(max_tokens=5, seed=0))
     node_id = session.tree.active_node_id
@@ -396,7 +514,7 @@ def test_unit_activity_peaks_carry_the_label_of_the_pole_that_peaked(
     bound = session.unit_activity(node_id, top=24)
     # Bound, the values read over the catalog's act_top and say so.
     assert bound["scale"] == {
-        "source": "catalog", "detail": f"neuron-lens catalog {cat.CATALOG_REPO}@{cat.CATALOG_REVISION[:12]}",
+        "source": "catalog", "detail": f"neuron-lens catalog {REPO}@{REVISION[:12]}",
     }
     peaks = bound["top"]
     assert peaks
@@ -420,7 +538,7 @@ def test_labels_read_every_pole_from_the_catalog(
     reason."""
     session = make_tiny_session()
     monkeypatch.setattr(cat, "CATALOG_MODELS", {
-        **cat.CATALOG_MODELS, session.model_id.lower(): cat.CatalogModel(session.model_id, SLUG),
+        **cat.CATALOG_MODELS, session.model_id.lower(): _entry(session.model_id),
     })
     unbound = session.units.labels(["neuron/L1n3"])
     assert unbound["labels"] == [] and unbound["catalog"]["bound"] is False
@@ -454,7 +572,7 @@ def test_a_bound_catalog_sets_the_reading_scale_and_the_token_mask(
 
     session = make_tiny_session()
     monkeypatch.setattr(cat, "CATALOG_MODELS", {
-        **cat.CATALOG_MODELS, session.model_id.lower(): cat.CatalogModel(session.model_id, SLUG),
+        **cat.CATALOG_MODELS, session.model_id.lower(): _entry(session.model_id),
     })
     session.generate("hello", sampling=SamplingConfig(max_tokens=4, seed=0))
     node_id = session.tree.active_node_id
@@ -523,7 +641,7 @@ def test_a_unit_probe_digest_follows_a_catalog_bound_after_attach(
 
     session = make_tiny_session()
     monkeypatch.setattr(cat, "CATALOG_MODELS", {
-        **cat.CATALOG_MODELS, session.model_id.lower(): cat.CatalogModel(session.model_id, SLUG),
+        **cat.CATALOG_MODELS, session.model_id.lower(): _entry(session.model_id),
     })
     session.add_probe("neuron/L1n3")
     neutral = session.probe_hashes()["neuron/L1n3"]

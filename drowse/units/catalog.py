@@ -1,34 +1,43 @@
 """The neuron-lens catalog: labels and firing tables for a model's units.
 
-`stdlogits/neuron-lens <https://huggingface.co/datasets/stdlogits/neuron-lens>`_
-catalogues every neuron pole and head of Qwen3-8B and Gemma 4 12B (base):
-weight reads, activation statistics, legibility tests and labels written by
-Claude Haiku 5.5.  ``unit fetch`` binds it for one of those models at a
-pinned commit, copying only what a unit view shows:
+neuron-lens publishes a catalog per model family, the dataset
+``stdlogits/neuron-lens-<family>`` (:mod:`drowse.base.neuron_lens`), one folder
+per model, for every model it releases (:data:`CATALOG_MODELS`): every MLP
+neuron pole, head, attention-neuron pole, query-neuron pole and expert, with
+weight reads, activation statistics and labels written by Claude Haiku 5.5
+(the post-trained models' labels, which bases and sibling checkpoints take:
+``labelled_on`` names whose; the sparse models and Pythia are unlabelled).
+``unit fetch`` binds it for one model at the family's pinned commit
+(:data:`CATALOG_REVISIONS`), copying only what a unit view shows:
 
-- ``neurons/labels/L<LL>.parquet`` and ``heads/labels.parquet`` whole (the
-  labels with their confidences and notes);
-- ``neurons/acts`` and ``heads/acts`` projected to their scalar columns (the
-  firing rate, ``act_top``, quantiles; never the top contexts);
-- ``neurons/legible`` and ``heads/legible`` projected to the legibility
-  tests' scalars (which reads hold at the unit's own top firings);
+- each kind's ``labels`` whole (the labels with their confidences and
+  ``labelled_on``): ``neurons/``, ``attn_neurons/`` and ``query_neurons/``
+  per layer (``L<LL>.parquet``), ``heads/`` and ``experts/`` one table each;
+- each kind's ``acts`` projected to its scalar columns (the firing rate,
+  ``act_top``, quantiles; never the top contexts) (:data:`KINDS`);
 - ``token_counts.pt``'s total counts (every vocabulary id's occurrences over
-  the activation corpora, 88M tokens on Qwen3-8B), stored as
-  ``token_counts.safetensors``: the S read's token mask keeps the ids seen
+  the activation corpora), stored as ``token_counts.safetensors``: the S
+  read's token mask keeps the ids seen
   :data:`~drowse.lens.footprint.MIN_TOKEN_COUNT` or more times, as
   neuron-lens's ``kept`` does.
 
 The catalog's ``act_top`` per pole (``out_top`` per head) is also the units'
 reading scale (:meth:`UnitCatalog.reading_scales`).
 
-The bulk (``reads``, ``drivers``, media, the causal sample) is never
-downloaded: drowse computes its own reads.  Projection reads only the wanted
-column chunks over HTTP ranges.  The binding lives under
+Per-layer pole tables hold a layer's ``+`` poles then its ``−`` poles, by
+unit index; the head and expert tables a row per ``(layer, unit)`` in order,
+a hybrid model's head count varying by layer (a Gated DeltaNet layer's value
+heads beside an attention layer's query heads), so rows are found through the
+key columns.
+
+The bulk (``reads``, ``drivers``, ``edges``, ``firings``, media, the causal
+sample) is never downloaded: drowse computes its own reads.  Projection reads
+only the wanted column chunks over HTTP ranges.  The binding lives under
 ``$DROWSE_HOME/models/<id>/units/catalog/`` with ``catalog.json``
 (:data:`CATALOG_FORMAT`) recording the repository, the commit, and per file
-its upstream path, the columns kept and the row count.
-A binding of another format, repository or commit is not read (``fetch``
-again); there is no migration.
+its upstream path, the columns kept and the row count.  A binding of another
+format, repository or commit is not read (``fetch`` again); there is no
+migration.
 
 Labels are data, shown with :data:`LABEL_CREDIT` and the unit's page on
 neuron-lens.com (:func:`unit_url`).  Reading and fetching need ``pyarrow``
@@ -46,11 +55,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from drowse.base import neuron_lens
 from drowse.base.atomic import artifact_lock, write_json_atomic
 from drowse.base.paths import model_dir
 from drowse.base.staging import promote, recover_backup, staging_area
 from drowse.errors import DrowseError
-from drowse.naming import HeadRef, NeuronRef, UnitRef
+from drowse.naming import UnitRef
 
 if TYPE_CHECKING:
     import torch
@@ -58,63 +68,116 @@ if TYPE_CHECKING:
     from drowse.lens.footprint import TokenCounts
     from drowse.units.stats import UnitScales
 
-#: The catalog repository and the commit every binding pins.
-CATALOG_REPO = "stdlogits/neuron-lens"
-CATALOG_REVISION = "b5bf11a2b9e35c9100a0fa0995ff7a4e57f5b777"
-#: ``catalog.json``'s format; another is refused (fetch again).  2: the
-#: binding holds the token counts.
-CATALOG_FORMAT = 2
+#: The commit each family's catalog binds at.
+CATALOG_REVISIONS: Mapping[str, str] = {
+    "qwen3": "9b242901cf847056d3ffd67f14a3ba0c9257b078",
+    "qwen3.5": "334a269e08b4aeff21345c1e34feb6c5127e4ddb",
+    "gemma-4": "d43851460e788b299b6e750633652eeb15d5761b",
+    "olmo-3": "7254948d7189ede855e6caf68adf349c7613defd",
+    "olmo-hybrid": "06b94951db4395a8d9e3ea07eb2c1126df92a5ed",
+    "olmicro": "f1919181453e4100f21c5cbba5e8ae2af21976c1",
+    "pythia": "6e5280d3430b72e478245174165127bec34ed152",
+}
+assert set(CATALOG_REVISIONS) == set(neuron_lens.FAMILIES)
+#: ``catalog.json``'s format; another is refused (fetch again).  3: the
+#: per-family repositories and every unit kind.
+CATALOG_FORMAT = 3
 #: The catalog's token counts, upstream (a torch pickle of plain tensors,
 #: loaded ``weights_only``) and in the binding.
 TOKEN_COUNTS_UPSTREAM = "token_counts.pt"
 TOKEN_COUNTS_FILE = "token_counts.safetensors"
 #: The explorer every unit links to.
-SITE = "https://neuron-lens.com"
+SITE = neuron_lens.SITE
 LABEL_CREDIT = "Labels by Claude Haiku 5.5"
 
 
 @dataclass(frozen=True)
 class CatalogModel:
-    """One catalogued model: its Hugging Face id and the catalog's slug (the
-    dataset's top-level folder and neuron-lens.com's path)."""
+    """One catalogued model: its Hugging Face id, the catalog's slug (the
+    model's folder in its family's dataset and neuron-lens.com's path) and
+    the family."""
 
     model_id: str
     slug: str
+    family: str
+
+    @property
+    def repo(self) -> str:
+        return f"{neuron_lens.CATALOG_REPO_PREFIX}-{self.family}"
+
+    @property
+    def revision(self) -> str:
+        return CATALOG_REVISIONS[self.family]
 
 
-#: The catalogued models, by lower-cased model id.  Gemma 4 12B's catalog is
-#: of the base model; other checkpoints (an instruction-tuned one) have their
-#: own neurons and get no catalog.
+#: Every catalogued model, by lower-cased model id: each model neuron-lens
+#: releases, base and post-trained checkpoints each with its own units.
 CATALOG_MODELS: Mapping[str, CatalogModel] = {
-    "qwen/qwen3-8b": CatalogModel("Qwen/Qwen3-8B", "qwen3-8b"),
-    "google/gemma-4-12b": CatalogModel("google/gemma-4-12B", "gemma-4-12b"),
+    model_id.lower(): CatalogModel(model_id, neuron_lens.model_folder(model_id), family)
+    for family, models in neuron_lens.RELEASED.items()
+    for model_id in models
 }
 
-#: Columns kept per table (``None``: every column).  Keys first.
+
+@dataclass(frozen=True)
+class KindTables:
+    """One unit kind's tables in the catalog.
+
+    ``folder`` is its folder below the model's; ``per_layer`` kinds keep one
+    ``L<LL>.parquet`` per layer under each table's folder, ``+`` poles then
+    ``−`` poles; the others one ``<table>.parquet`` keyed by ``keys``.
+    ``columns`` maps each copied table to its kept columns (``None``: all).
+    """
+
+    folder: str
+    per_layer: bool
+    keys: tuple[str, ...]
+    columns: Mapping[str, tuple[str, ...] | None]
+
+    def kept(self, table: str) -> tuple[str, ...] | None:
+        return self.columns[table]
+
+
+_RATES = ("rate", "rate_dclm", "rate_zh", "rate_code", "rate_chat")
+_QUANTILES = ("q50", "q90", "q99", "q999", "mean", "std")
+_POLE_FIRING = ("act_top", "act_max", "pos_share", *_RATES, *_QUANTILES)
 NEURON_KEYS = ("layer", "neuron", "pole")
 HEAD_KEYS = ("layer", "head", "kv_head")
-NEURON_COLUMNS: Mapping[str, tuple[str, ...] | None] = {
-    "labels": None,
-    "acts": NEURON_KEYS + (
-        "act_top", "act_max", "pos_share", "rate", "rate_dclm", "rate_zh",
-        "rate_code", "rate_chat", "q50", "q90", "q99", "q999", "mean", "std",
-    ),
-    "legible": NEURON_KEYS + (
-        "silent", "dark", "write_R_q", "write_S_q", "read_R_q", "read_S_q",
-    ),
+CHANNEL_KEYS = ("layer", "neuron", "pole", "head", "channel")
+EXPERT_KEYS = ("layer", "expert")
+
+#: Every kind's tables, by unit namespace.
+KINDS: Mapping[str, KindTables] = {
+    "neuron": KindTables("neurons", True, NEURON_KEYS, {
+        "labels": None, "acts": NEURON_KEYS + _POLE_FIRING,
+    }),
+    "head": KindTables("heads", False, HEAD_KEYS, {
+        "labels": None,
+        "acts": HEAD_KEYS + (
+            "out_top", "out_max", *_RATES, *_QUANTILES,
+            "sink", "prev", "self", "induction", "duplicate",
+        ),
+    }),
+    "attn": KindTables("attn_neurons", True, CHANNEL_KEYS, {
+        "labels": None, "acts": CHANNEL_KEYS + _POLE_FIRING,
+    }),
+    "query": KindTables("query_neurons", True, CHANNEL_KEYS, {
+        "labels": None,
+        "acts": CHANNEL_KEYS + tuple(f"{side}_{name}" for side in "kq" for name in _POLE_FIRING),
+    }),
+    "expert": KindTables("experts", False, EXPERT_KEYS, {
+        "labels": None,
+        "acts": EXPERT_KEYS + (
+            "routed", "routed_dclm", "routed_zh", "routed_code", "routed_chat", "weight",
+            "out_top", "out_max", *_RATES, *_QUANTILES,
+        ),
+    }),
 }
-HEAD_COLUMNS: Mapping[str, tuple[str, ...] | None] = {
-    "labels": None,
-    "acts": HEAD_KEYS + (
-        "out_top", "out_max", "rate", "rate_dclm", "rate_zh", "rate_code",
-        "rate_chat", "q50", "q90", "q99", "q999", "mean", "std", "sink",
-        "prev", "self", "induction", "duplicate",
-    ),
-    "legible": HEAD_KEYS + (
-        "ov_R_q", "ov_copy_q", "ov_S_q", "qk_S_q", "pattern", "dark",
-    ),
-}
-_LABEL_FIELDS = ("fires", "fires_conf", "attends", "attends_conf", "writes", "writes_conf", "note")
+_FOLDERS = {tables.folder: kind for kind, tables in KINDS.items()}
+_LABEL_FIELDS = (
+    "fires", "fires_conf", "attends", "attends_conf", "key", "key_conf",
+    "query", "query_conf", "writes", "writes_conf", "labelled_on",
+)
 
 
 class UnitCatalogError(RuntimeError, DrowseError):
@@ -151,12 +214,15 @@ def catalog_model(model_id: str) -> CatalogModel | None:
     return CATALOG_MODELS.get(str(model_id).strip().lower())
 
 
+def _catalogued() -> str:
+    return ", ".join(sorted(neuron_lens.FAMILIES)) + " (every released model)"
+
+
 def require_catalog_model(model_id: str) -> CatalogModel:
     entry = catalog_model(model_id)
     if entry is None:
-        names = ", ".join(model.model_id for model in CATALOG_MODELS.values())
         raise NoUnitCatalogError(
-            f"no neuron-lens catalog for {model_id} (catalogued: {names})"
+            f"no neuron-lens catalog for {model_id} (catalogued families: {_catalogued()})"
         )
     return entry
 
@@ -167,67 +233,71 @@ def catalog_dir(model_id: str) -> Path:
 
 
 def unit_url(slug: str, ref: UnitRef) -> str:
-    """The unit's neuron-lens.com page: ``/<slug>/L<L>/n<n>`` or ``/h<h>``."""
-    tail = f"n{ref.index}" if isinstance(ref, NeuronRef) else f"h{ref.index}"
-    return f"{SITE}/{slug}/L{int(ref.layer)}/{tail}"
+    """The unit's neuron-lens.com page, ``/<slug>/L<L>/<letter><index>``
+    (``n344``, ``h17``, ``a165``, ``q440``, ``e12``)."""
+    return f"{SITE}/{slug}/L{int(ref.layer)}/{ref.letter}{int(ref.index)}"
 
 
 # ---------------------------------------------------------------------------
 # Fetch
 # ---------------------------------------------------------------------------
 
-def _remote_files(slug: str, revision: str) -> list[str]:
+def _wanted(parts: Sequence[str]) -> bool:
+    """Whether a catalog path (below the model's folder) is one a binding copies."""
+    if len(parts) == 1:
+        return parts[0] == TOKEN_COUNTS_UPSTREAM
+    kind = _FOLDERS.get(parts[0])
+    if kind is None or not parts[-1].endswith(".parquet"):
+        return False
+    tables = KINDS[kind]
+    if tables.per_layer:
+        return len(parts) == 3 and parts[1] in tables.columns
+    return len(parts) == 2 and parts[1][: -len(".parquet")] in tables.columns
+
+
+def _remote_files(entry: CatalogModel) -> list[str]:
     """The catalog file paths a binding copies (one listing request)."""
     from huggingface_hub import HfApi
 
-    info = HfApi().dataset_info(CATALOG_REPO, revision=revision)
+    info = HfApi().dataset_info(entry.repo, revision=entry.revision)
     out: list[str] = []
     for sibling in info.siblings or ():
         path = sibling.rfilename
         parts = path.split("/")
-        if parts[0] != slug:
-            continue
-        counts = len(parts) == 2 and parts[1] == TOKEN_COUNTS_UPSTREAM
-        if not counts and not path.endswith(".parquet"):
-            continue
-        wanted = counts or (
-            len(parts) == 4 and parts[1] == "neurons" and parts[2] in NEURON_COLUMNS
-        ) or (
-            len(parts) == 3 and parts[1] == "heads" and parts[2][: -len(".parquet")] in HEAD_COLUMNS
-        )
-        if wanted:
+        if parts[0] == entry.slug and _wanted(parts[1:]):
             out.append(path)
     return sorted(out)
 
 
-def _read_remote_table(path: str, revision: str, columns: Sequence[str] | None) -> Any:
-    """``path`` of the catalog at ``revision`` as a pyarrow table, reading
-    only ``columns`` (range requests over the Hub filesystem)."""
+def _read_remote_table(
+    entry: CatalogModel, path: str, columns: Sequence[str] | None,
+) -> Any:
+    """``path`` of the model's catalog as a pyarrow table, reading only
+    ``columns`` (range requests over the Hub filesystem)."""
     _pa, pq = _arrow()
     from huggingface_hub import HfFileSystem
 
     fs = HfFileSystem()
     return pq.read_table(
-        f"datasets/{CATALOG_REPO}@{revision}/{path}",
+        f"datasets/{entry.repo}@{entry.revision}/{path}",
         columns=None if columns is None else list(columns),
         filesystem=fs,
     )
 
 
 def _columns_for(path: str) -> tuple[str, ...] | None:
-    parts = path.split("/")
-    if parts[1] == "neurons":
-        return NEURON_COLUMNS[parts[2]]
-    return HEAD_COLUMNS[parts[2][: -len(".parquet")]]
+    parts = path.split("/")[1:]
+    tables = KINDS[_FOLDERS[parts[0]]]
+    table = parts[1] if tables.per_layer else parts[1][: -len(".parquet")]
+    return tables.kept(table)
 
 
-def _download_remote(path: str, revision: str) -> Path:
-    """``path`` of the catalog at ``revision``, downloaded whole (the Hub
-    cache)."""
+def _download_remote(entry: CatalogModel, path: str) -> Path:
+    """``path`` of the model's catalog, downloaded whole (the Hub cache)."""
     from huggingface_hub import hf_hub_download
 
     return Path(hf_hub_download(
-        CATALOG_REPO, path, repo_type="dataset", revision=revision,
+        entry.repo, path, repo_type="dataset", revision=entry.revision,
     ))
 
 
@@ -252,7 +322,8 @@ def fetch_catalog(
     force: bool = False,
     on_progress: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    """Bind the neuron-lens catalog for ``model_id`` at :data:`CATALOG_REVISION`.
+    """Bind the neuron-lens catalog for ``model_id`` at its family's
+    :data:`CATALOG_REVISIONS` commit.
 
     Raises :class:`NoUnitCatalogError` (404) for an uncatalogued model.  An
     existing binding at this commit and format is kept unless ``force``.
@@ -263,33 +334,27 @@ def fetch_catalog(
     _pa, pq = _arrow()
     report = on_progress or (lambda _message: None)
     target = catalog_dir(model_id)
+    where = f"{entry.repo}@{entry.revision[:12]}"
     with artifact_lock(target):
         recover_backup(target)
         existing = _read_binding(target)
         if existing is not None and not force and _current(existing, entry):
-            report(f"already bound: {CATALOG_REPO}@{CATALOG_REVISION[:12]} ({entry.slug})")
+            report(f"already bound: {where} ({entry.slug})")
             return existing
-        report(f"listing {CATALOG_REPO}@{CATALOG_REVISION[:12]} ({entry.slug})…")
-        remote = _remote_files(entry.slug, CATALOG_REVISION)
-        if not any(path.endswith("labels.parquet") for path in remote):
-            raise UnitCatalogError(
-                f"{CATALOG_REPO}@{CATALOG_REVISION[:12]} holds no {entry.slug} labels"
-            )
+        report(f"listing {where} ({entry.slug})…")
+        remote = _remote_files(entry)
+        if not any(path.startswith(f"{entry.slug}/neurons/acts/") for path in remote):
+            raise UnitCatalogError(f"{where} holds no {entry.slug} neuron tables")
+        if not any(path.endswith("/" + TOKEN_COUNTS_UPSTREAM) for path in remote):
+            raise UnitCatalogError(f"{where} holds no {entry.slug} {TOKEN_COUNTS_UPSTREAM}")
         files: dict[str, dict[str, Any]] = {}
         with staging_area() as stage:
             root = stage / "catalog"
-            if not any(path.endswith("/" + TOKEN_COUNTS_UPSTREAM) for path in remote):
-                raise UnitCatalogError(
-                    f"{CATALOG_REPO}@{CATALOG_REVISION[:12]} holds no {entry.slug} "
-                    f"{TOKEN_COUNTS_UPSTREAM}"
-                )
+            root.mkdir(parents=True, exist_ok=True)
             for done, path in enumerate(remote, start=1):
                 if path.endswith("/" + TOKEN_COUNTS_UPSTREAM):
-                    root.mkdir(parents=True, exist_ok=True)
                     destination = root / TOKEN_COUNTS_FILE
-                    rows = _write_token_counts(
-                        _download_remote(path, CATALOG_REVISION), destination,
-                    )
+                    rows = _write_token_counts(_download_remote(entry, path), destination)
                     files[TOKEN_COUNTS_FILE] = {
                         "upstream": path,
                         "columns": ["counts"],
@@ -299,7 +364,7 @@ def fetch_catalog(
                     continue
                 local = path.split("/", 1)[1]
                 columns = _columns_for(path)
-                table = _read_remote_table(path, CATALOG_REVISION, columns)
+                table = _read_remote_table(entry, path, columns)
                 destination = root / local
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 pq.write_table(table, str(destination), compression="zstd")
@@ -313,8 +378,9 @@ def fetch_catalog(
                 "format": CATALOG_FORMAT,
                 "model_id": entry.model_id,
                 "slug": entry.slug,
-                "repo": CATALOG_REPO,
-                "revision": CATALOG_REVISION,
+                "family": entry.family,
+                "repo": entry.repo,
+                "revision": entry.revision,
                 "credit": LABEL_CREDIT,
                 "site": f"{SITE}/{entry.slug}",
                 "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -322,7 +388,7 @@ def fetch_catalog(
             }
             write_json_atomic(root / "catalog.json", record)
             promote(root, target)
-        report(f"bound {len(files)} tables from {CATALOG_REPO}@{CATALOG_REVISION[:12]}")
+        report(f"bound {len(files)} tables from {where}")
         return record
 
 
@@ -340,8 +406,8 @@ def _read_binding(target: Path) -> dict[str, Any] | None:
 def _current(record: Mapping[str, Any], entry: CatalogModel) -> bool:
     return (
         record.get("format") == CATALOG_FORMAT
-        and record.get("repo") == CATALOG_REPO
-        and record.get("revision") == CATALOG_REVISION
+        and record.get("repo") == entry.repo
+        and record.get("revision") == entry.revision
         and record.get("slug") == entry.slug
     )
 
@@ -367,11 +433,10 @@ def catalog_status(model_id: str) -> dict[str, Any]:
     """
     entry = catalog_model(model_id)
     if entry is None:
-        names = ", ".join(model.model_id for model in CATALOG_MODELS.values())
         return {
             "model_id": model_id, "available": False, "bound": False, "slug": None,
-            "repo": CATALOG_REPO, "revision": CATALOG_REVISION, "credit": None,
-            "reason": f"no neuron-lens catalog for this model (catalogued: {names})",
+            "repo": None, "revision": None, "credit": None,
+            "reason": f"no neuron-lens catalog for this model (catalogued families: {_catalogued()})",
             "binding": None,
         }
     record = _read_binding(catalog_dir(model_id))
@@ -381,12 +446,12 @@ def catalog_status(model_id: str) -> dict[str, Any]:
         reason = f"the catalog is not fetched (`drowse unit fetch {entry.model_id}`)"
     elif not bound:
         reason = (
-            f"the bound catalog is not {CATALOG_REPO}@{CATALOG_REVISION[:12]} "
+            f"the bound catalog is not {entry.repo}@{entry.revision[:12]} "
             f"format {CATALOG_FORMAT} (`drowse unit fetch {entry.model_id} -f`)"
         )
     return {
         "model_id": model_id, "available": True, "bound": bound, "slug": entry.slug,
-        "repo": CATALOG_REPO, "revision": CATALOG_REVISION,
+        "repo": entry.repo, "revision": entry.revision,
         "credit": LABEL_CREDIT, "reason": reason,
         "binding": None if record is None else {
             "revision": record.get("revision"),
@@ -412,7 +477,7 @@ def _clean(value: Any) -> Any:
 
 
 class UnitCatalog:
-    """A bound catalog on disk, read a layer at a time (the latest few kept)."""
+    """A bound catalog on disk, read a table at a time (the latest few kept)."""
 
     def __init__(self, root: Path, record: Mapping[str, Any], *, resident: int = 12) -> None:
         self.root = root
@@ -420,6 +485,7 @@ class UnitCatalog:
         self.slug = str(record["slug"])
         self._resident = int(resident)
         self._tables: dict[str, Any] = {}
+        self._keyed: dict[str, dict[tuple[int, int], int]] = {}
         self._lock = threading.Lock()
 
     @classmethod
@@ -451,121 +517,162 @@ class UnitCatalog:
             self._tables[local] = table
         return table
 
-    def _neuron_row(self, table: str, layer: int, n: int, pole: int) -> dict[str, Any] | None:
-        data = self._table(f"neurons/{table}/L{int(layer):02d}.parquet")
-        if data is None:
-            return None
-        f = int(data.num_rows) // 2
-        if not 0 <= int(n) < f:
-            return None
-        row = int(n) if pole > 0 else f + int(n)
-        return {k: _clean(v) for k, v in data.slice(row, 1).to_pylist()[0].items()}
+    @staticmethod
+    def _local(kind: str, table: str, layer: int) -> str:
+        tables = KINDS[kind]
+        if tables.per_layer:
+            return f"{tables.folder}/{table}/L{int(layer):02d}.parquet"
+        return f"{tables.folder}/{table}.parquet"
 
-    def _head_row(self, table: str, layer: int, h: int) -> dict[str, Any] | None:
-        data = self._table(f"heads/{table}.parquet")
+    def _row_index(self, kind: str, local: str, data: Any) -> dict[tuple[int, int], int]:
+        """``{(layer, unit): row}`` of a keyed table, built once per binding."""
+        with self._lock:
+            hit = self._keyed.get(local)
+        if hit is not None:
+            return hit
+        unit_key = KINDS[kind].keys[1]
+        layers = data.column("layer").to_pylist()
+        units = data.column(unit_key).to_pylist()
+        index = {(int(layer), int(unit)): row for row, (layer, unit) in enumerate(zip(layers, units))}
+        with self._lock:
+            self._keyed[local] = index
+        return index
+
+    def _row(
+        self, kind: str, table: str, layer: int, index: int, pole: int | None,
+    ) -> dict[str, Any] | None:
+        local = self._local(kind, table, layer)
+        data = self._table(local)
         if data is None:
             return None
-        layers = data.column("layer")
-        n_layers = int(max(layers.to_pylist())) + 1 if data.num_rows else 0
-        if n_layers == 0:
-            return None
-        heads = int(data.num_rows) // n_layers
-        if not (0 <= int(layer) < n_layers and 0 <= int(h) < heads):
-            return None
-        row = int(layer) * heads + int(h)
+        if KINDS[kind].per_layer:
+            f = int(data.num_rows) // 2
+            if pole is None or not 0 <= int(index) < f:
+                return None
+            row = int(index) if pole > 0 else f + int(index)
+        else:
+            found = self._row_index(kind, local, data).get((int(layer), int(index)))
+            if found is None:
+                return None
+            row = found
         return {k: _clean(v) for k, v in data.slice(row, 1).to_pylist()[0].items()}
 
     def url(self, ref: UnitRef) -> str:
         return unit_url(self.slug, ref)
 
-    def neuron_label(self, layer: int, n: int, pole: int) -> dict[str, Any] | None:
-        """A pole's label (fires, writes, their confidences, the note), its
-        legibility tests, the credit and the unit's page."""
-        row = self._neuron_row("labels", layer, n, pole)
+    def label(self, ref: UnitRef, pole: int | None = None) -> dict[str, Any] | None:
+        """A unit's label (a pole's, for the kinds with poles: neurons,
+        attention and query neurons): what it fires on, attends to (heads),
+        keys and queries on (query neurons) and writes, with confidences and
+        ``labelled_on``; the credit and the unit's page.  ``None`` where the
+        catalog has no label (an unlabelled model, a pole of the wrong sign)."""
+        row = self._row(ref.namespace, "labels", ref.layer, ref.index, pole)
         if row is None:
             return None
-        legible = self._neuron_row("legible", layer, n, pole)
         return {
             **{key: row[key] for key in _LABEL_FIELDS if key in row},
-            "legible": None if legible is None else {
-                key: value for key, value in legible.items() if key not in NEURON_KEYS
-            },
             "credit": LABEL_CREDIT,
-            "url": self.url(NeuronRef(layer=int(layer), index=int(n))),
+            "url": self.url(ref),
         }
 
-    def neuron_acts(self, layer: int, n: int, pole: int) -> dict[str, Any] | None:
-        row = self._neuron_row("acts", layer, n, pole)
+    def acts(self, ref: UnitRef, pole: int | None = None) -> dict[str, Any] | None:
+        """A unit's (or pole's) activation statistics row, its identity
+        (layer, index, pole) dropped; a head's KV head, an attention or query
+        neuron's head and channel kept."""
+        row = self._row(ref.namespace, "acts", ref.layer, ref.index, pole)
         if row is None:
             return None
-        return {key: value for key, value in row.items() if key not in NEURON_KEYS}
-
-    def head_label(self, layer: int, h: int) -> dict[str, Any] | None:
-        row = self._head_row("labels", layer, h)
-        if row is None:
-            return None
-        legible = self._head_row("legible", layer, h)
-        return {
-            **{key: row[key] for key in _LABEL_FIELDS if key in row},
-            "legible": None if legible is None else {
-                key: value for key, value in legible.items() if key not in HEAD_KEYS
-            },
-            "credit": LABEL_CREDIT,
-            "url": self.url(HeadRef(layer=int(layer), index=int(h))),
-        }
-
-    def head_acts(self, layer: int, h: int) -> dict[str, Any] | None:
-        row = self._head_row("acts", layer, h)
-        if row is None:
-            return None
-        return {key: value for key, value in row.items() if key not in HEAD_KEYS}
+        identity = ("layer", KINDS[ref.namespace].keys[1], "pole")
+        return {key: value for key, value in row.items() if key not in identity}
 
     @property
     def identity(self) -> str:
-        """``stdlogits/neuron-lens@<commit[:12]>``: what a reading scale or a
-        token mask taken from this binding names."""
-        return f"{self.record.get('repo', CATALOG_REPO)}@{str(self.record.get('revision', ''))[:12]}"
+        """``<repo>@<commit[:12]>``: what a reading scale or a token mask
+        taken from this binding names."""
+        return f"{self.record.get('repo', '')}@{str(self.record.get('revision', ''))[:12]}"
+
+    def _keyed_column(self, kind: str, column: str) -> dict[int, "torch.Tensor"]:
+        """A keyed table's ``acts`` column per layer, in unit order, ``≥ 0``
+        (missing values 0)."""
+        import torch
+
+        _pa, pq = _arrow()
+        tables = KINDS[kind]
+        path = self.root / tables.folder / "acts.parquet"
+        if not path.is_file():
+            raise UnitCatalogError(f"the bound catalog has no {tables.folder}/acts.parquet")
+        unit_key = tables.keys[1]
+        data = pq.read_table(str(path), columns=["layer", unit_key, column]).to_pydict()
+        per: dict[int, list[tuple[int, float]]] = {}
+        for layer, unit, value in zip(data["layer"], data[unit_key], data[column]):
+            per.setdefault(int(layer), []).append(
+                (int(unit), 0.0 if value is None or value != value else float(value)),
+            )
+        out: dict[int, torch.Tensor] = {}
+        for layer, rows in per.items():
+            rows.sort()
+            if [unit for unit, _ in rows] != list(range(len(rows))):
+                raise UnitCatalogError(
+                    f"the bound catalog's {tables.folder} table is not one row per unit at L{layer}"
+                )
+            out[layer] = torch.tensor([value for _, value in rows], dtype=torch.float32).clamp_min(0.0)
+        return out
+
+    def pole_tops(self, kind: str, layer: int, column: str = "act_top") -> "torch.Tensor | None":
+        """A per-layer kind's ``column`` (``act_top``; a query neuron's
+        ``k_act_top`` / ``q_act_top``) at ``layer`` as ``[2, width]`` (``+``
+        poles, then ``−``), ``≥ 0``; ``None`` where the layer has no table
+        (a query neuron's attention layer)."""
+        import torch
+
+        _pa, pq = _arrow()
+        tables = KINDS[kind]
+        if not tables.per_layer:
+            raise ValueError(f"{kind} units have no poles")
+        path = self.root / tables.folder / "acts" / f"L{int(layer):02d}.parquet"
+        if not path.is_file():
+            return None
+        table = pq.read_table(str(path), columns=["pole", column]).to_pydict()
+        rows = len(table[column])
+        f = rows // 2
+        if rows % 2 or (f and (table["pole"][0] <= 0 or table["pole"][f] >= 0)):
+            raise UnitCatalogError(
+                f"the bound catalog's {tables.folder}/acts/{path.name} is not + poles then − poles"
+            )
+        values = torch.tensor(
+            [float("nan") if v is None else float(v) for v in table[column]],
+            dtype=torch.float32,
+        )
+        return values.nan_to_num(0.0).clamp_min(0.0).reshape(2, f)
+
+    def expert_tops(self) -> dict[int, "torch.Tensor"]:
+        """Every MoE layer's experts' ``out_top`` (``[n_experts]``, ``≥ 0``);
+        empty for a dense model."""
+        if not (self.root / "experts" / "acts.parquet").is_file():
+            return {}
+        return self._keyed_column("expert", "out_top")
 
     @functools.cached_property
     def reading_scales(self) -> "UnitScales":
         """The ``"catalog"`` reading scales: every pole's ``act_top`` and every
-        head's ``out_top`` (:func:`~drowse.units.stats.reading_scales`).  Disk
-        only; read once per opened binding.  A table missing or of the wrong
-        shape is a :class:`UnitCatalogError`."""
-        import torch
-
+        head's ``out_top`` (:func:`~drowse.units.stats.reading_scales`), a
+        layer's heads as many as it has.  Disk only; read once per opened
+        binding.  A table missing or of the wrong shape is a
+        :class:`UnitCatalogError`."""
         from drowse.units.stats import reading_scales
 
-        _pa, pq = _arrow()
-        heads_path = self.root / "heads" / "acts.parquet"
-        if not heads_path.is_file():
-            raise UnitCatalogError(f"the bound catalog has no {heads_path.name}")
-        heads = pq.read_table(str(heads_path), columns=["layer", "head", "out_top"]).to_pydict()
-        n_layers = int(max(heads["layer"])) + 1 if heads["layer"] else 0
-        if n_layers == 0 or len(heads["layer"]) % n_layers:
-            raise UnitCatalogError("the bound catalog's head table is not one row per head")
-        per_layer = len(heads["layer"]) // n_layers
-        head_top = torch.tensor(heads["out_top"], dtype=torch.float32).reshape(n_layers, per_layer)
-        neuron_top: dict[int, torch.Tensor] = {}
+        head_top = self._keyed_column("head", "out_top")
+        n_layers = max(head_top) + 1 if head_top else 0
+        if n_layers == 0 or set(head_top) != set(range(n_layers)):
+            raise UnitCatalogError("the bound catalog's head table does not cover every layer")
+        neuron_top = {}
         for layer in range(n_layers):
-            path = self.root / "neurons" / "acts" / f"L{layer:02d}.parquet"
-            if not path.is_file():
-                raise UnitCatalogError(f"the bound catalog has no neurons/acts/{path.name}")
-            table = pq.read_table(str(path), columns=["pole", "act_top"]).to_pydict()
-            rows = len(table["act_top"])
-            f = rows // 2
-            if rows % 2 or (f and (table["pole"][0] <= 0 or table["pole"][f] >= 0)):
-                raise UnitCatalogError(
-                    f"the bound catalog's neurons/acts/{path.name} is not + poles then − poles"
-                )
-            values = torch.tensor(
-                [float("nan") if v is None else float(v) for v in table["act_top"]],
-                dtype=torch.float32,
-            )
-            neuron_top[layer] = values.nan_to_num(0.0).clamp_min(0.0).reshape(2, f)
+            top = self.pole_tops("neuron", layer)
+            if top is None:
+                raise UnitCatalogError(f"the bound catalog has no neurons/acts/L{layer:02d}.parquet")
+            neuron_top[layer] = top
         return reading_scales(
-            neuron_top,
-            {layer: head_top[layer].nan_to_num(0.0).clamp_min(0.0) for layer in range(n_layers)},
+            neuron_top, head_top,
             source="catalog",
             detail=f"neuron-lens catalog {self.identity}",
         )
@@ -673,13 +780,12 @@ class CatalogBinding:
 __all__ = [
     "CATALOG_FORMAT",
     "CATALOG_MODELS",
-    "CATALOG_REPO",
-    "CATALOG_REVISION",
+    "CATALOG_REVISIONS",
     "CatalogBinding",
     "CatalogModel",
-    "HEAD_COLUMNS",
+    "KINDS",
+    "KindTables",
     "LABEL_CREDIT",
-    "NEURON_COLUMNS",
     "NoUnitCatalogError",
     "SITE",
     "UnitCatalog",

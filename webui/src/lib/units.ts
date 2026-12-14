@@ -106,10 +106,10 @@ export function poleOf(read: NeuronReadJSON, pole: "+" | "-"): NeuronPoleJSON | 
   return read.poles.find(p => p.pole === pole) ?? null;
 }
 
-/** The label line a unit view shows: what it fires on (or attends to), else what it writes. */
+/** The label line a unit view shows: what it fires on (or attends to, or a query neuron's key), else what it writes. */
 export function labelText(label: UnitLabelJSON | null | undefined): string | null {
   if (!label) return null;
-  const text = label.fires ?? label.attends ?? label.writes ?? label.note ?? null;
+  const text = label.fires ?? label.attends ?? label.key ?? label.query ?? label.writes ?? null;
   return typeof text === "string" && text.trim() ? text.trim() : null;
 }
 

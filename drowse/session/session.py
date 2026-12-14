@@ -19,6 +19,7 @@ from drowse.fit.corpus import RESPONSE_MAX_TOKENS, CorpusGenerator
 from drowse.fit.pipeline import dls_load_note
 from drowse.session.extraction import Extraction
 from drowse.errors import GenerationRequestError
+from drowse.naming import POLED_NAMESPACES, UNIT_TYPES
 from drowse.events import (
     EventBus,
 )
@@ -1002,10 +1003,9 @@ class DrowseSession:
         catalog = self._unit_reader.catalog.get()
         if catalog is not None:
             for peak in result["top"]:
-                peak["label"] = (
-                    catalog.neuron_label(peak["layer"], peak["index"], 1 if peak["peak"] >= 0 else -1)
-                    if peak["kind"] == "neuron"
-                    else catalog.head_label(peak["layer"], peak["index"])
+                ref = UNIT_TYPES[peak["kind"]](peak["layer"], peak["index"])
+                peak["label"] = catalog.label(
+                    ref, (1 if peak["peak"] >= 0 else -1) if ref.namespace in POLED_NAMESPACES else None,
                 )
         return result
 

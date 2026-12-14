@@ -148,6 +148,11 @@ class ExpertRef(_Unit):
 
 UnitRef = NeuronRef | HeadRef | AttnNeuronRef | QueryNeuronRef | ExpertRef
 
+#: The unit kinds with two poles, by the activation's sign (neurons,
+#: attention neurons, query neurons); a head's or an expert's activation is a
+#: norm, one-signed.
+POLED_NAMESPACES = frozenset({"neuron", "attn", "query"})
+
 UNIT_TYPES: dict[str, type[UnitRef]] = {
     cls.namespace: cls
     for cls in (NeuronRef, HeadRef, AttnNeuronRef, QueryNeuronRef, ExpertRef)

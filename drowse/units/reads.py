@@ -1096,7 +1096,7 @@ class UnitReader:
             cat_row: dict[str, Any] | None = None
             absent = cat_absent
             if catalog is not None:
-                cat_row = catalog.neuron_acts(ref.layer, ref.index, pole)
+                cat_row = catalog.acts(ref, pole)
                 if cat_row is None:
                     absent = "the catalog has no activation table for this unit"
             out.append(Firing(neutral, reason, cat_row, absent, scale))
@@ -1106,8 +1106,8 @@ class UnitReader:
         catalog = self.catalog.get()
         if catalog is None:
             return None, None
-        plus = catalog.neuron_label(ref.layer, ref.index, 1)
-        minus = catalog.neuron_label(ref.layer, ref.index, -1)
+        plus = catalog.label(ref, 1)
+        minus = catalog.label(ref, -1)
         return plus, minus
 
     def _catalog_summary(self) -> dict[str, Any]:
@@ -1592,7 +1592,7 @@ class UnitReader:
         catalog, status = self.catalog.view()
         if catalog is None:
             return Firing(neutral, reason, None, status["reason"], scale)
-        row = catalog.head_acts(ref.layer, ref.index)
+        row = catalog.acts(ref)
         return Firing(
             neutral, reason, row,
             None if row is not None else "the catalog has no activation table for this unit",
@@ -1601,7 +1601,7 @@ class UnitReader:
 
     def _head_label(self, ref: HeadRef) -> dict[str, Any] | None:
         catalog = self.catalog.get()
-        return None if catalog is None else catalog.head_label(ref.layer, ref.index)
+        return None if catalog is None else catalog.label(ref)
 
     # ------------------------------------------------------------------ read
 
@@ -1627,12 +1627,12 @@ class UnitReader:
                 if isinstance(ref, NeuronRef):
                     rows.extend(
                         {"unit": ref.qualified, "pole": pole,
-                         "label": catalog.neuron_label(ref.layer, ref.index, sign)}
+                         "label": catalog.label(ref, sign)}
                         for sign, pole in ((1, "+"), (-1, "-"))
                     )
                 else:
                     rows.append({"unit": ref.qualified, "pole": None,
-                                 "label": catalog.head_label(ref.layer, ref.index)})
+                                 "label": catalog.label(ref)})
         return {
             "catalog": {
                 "bound": catalog is not None,
@@ -1732,7 +1732,7 @@ class UnitReader:
             pole_sign = 1 if pole_row == 0 else -1
             hits.append(TopHit(
                 ref, "+" if pole_sign > 0 else "-", score, r, s,
-                None if catalog is None else catalog.neuron_label(layer, index, pole_sign),
+                None if catalog is None else catalog.label(ref, pole_sign),
             ))
         return TopResult(token_id, self._decode(token_id), by, tuple(hits), info)
 
@@ -1890,7 +1890,7 @@ class UnitReader:
                     "index": ref.index,
                     "pole": "+" if sign > 0 else "-",
                     "coeff": round(float(coeff), 6),
-                    "label": None if catalog is None else catalog.neuron_label(ref.layer, ref.index, sign),
+                    "label": None if catalog is None else catalog.label(ref, sign),
                 })
             rows[int(at)] = {"share": round(float(share), 6), "neurons": neurons}
         return FindResult(label, k, rows, self._catalog_summary())

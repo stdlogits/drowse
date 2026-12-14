@@ -1067,8 +1067,10 @@ class UnitFiringJSON(TypedDict):
 
 class UnitLabelJSON(TypedDict):
     """A catalog label (neuron-lens, by Claude Haiku 5.5): what the unit fires
-    on, attends to (heads) and writes, with confidences; its legibility
-    tests; the credit and the unit's neuron-lens.com page."""
+    on, attends to (heads), keys and queries on (query neurons) and writes,
+    with confidences; the model whose label it is (``labelled_on``: a base
+    takes its post-trained sibling's); the credit and the unit's
+    neuron-lens.com page."""
 
     __pydantic_config__ = _Open  # type: ignore[misc]
 
@@ -1076,10 +1078,13 @@ class UnitLabelJSON(TypedDict):
     fires_conf: NotRequired[float | None]
     attends: NotRequired[str | None]
     attends_conf: NotRequired[float | None]
+    key: NotRequired[str | None]
+    key_conf: NotRequired[float | None]
+    query: NotRequired[str | None]
+    query_conf: NotRequired[float | None]
     writes: NotRequired[str | None]
     writes_conf: NotRequired[float | None]
-    note: NotRequired[str | None]
-    legible: NotRequired[dict[str, Any] | None]
+    labelled_on: NotRequired[str | None]
     credit: str
     url: str
 
@@ -1247,15 +1252,15 @@ class UnitCatalogBindingJSON(TypedDict):
 
 class UnitCatalogJSON(TypedDict):
     """``GET .../instruments/units/catalog`` — the model's neuron-lens catalog:
-    ``available`` (catalogued), ``bound`` (fetched at the pinned commit) or
-    why not."""
+    ``available`` (catalogued: its family's dataset ``repo`` at the pinned
+    ``revision``), ``bound`` (fetched at that commit) or why not."""
 
     model_id: str
     available: bool
     bound: bool
     slug: str | None
-    repo: str
-    revision: str
+    repo: str | None
+    revision: str | None
     credit: str | None
     reason: str | None
     binding: UnitCatalogBindingJSON | None
