@@ -1,0 +1,87 @@
+//! The one error type every core function returns.
+//!
+//! A binding maps `kind` onto its host's error classes: Python raises the
+//! existing `drowse.errors` family (so HTTP statuses and the wire `code` stay
+//! what they were), the wasm build throws an `Error` carrying `kind` and `col`.
+
+use std::fmt;
+
+use serde::Serialize;
+
+/// What went wrong, as the host's error class names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorKind {
+    /// A steering expression that does not parse or fold (`SteeringExprError`,
+    /// 400); `col` is the failing character's index when the parser knows it.
+    SteeringExpr,
+    /// A malformed layer selector (`LayerSelectorError`, 400); `col` is the
+    /// failing entry's offset into the selector text.
+    LayerSelector,
+    /// Any other caller mistake (`RequestError`, 400).
+    Request,
+    /// A malformed unit name (`UnitRefError`, 400).
+    UnitRef,
+    /// A selector that names no valid variant (`SelectorError`, 400).
+    Selector,
+    /// A bare name that matches more than one installed manifold
+    /// (`AmbiguousSelectorError`, 400).
+    AmbiguousSelector,
+    /// An expression outside the offline merge subset (`MergeError`, 422).
+    Merge,
+    /// A host callback failed (the binding re-raises the host's own error).
+    Host,
+}
+
+/// A typed core error: its kind, its text and, for parse errors, the
+/// character column (counted in Unicode scalar values, as Python indexes
+/// strings) it points at.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CoreError {
+    pub kind: ErrorKind,
+    pub message: String,
+    pub col: Option<usize>,
+}
+
+impl CoreError {
+    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+            col: None,
+        }
+    }
+
+    pub fn at(kind: ErrorKind, message: impl Into<String>, col: usize) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+            col: Some(col),
+        }
+    }
+
+    /// A steering-expression error without a column (fold-time errors).
+    pub fn expr(message: impl Into<String>) -> Self {
+        Self::new(ErrorKind::SteeringExpr, message)
+    }
+
+    /// A steering-expression error at `col`.
+    pub fn expr_at(message: impl Into<String>, col: usize) -> Self {
+        Self::at(ErrorKind::SteeringExpr, message, col)
+    }
+}
+
+impl fmt::Display for CoreError {
+    /// The text a host shows: a steering-expression error ends in `(col N)`,
+    /// as `SteeringExprError` renders it.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (self.kind, self.col) {
+            (ErrorKind::SteeringExpr, Some(col)) => write!(f, "{} (col {col})", self.message),
+            _ => f.write_str(&self.message),
+        }
+    }
+}
+
+impl std::error::Error for CoreError {}
+
+pub type Result<T> = std::result::Result<T, CoreError>;

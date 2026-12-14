@@ -7,5 +7,24 @@
 //! Python executes a program with torch hooks; the browser executes it on
 //! melatonin. The migration is staged; `crates/drowse-core/DESIGN.md` is the
 //! plan and records which stage has landed.
+//!
+//! Stage 1 holds the language: [`grammar`] (lexer, parser, fold, formatter),
+//! its IR ([`ir`]), layer selectors ([`layers`]), naming and unit references
+//! ([`naming`]), the bare-atom ladder over the installed manifolds
+//! ([`selectors`]) and the offline merge subset ([`bake`]).
 
 #![forbid(unsafe_code)]
+
+pub mod bake;
+pub mod error;
+pub mod grammar;
+pub mod ir;
+pub mod layers;
+pub mod naming;
+pub mod pyfmt;
+pub mod selectors;
+
+pub use error::{CoreError, ErrorKind, Result};
+pub use grammar::{format_expr, parse_expr, parse_terms, referenced_selectors, term_parts};
+pub use ir::{Cmp, Control, Entry, LayerScope, Position, ProbeGate, ProjOp, Steering, Term};
+pub use selectors::{Atoms, ManifoldEntry, SelectorIndex, StaticAtoms};
