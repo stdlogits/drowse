@@ -53,10 +53,17 @@ browser as the committed `crates/drowse-core-wasm/dist/` (wasm-bindgen 0.2.130,
 exported as `@stdlogits/drowse/core`). Python executes its program with torch
 hooks; drowse.ai executes it on melatonin. It moves in from Python in stages,
 each a release with the suite green; `crates/drowse-core/DESIGN.md` is the plan
-and says which stages have landed (stage 1, the steering language, has: see
-`drowse/steering/AGENTS.md`). The wasm build exports the `_core` surface in
-camelCase over plain JSON values (`crates/drowse-core-wasm/src/lib.rs` and its
-`.d.ts`). Rust is now a build dependency: an editable
+and says which stages have landed (stage 1, the steering language, and stage
+2, the fit and metric math: see `drowse/steering/AGENTS.md`,
+`drowse/geometry/AGENTS.md` and `drowse/fit/AGENTS.md`). The wasm build
+exports the `_core` surface in camelCase over plain JSON values and typed
+arrays (`crates/drowse-core-wasm/src/lib.rs`, `fit.rs` and the `.d.ts`). Fit
+math is bit-identical between the wheel and wasm: `fit::math` routes every
+transcendental through `libm`, `clippy.toml` bans the std ones and `mul_add`,
+and `crates/drowse-core/tests/fit_hash.txt` pins a fixture-set hash both
+builds must reproduce (regenerate with `DROWSE_BLESS_FIT_HASH=1 cargo test -p
+drowse-core --test fit_hash` after a deliberate numeric change, then rebuild
+the dist). Rust is now a build dependency: an editable
 install compiles the extension, and after a Rust change `maturin develop --uv
 -r` (or reinstalling) rebuilds it, since an editable install doesn't notice.
 
@@ -120,7 +127,7 @@ python scripts/regenerate_bundled.py [TARGETS...]         # bundled corpora + ne
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 scripts/build_core_wasm.sh                                # commit crates/drowse-core-wasm/dist
 scripts/check_core_wasm_dist.sh                           # CI: the committed wasm build is current
-node --test crates/drowse-core-wasm/tests/recipe_chips.mjs  # the wasm build against recipe_chips.json
+node --test crates/drowse-core-wasm/tests/*.mjs   # the wasm build: recipe_chips, fit surface, fit hash
 maturin sdist -o dist && maturin build -r -o dist && python scripts/check_package.py dist
 ```
 
@@ -214,8 +221,9 @@ persisted in recipes. Pre-5.4 lens homes need `scripts/migrate_lens_v7.py`.
 this repo as a submodule, runs `webui/src` with a WebGPU runtime (the
 `RuntimeClient` contract in `webui/src/lib/runtime/contracts.ts` and the
 `@runtime-*` aliases), reimplements the grammar, sampler, lowering and fit in
-the browser; drowse-core's wasm build exports the grammar (stage 1) for it to
-switch onto, and later stages move the rest. Its pack builder and reference tests import drowse Python
+the browser; drowse-core's wasm build exports the grammar (stage 1) and the
+fit surface with fitting-wasm's kernel exports (stage 2) for it to switch
+onto, and later stages move the rest. Its pack builder and reference tests import drowse Python
 (lens and neutral-cache identities, `load_local_lens_sidecar`, the unit reads,
 fold and `load_manifold`, `tests/browser_drowse_archive_bridge.py`) and read
 these formats in TypeScript. There are no goldens here: a semantic or format
@@ -227,7 +235,8 @@ ablation ≥ 80% and the served dashboard ≥ 50% (about 63% for SmolLM2 on MPS;
 the live R readout costs about 3 ms of a dashboard token there and is
 bandwidth-bound on large models). Hooks write in place, never sync the host and
 allocate nothing beyond their own tensors; generation runs under
-`torch.inference_mode()`; fit-time math is fp32; one device→host transfer per
+`torch.inference_mode()`; fit-time math is drowse-core's (f64 compute, f32
+storage); one device→host transfer per
 decoded token; the always-active affine case is an analytic fast path
 (`AffineOp`) and only a static pure push rides the compiled graph; top-p runs
 over `torch.topk`; resident artifacts upload packed (`geometry/packing.py`),

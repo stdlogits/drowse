@@ -3,9 +3,12 @@
 Activation-space geometry: the manifold/subspace representation behind every
 steering term and geometry probe, the steering kernel, the RBF surface, coordinate
 discovery and topology selection, the Mahalanobis whitener, the direction view
-(fold, `Profile`, GGUF) and cross-model transfer. Pure tensor math; it imports
-only `errors`/`naming`/`events` and `base`. The only file I/O is the `Profile`
-safetensors/GGUF codec. The manifold tensor codec is
+(fold, `Profile`, GGUF) and cross-model transfer. The fit and metric math is
+drowse-core's (`crates/drowse-core/src/fit/`, through `drowse._core`); these
+modules keep the public dataclasses, the torch runtime that runs in forward
+hooks, and thin wrappers that cross arrays through `coreconv.py` (fp32 numpy
+in, fp32 CPU tensors out). It imports only `errors`/`naming`/`events`, `base`
+and `_core`. The only file I/O is the `Profile` safetensors/GGUF codec. The manifold tensor codec is
 `store/manifold_tensors.py`, fit orchestration is `fit/`, and the gains that
 scale the kernel are in `steering/hooks.py`.
 
@@ -24,7 +27,8 @@ Internal order: `domains`, `rbf` → `subspace` → `invert`, `manifold`, `tube`
 | `invert.py`, `tube.py` | foot solve (`_gn_step`, `invert_parameterization`, `invert_stacked`, `neutral_origin`); the σ-field |
 | `inject.py` | `synthesize_subspace`, `_ortho_frame`, `subspace_inject` (the kernel) |
 | `topology.py` | `derive_pca_coords`, `derive_spectral_coords`, `neutral_layout_coord`, `select_topology` |
-| `whitener.py` | `LayerWhitener` |
+| `whitener.py` | `LayerWhitener` (over `_core.Whitener`) |
+| `coreconv.py` | `np32`/`t32`, `LayerSubspace` and `Manifold` to and from core dicts |
 | `fold.py` | `fold_directions_to_subspace`, `folded_directions`, `project_profile` |
 | `profile.py`, `gguf.py` | `Profile` and its safetensors codec, `linear_sum`; the llama.cpp control-vector codec |
 | `procrustes.py`, `transfer.py` | `fit_alignment`, `alignment_quality`; `transfer_manifold_subspaces` |
@@ -51,8 +55,18 @@ Internal order: `domains`, `rbf` → `subspace` → `invert`, `manifold`, `tube`
   their own mean (centering on neutral injects the neutral offset as an axis
   and breaks PCA@2 ≡ difference-of-means); the frame then anchors at
   `mean = P_basis(ν_L)` so reduced coordinate 0 is neutral.
-- **Fit-time math is CPU fp32**; norms are fp32 everywhere (fp16 sum-of-squares
-  overflows at hidden sizes ≥ 2048).
+- **Fit-time math is drowse-core's: f64 compute, f32 storage.** Results come
+  back fp32; the fp32 policies that decide outcomes stay explicit in core (the
+  `f32::EPSILON` rank tolerance for RBF and affine poisedness). The same code
+  runs in the wheel and the browser and hashes identically
+  (`crates/drowse-core/tests/fit_hash.txt`). Hook-time norms are fp32 (fp16
+  sum-of-squares overflows at hidden sizes ≥ 2048).
+- **Stays in Python:** `eval_rbf*`, `_gn_step` and `invert_parameterization` /
+  `invert_stacked` (warm feet per token), the domains' torch methods,
+  `LayerSubspace.sigma_at`, `StackedRbf`, `dual_read` for synthesis, and
+  `subspace_inject`. Everything fitted (frames, PCA, RBF/GCV, σ-field, topology,
+  neutral origin, fold, `project_profile`, Procrustes, transfer, the whitener
+  factors) is a core call.
 - **No host sync on the hot path.** `subspace_inject`, `eval_rbf*`, `_gn_step`
   and `LayerSubspace.sigma_at` run in forward hooks. Two known exceptions,
   curved n ≥ 3 only: `_gn_step` uses `torch.linalg.solve` and
@@ -61,9 +75,9 @@ Internal order: `domains`, `rbf` → `subspace` → `invert`, `manifold`, `tube`
   PCA/Fisher selection, topology choice, RBF or σ fitting, DLS or share
   allocation changes incompatibly: fitted tensors then refuse to load and the
   fit caches miss.
-- drowse.ai reimplements the kernel, `synthesize_subspace`, the Fisher fit,
-  `subspace_share`, `RbfFitPlan` and the topology functions in its WebGPU
-  runtime.
+- drowse.ai reimplements the kernel and `synthesize_subspace` in its WebGPU
+  runtime; its fit (the Fisher fit, `subspace_share`, `RbfFitPlan`, topology)
+  is moving onto drowse-core's wasm build, which exports this surface.
 
 ## Frames: `LayerSubspace` and `Manifold`
 
@@ -110,7 +124,7 @@ the right types (the Fisher/LDA problem `(S_b, Σ)`). Eigenvectors `a` of
 so the rogue channels raw PCA chases do not choose them. Write rows are
 `Xᵀa/√μ` (Mahalanobis-orthonormal since `aᵀGa = μ`); read rows are
 `aᵀ(Σ⁻¹X)/√μ`, the LDA covectors, made exactly dual by `dual_read` (one
-`(R, R)` solve against fp32 Woodbury drift). `R = min(n_components, K − 1,
+`(R, R)` solve against Woodbury drift). `R = min(n_components, K − 1,
 rank)`. A flat fit's node coordinates are the discover layout's whitened PCA
 coordinates.
 
@@ -261,12 +275,16 @@ K = 128, and an exceeded 500,000-triangle budget is recorded as a non-viable
 
 ## Whitener
 
-`LayerWhitener` keeps per layer the centered neutral rows `X (N, D)`, the ridge
-`λ_L = ‖X‖²_F/(N·D) · ridge_scale` (`DEFAULT_RIDGE_SCALE = 1.0`) and
-`K = (NλI + XXᵀ)⁻¹` by Cholesky, so `Σ⁻¹v = (1/λ)(v − Xᵀ K X v)` is O(ND) with no
-D×D matrix (CPU fp32, batched). N is a multiple of the 48 baseline prompts, so
-Σ is rank-deficient and the ridge is required. A layer with non-finite factors
-is left out, so `covers_all` means finite factors everywhere. It is built by
+`LayerWhitener` wraps `_core.Whitener`, which keeps per layer the centered
+neutral rows `X (N, D)` (stored f32), the ridge `λ_L = ‖X‖²_F/(N·D) ·
+ridge_scale` (`DEFAULT_RIDGE_SCALE = 1.0`) and an f64 factor: `K = (NλI +
+XXᵀ)⁻¹` by Cholesky when N ≤ D, so `Σ⁻¹v = (1/λ)(v − Xᵀ K X v)` is O(ND) with no
+D×D matrix, or the direct `(λI + XᵀX/N)⁻¹` when N > D. The factor's side
+(`min(N, D)`) is capped at 512, past which the fit raises `WhitenerError`; the
+default neutral corpus is a multiple of the 48 baseline prompts (96 rows), so
+Σ is rank-deficient and the ridge is required. A layer whose centered rows are
+non-finite is left out, so `covers_all` means finite factors everywhere. The
+wrapper caches the device tensors (`woodbury_factors`) the monitor reads. It is built by
 `store/neutral.py::load_neutral_whitener` or the session's lazy neutral state.
 
 Primitives: `apply_inv` (vector → covector), `apply` (`Σv`, covector → vector;
@@ -321,4 +339,6 @@ values of `L`) unless `L` is orthogonal. Shares are re-baked with the target
 whitener, curved origins re-solved against the target neutral means, and
 uncovered layers drop.
 
-Tests: `tests/geometry/` (CPU-only; `test_manifold_math.py` holds the kernel identities).
+Tests: `tests/geometry/` (CPU-only; `test_manifold_math.py` holds the kernel
+identities); the core's own are `cargo test -p drowse-core` (`fit_golden`,
+`fit_topology`, `fit_hash` and the unit tests in `src/fit/`).

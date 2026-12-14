@@ -12,6 +12,11 @@
 //! its IR ([`ir`]), layer selectors ([`layers`]), naming and unit references
 //! ([`naming`]), the bare-atom ladder over the installed manifolds
 //! ([`selectors`]) and the offline merge subset ([`bake`]).
+//!
+//! Stage 2 holds the fit and metric math, [`fit`]: the whitener, frames and
+//! RBF surfaces, domains and the foot solve, the σ-field, topology, fold,
+//! Procrustes, transfer, DLS and the geometry stage `fit::pipeline::fit_geometry`,
+//! bit-identical natively and under wasm32.
 
 #![forbid(unsafe_code)]
 

@@ -5,8 +5,9 @@ generation, the neutral-activation capture behind the whitener, the offline
 bake, cross-model alignment orchestration and the naturalness eval. Layer 10:
 above `generation`, below `loom`/`session`, so hosts are Protocols
 (`ModelHandle`, `NaturalnessHost`) that `DrowseSession` satisfies. The math is
-`geometry/` (Fisher basis, frame, share, discover coords, topology, RBF,
-σ-field, fold); folder, tensor and sidecar formats and the locks are `store/`;
+drowse-core's: the whole geometry stage below is one `_core.fit_geometry`
+call (`crates/drowse-core/src/fit/pipeline.rs`), and `geometry/` wraps the
+pieces other callers use; folder, tensor and sidecar formats and the locks are `store/`;
 namespace resolution, the exclusive section and adopt/evict are
 `session/extraction.py`.
 
@@ -16,7 +17,7 @@ namespace resolution, the exclusive section and adopt/evict are
 | `publish.py` | `fit_target_lock`, `take_authoring_snapshot`, `load_published_fit`, `publish_fit_if_current`, `ManifoldAuthoringChangedError` (409) |
 | `preflight.py` | `preflight_manifold_fit_noop`: weight-free proof that a fit is already exact |
 | `capture.py` | pooled residual capture, `_LENGTH_DIRECTIVE`, the prompt/neutral corpus loaders, `compute_neutral_activations` + `ChunkObserver`, `compute_dls_axes` |
-| `node_stats.py` | `compute_manifold_node_stats` (centroids + optional row spool), `compute_store_reduced_covariances` (σ-field input) |
+| `node_stats.py` | `compute_manifold_node_stats` (centroids + optional row spool), `StoreRows` (a spool as core's row source), `compute_store_reduced_covariances` (σ-field input) |
 | `capture_cache.py` | `CaptureCache`: content-addressed per-layer capture shards |
 | `corpus.py` | `CorpusGenerator`, `KIND_TEMPLATES`, `system_for`, `role_for`, `split_composite_source` |
 | `neutral.py` | `load_or_compute_neutral_cache` (+ activation-only views), `MidMeans`; IO is `store/neutral.py` |
@@ -121,12 +122,22 @@ resolves curved.
 (`fold_directions_to_subspace`) into a neutral-anchored ray: no discover
 coords, no DLS, no synthetic second node.
 
-**K ≥ 2.** `_whitened_node_geometry` computes `Σ⁻¹X̃` and `G_L = X̃Σ⁻¹X̃ᵀ` of
-the node-mean-centered centroids once per layer (and `node_spread = tr(G_L)`)
-for discovery, topology, the Fisher basis and the neutral layout. The consensus
-Gram `mean_L G_L` is signal-weighted (a layer whose nodes don't separate adds
-≈ 0), so there is no reference layer. `_resolve_fit_geometry` is the only mode
-branch:
+**The core call.** `_fit_geometry` turns the manifest into a request
+(`_geometry_plan`: the authored domain spec and coordinates, or the discover
+and `auto` knobs with their defaults resolved), hands core the fp32 stacks
+(core takes them and frees them before the row pass), the neutral means, the
+DLS switch and node identity, and, for raw non-monopolar fits, `_SigmaRows`:
+a row source that recaptures any missing rows (`_curved_rows`) only when core
+asks for the curved layers' σ rows, then streams them in chunks from the
+spool (`StoreRows`). Python keeps the SAE round trip, the DLS narration and
+the sidecar provenance (`node_spread`, smoothing and σ records, the `auto`
+candidates and diagnostics) from core's result.
+
+**K ≥ 2.** Core computes `Σ⁻¹X̃` and `G_L = X̃Σ⁻¹X̃ᵀ` of the node-mean-centered
+centroids once per layer (and `node_spread = tr(G_L)`) for discovery,
+topology, the Fisher basis and the neutral layout. The consensus Gram
+`mean_L G_L` is signal-weighted (a layer whose nodes don't separate adds ≈ 0),
+so there is no reference layer. One branch resolves the mode:
 
 | `fit_mode` | Coords / domain | Per-layer fit | Node floor |
 |---|---|---|---|
@@ -142,7 +153,7 @@ branch:
 **Flat**: `fit_affine_subspace` with `n_components` = the layout width and
 `orient_to=0`, so a 2-node fit writes `+δ` and reads `Σ⁻¹δ` (PCA@2 ≡ DiM). DLS
 prunes axes, then `subspace_share` is baked on the survivors. The display layout
-is translated onto ν (`_neutral_centered_layout`) so `% 0,…,0` reads as
+is translated onto ν (`neutral_layout_coord`) so `% 0,…,0` reads as
 neutral; no origin is stored (ν's foot is coordinate 0).
 
 **Curved**: `fit_curved_subspace` over one `RbfFitPlan` (`auto` reuses its
