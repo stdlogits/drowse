@@ -1,0 +1,285 @@
+# drowse-core: design
+
+**Status: accepted (a9, 2026-12-14).** a9 took every recommendation, so each **[rec]** below is now decided; §8 records the answers to the open questions. Citations are `file:line` against drowse, drowse.ai and melatonin as of 2026-12-14 and drift as the stages land. §9 lists what changed after Gemini's second read.
+
+**Progress.** Update this as stages land.
+
+| Stage | State |
+|---|---|
+| 0 | landed: workspace, maturin build, CI, release matrix, wasm dist pipeline, root `package.json`; drowse.ai takes `@stdlogits/drowse` as a package (pinned to a commit until the next release tags one) |
+| 1 | next |
+| 2–5b | not started |
+
+## 0. In one paragraph
+
+drowse-core is a pure Rust crate in the drowse repo. It owns the steering grammar and IR, resolution, composition, lowering to one backend-neutral `Program`, per-forward control evaluation, the read-side host algebra, and all fit and metric math. It depends on no pyo3, wasm-bindgen, wgpu or melatonin. Two thin crates bind it: `drowse._core` in the PyPI wheel, and a committed wasm `dist/` that drowse.ai takes as the git-tag package `https://codeload.github.com/stdlogits/drowse/tar.gz/refs/tags/vX.Y.Z` (how it takes Ledger), never a submodule. Python executes a `Program` with torch hooks. The browser executes it on melatonin, addressed only through melatonin's hook-program wire format and the WGSL drowse-core ships. Per-token device math exists twice, as torch and WGSL, and a Rust f64 reference checks both.
+
+## 1. Scope
+
+### 1.1 What moves into Rust
+
+| Python today | lines | moves | stays |
+|---|---|---|---|
+| `steering/grammar.py` | 1863 | lexer, parser, fold, `format_expr`, `term_parts`, `referenced_selectors`, the tree `fit/bake.py` walks | ~200-line conversion to the frozen dataclasses |
+| `steering/terms.py`, `triggers.py` | 394 | IR; `Trigger.active` becomes `Program::frame` | the public dataclasses |
+| `model/layers.py`, `naming.py` | 386 | layer selectors, unit refs, canonical names | re-exports |
+| `store/selectors.py` | ~200 of 501 | the bare-atom ladder over a passed `SelectorIndex` | the folder walk |
+| `steering/composer.py` | ~550 of 1118 | `compose`, `select_term_layers`, `affine_manifold_push`, `resolve_scope_role`, `term_layers` | scopes, stack, locks, events, plan cache, loading |
+| `steering/hooks.py` | ~600 of 1342 | gains, shares, `_orthogonalize_affine_against` (:167), `_lower_affine_subspaces` (:239), `SteeringPlan.lower` (:939), `static_offsets` (:1027), unit lowering | the executor (§2.4) |
+| `geometry/inject.py` | ~500 of 927 | `_ortho_frame` (:36), `synthesize_subspace` (:228) | torch `subspace_inject` (:700) |
+| `geometry/` fit and metric modules | 5452 | all fit and metric math, domain specs | ~900 lines of torch runtime (`eval_rbf*`, `_gn_step`, domain methods, `sigma_at`) |
+| `fit/pipeline.py` | ~700 of 1648 | the geometry stage (:397–740, :1272–1648) | capture, identity, publish, corpus |
+| `compute_dls_axes`, `fit/node_stats.py` | ~250 | DLS, streamed reduced covariance | capture forwards |
+| `monitor_attach.py`, host half of `monitor.py` | ~1300 of 2490 | attach algebra, bandwidths, `label_scale`, τ, log-volume bias, nearest, assignment, gate scoring | torch read engines |
+
+About 10.7k Python lines move; ~1.5k lines of shims and the rewritten executor replace them.
+
+### 1.2 What stays in Python
+
+- **torch execution** (hooks, decode loop, sampler, compile routing). Hooks may not sync the host, so per-token math runs where the residual lives.
+- **Model loading, HF I/O, tokenizers, chat rendering, the thinking state machine.** Host- and library-bound.
+- **Store file I/O.** Schema validation is a later candidate, since drowse.ai mirrors it (`drowseArchive.ts`).
+- **Lens, SAE and unit instruments.** Their compute is torch; core receives typed rows (§3).
+
+### 1.3 What it replaces in drowse.ai
+
+| drowse.ai file | lines | stage |
+|---|---|---|
+| `runtime/steeringExpression.ts` | 1496 | 1 (a ~150-line wasm wrapper) |
+| `browser-runtime/fitting-wasm` | 7632 | 2; the code moves into core, the crate is deleted |
+| fitting coordinator geometry stage, `mahalanobis.ts`, `neutralWhitener.ts`, `monopolar.ts`, kernel adapter | ~2000 | 2 |
+| `browserCorePack.ts` compiler and math | ~3500 of 4651 | 5b |
+| `structuredHookProgram.ts`, `structuredHookProfile.ts` | 4838 | 5b |
+| geometry host half | ~1000 | 5b |
+
+With melatonin, 5b also retires the forks (~31k lines), `HOOK_ABI.md` and `webLlm*.ts` (6208 lines).
+
+### 1.4 Layout [rec]
+
+```
+drowse/
+  Cargo.toml                 [workspace]; publish = false
+  rust-toolchain.toml        1.95.0
+  package.json               @stdlogits/drowse, git-tag npm package (§6)
+  crates/drowse-core/        grammar ir resolve compose lower program controls reads
+                             fit/ metric domain reference melatonin_wire; wgsl/curved.wgsl
+  crates/drowse-core-py/     pyo3 + numpy -> drowse/_core.abi3.so
+  crates/drowse-core-wasm/   wasm-bindgen; dist/ committed
+  drowse/  webui/            as today; drowse/_core.pyi stub
+```
+
+## 2. The program
+
+### 2.1 Types
+
+A `Program` is fully lowered: arrays and indices, no artifact references, no model weights. Gains, κ compensation, orthogonalization and shares are folded in.
+
+```rust
+pub struct Program {
+    pub format: u32,                       // executors refuse other formats
+    pub shape: ModelShape,                 // n_layers, d_model, unit widths
+    pub controls: Vec<Control>,            // ControlId(0) = Always
+    pub gate_keys: Vec<String>,            // GateId -> scalar key
+    pub layers: BTreeMap<u32, LayerOps>,   // { residual: Vec<ResidualWrite>, units: Vec<UnitWrite> }
+    pub state: Vec<StateDecl>,
+    pub reads: Vec<ReadOp>,                // stage 4
+}
+pub struct WriteRows(Mat);  pub struct ReadRows(Mat);   // typed: never write along a read row
+pub struct Frame { mean: Vec<f32>, basis: WriteRows, read: ReadRows }   // read·basisᵀ = I
+
+pub enum ResidualWrite {                  // resid_post
+    Curved { control, frame: Frame, surface: Surface, domain: Domain, target, origin,
+             along: f32, onto: f32, norm_cap: f32 /*3*/, damping: f32,
+             foot: StateId, cold_steps: u8 /*4*/, warm_steps: u8 /*1*/ },
+    Affine { control, push: Option<Vec<f32>>,                    // c = eff_along·target@B
+             ablate: Option<Ablate { read: ReadRows, write: WriteRows,
+                                     scale: Vec<f32> /*eff_along·κ*/, mean_proj: Vec<f32> }> },
+}
+pub enum UnitWrite {                       // mlp.act or attn.z
+    Dense  { control, site: UnitSite, units: Vec<u32>, keep: Vec<f32>,
+             shift: Mat /*[n, unit_width]*/, from_position: u32 /*1*/ },
+    Sparse { control, neurons: Vec<(u32, f32 /*keep*/, f32 /*bias coef*/)>,
+             experts: Vec<(u32, f32 /*keep*/, Vec<f32> /*bias [D]*/)>, from_position: u32 },
+}
+pub struct Control { prompt, generated, thinking, response: bool,
+                     first_n, after_n: Option<u32>, gate: Option<(GateId, Cmp, f32)> }
+pub struct StateDecl { id: StateId, len: usize, init: ColdFromOrigin,
+                       reset: PerGeneration, carry: LastRow }
+```
+
+**Surface** holds `node_params`, `rbf_weights`, `poly_coeffs`, `coord_offset`, `coord_scale` and an optional σ pair, at dynamic sizes (no 671-float record). **Domain** is box/custom (periodic axes), sphere, Klein or projective. **Reads** (stage 4) cover scalar probes, geometry probes, unit taps and last-row residual capture by purpose (lens, SAE, S-lens). Each `GateSource` says how its scalar comes out of the readback.
+
+**Unit writes.** Dense groups apply in registration order and see each other's edits. Each sparse group's correction is computed from the unablated activation (`SparseUnitOp.correction`, hooks.py:575). The program pins this as Python has it.
+
+**Sparse carries no write rows [rec, changed].** `SparseUnitOp` reads `mlp.down` itself (hooks.py:544), so the program needs only `(index, keep, bias coef)` per neuron. The bias part is a constant per group, `Σᵢ biasᵢ·downᵢ + Σₑ biasₑ`. `to_melatonin_wire` takes the down columns as an argument (the browser has `neuron_weights`) and emits it as one `[D]` vector.
+
+### 2.2 Controls, gates and state
+
+- **[rec] One host evaluation per forward:** `Program::frame(&TriggerState{prefill, thinking, gen_step, gates: &[f32]}) -> ControlFrame`. NaN means a missing score, so the gate is inactive (all comparisons false, as `score is None` today). This writes `Trigger.active` (triggers.py:117) and `evaluateStructuredHookControls` (structuredHookProgram.ts:619) once, including phase windows, `first:N`/`after:N`, the one-forward lag, "no gate fires in prefill" (triggers.py:132–139) and `steering_active_in_prefill` (composer.py:808).
+- **[rec] Gates stay on the host.** Both runtimes sync once per token to sample, so a host frame costs nothing, and every Python driver already scores after a forward for the next (decode.py:945, replay.py:298). melatonin's planned `ProbeToState`/`GatedAdd` (DESIGN.md §2.6) become unnecessary; a per-action mask replaces them. Gemini agreed.
+- **State.** Only curved feet persist: one `StateDecl` per curved op, `n + 1` floats (foot, warm flag). From hooks.py:1122–1145: a forward with more than one row is cold, every row seeding from `origin` for 4 GN steps (a second prefill chunk too); a one-row warm forward takes 1 step from the carried foot; the last row's foot carries; feet reset each generation. KV state belongs to the executor.
+- **Position spans** (browser only) are not in the program. A replay driver that needs a span boundary splits the forward there.
+
+### 2.3 Order: curved, then affine, then reads [rec]
+
+Python lowers and runs curved groups before affine ones (hooks.py:939–1021, :1102–1120). drowse.ai runs affine first (structuredHookProgram.ts:742). Python is right.
+
+**Where the orders differ.** `_orthogonalize_affine_against` (hooks.py:194–197) sets `B_a = B − (B·P_cᵀ)·B_c` and `P_a = P − (B·P_cᵀ)·P_c`, with `P_c·B_cᵀ = I`. Then `P_c·B_aᵀ = 0` always: the curved read never sees the affine write. But `P_a·B_cᵀ = P·B_cᵀ − B·P_cᵀ`, which is zero only when both frames share one symmetric whitener. A manifold baked under another neutral baseline, or a Euclidean frame in tests, breaks it, and the affine read then sees the curved write. So the orders differ whenever the curved soft cap `h' = (h + δB)·min(1, 3‖h‖/‖h + δB‖)` binds (inject.py:916–917, full-width), and whenever the whiteners differ.
+
+**Why curved-first:**
+
+1. **The cap's purpose.** It guards the curved term's own RBF extrapolation. Curved-first measures it against the model's residual and leaves the push unshrunk; `AffineOp` is uncapped by design (hooks.py:301).
+2. **`!` stays exact, unconditionally.** The ablation reads `(h − μ)·P_a` after every residual write, so an ablated axis lands at `μP_aᵀ` under a binding cap (affine-first gives `cap·μP_aᵀ`) and under mismatched whiteners (it also removes the curved write's leak). `!` means "this direction ends at the neutral mean", whatever wrote into it.
+
+Under a shared whitener and an unbound cap the orders agree, which is why parity never caught it. Reads come after all writes on their site. Stage 3 pins two tests, a binding cap with a co-layer push and curved and affine under different whiteners, both asserting the `!` axis lands at `μP_aᵀ` to 1e-6.
+
+### 2.4 Torch executor
+
+`hooks.py` keeps `AffineOp`, `UnitOp`, `SparseUnitOp`, the hook classes, `SteeringManager` and the compiled offset hooks (~700 lines), built from a `Program`. Ops come from program rows through `torch.from_numpy` and one upload. Hooks read `frame[cid]`, a list index; no Rust call runs inside a hook. `ControlId(0)` keeps the static path and `program.static_offsets()` the compiled `add_` path. Curved ops run the existing torch kernel with feet indexed by `StateId`. `sink_column` stays executor state; it is how `from_position: 1` is honored.
+
+**[rec, changed] One frame-sync point.** Three places write `TriggerContext` fields today: decode.py (:884–893, :945, :1257), replay.py's `drive_segments` (:272–276, reset at :300), which node_replay.py also uses, and joint_logprobs.py (:422, :443, :474). Unsegmented forwards (replay.py:257–261) run on the rest state. Once the frame is computed rather than read live, a driver that sets a field and doesn't recompute gets a stale frame silently. So the manager makes the context private and exposes:
+
+- `begin_forward(prefill, thinking, gen_step, sink_column, scores)`: computes and stores the frame and `sink_column`. Every driver calls it before every steered forward.
+- `reset()`: restores the rest state (`sink_column = 0`, no scores), recomputes the rest frame, zeroes the feet. It runs at generation start, after every driver loop, and on program install.
+
+### 2.5 melatonin executor
+
+Sites: `blocks.{L}.resid_post`, `mlp.act`, `attn.z`, `mlp.{out,expert_norm}`, and `attn.proj` for reads. melatonin runs actions in registration order, which gives §2.3.
+
+| Program op | melatonin |
+|---|---|
+| affine push | `Add{c}` |
+| affine ablation | `ProjectOut{read=diag(s)·P, write=B}` **then** `Add{c + (s⊙mean_proj)·B}`; ProjectOut reads the pre-push residual |
+| curved | `curved.wgsl` via `CustomWgsl`: packed params, `state_slot` as the foot |
+| dense unit blend | ask 2 (`SetUnits` can't blend; `MeanAblateUnits` uses the pass mean) |
+| sparse unit or expert | ask 2 on `mlp.act`/`mlp.expert_norm`, plus `Add{summed bias}` on `mlp.out`, all `FromAbsolute(1)` |
+| unit taps | `Read{ReadUnits}` after writes; head norm `sqrt(zᵀG_h z)·r_ao` on the host, which on sandwich-norm models needs `attn.proj` at `Last` (decoder.rs:582–589, HOOK_ABI.md:238–240) |
+| residual capture, geometry read | `Read`/`CacheToGpu` at `Last`; lens/SAE through melatonin; **[rec]** geometry on the host in core from the `[L, d]` readback (≤ ~0.8 MB/token), WGSL later if a profile asks |
+| controls | ask 1 |
+
+**curved.wgsl**, one workgroup per row: cooperative reductions for `q = h·Pᵀ − mp`, `‖h‖²`, `h·Bᵀ`; one thread solves the foot (GN/LM, cold 4 steps when `seq_len > 1` or the flag is clear, else warm 1; domain translate; RBF jets; principal-angle transport, closed form for n ≤ 2, Jacobi SVD for n = 3–4; σ onto; the cap via a precomputed `B Bᵀ`); a cooperative write; the last row stores its foot. Klein and projective domains can be added here.
+
+**[changed] Dispatch must be per row.** With `workgroups: None`, melatonin dispatches `dispatch_2d(numel, 256)` (hook_ops.rs:1367): fewer groups than rows whenever `d < 256` (d = 64, 16 rows: 4 groups), so rows drop silently, and the grid goes 2D past 65535. My draft said extra groups exit; that was wrong. Ask 4 fixes it; until then `curved.wgsl` grid-strides over rows from a flattened group id.
+
+**melatonin asks:**
+
+1. **Blocking: a per-forward active mask** on `PreparedHookProgram` (`set_active(mask)`, no re-prepare; params freeze at hook_ops.rs:145–302). It must also gate `has_site`/`has_write` (hook_ops.rs:398–408). `has_site` ignores phase today, and decoder.rs:1162–1195 materializes the dense MoE `mlp.act` `[B, T, E·I + I_sh]` whenever the site is hooked. For 128 experts of width 768 that is 384 KiB per token, 192 MiB at T = 512, past WebGPU's 128 MiB binding limit. An inactive gated term must not pay it.
+2. **Blocking (or a 10-line fallback): sparse `ScaleShiftUnits{indices, scale, shift, unit_width}`**, shaped like `SetUnits`. A full-width version would carry the same MoE width.
+3. **Blocking: a versioned wire format in melatonin-core.** The JSON-plus-`buf_idx` schema lives only in melatonin-wasm (lib.rs:206–330); melatonin-py has its own builder.
+4. **Blocking for curved: `Workgroups::PerRow`** for `CustomWgsl`, flattened over a 2D grid when needed.
+5. **`Session::reset` clears the StateBank** (cache.rs:179–187 leaves it); until then the host zeroes feet. In-place `zero_state` would help, since `set_f32` reallocates.
+6. Nice to have: resolved position lists for custom kernels (`Indices` collapse to a range, hook_ops.rs:1312–1317).
+
+**[rec] drowse-core never links melatonin.** It emits the wire format as data: `program.to_melatonin_wire(&MelatoninSites, &SparseDownRows) -> (json, Vec<Vec<f32>>)`, plus action ids per `ControlId`. melatonin is MIT now, so licensing no longer argues either way. What remains: the PyPI wheel never compiles wgpu; drowse is public and melatonin private, so drowse's CI couldn't build a linked dist; melatonin fixes reach drowse.ai without a drowse release; and the parity harness drives melatonin-py with the same output. The cost is a versioned contract and ~300 lines of TS host loop: `frame` → `set_active`, `forward_prepared_with_session`, readback → `core.score`, `sample_next`.
+
+## 3. Seams
+
+**Inputs, host to core, CPU f32:** `ModelShape` (anatomy / melatonin `info()`); neutral means `{L: [D]}`; whitener `Z [N, D]` per layer (N ≈ 96) and λ policy; vectors as `WriteRows`; read atoms as `ReadRows` (J-lens `W_U[v]·J_l`, S-lens footprints, SAE encoder columns, raised as `Σu` in core); manifold frame and surface arrays with domain JSON, labels, roles, shares, origins; unit stats (means, `act_top` poles); a `SelectorIndex` of installed manifolds. Lens and SAE matrices and model weights never enter core; sparse down columns enter only `to_melatonin_wire`.
+
+**Outputs:** the `Program`, term parts, `term_layers`, fit results (tensors plus sidecar JSON), scores and measurement rows from a readback, typed errors.
+
+**Crossing pyo3 [rec, changed]: rust-numpy, with `numpy` a declared core dependency.** Nothing crossing is a device tensor, so DLPack buys nothing. numpy is undeclared today (only the `research` extra lists it, pyproject.toml:75), yet `loom/node_replay.py` already imports it and transformers requires it. Declaring `numpy>=1.26` closes that latent gap at no install cost. Over the buffer protocol, rust-numpy gives dtype- and shape-checked borrows (`PyReadonlyArray2<f32>`) and zero-copy owned returns (`PyArray::from_vec`) without hand-written glue. One gate: melatonin-py uses numpy 0.30 without abi3, so stage 0 must confirm rust-numpy builds under `abi3-py311`. If not, the buffer protocol (limited API from 3.11) goes behind the same `_core` signatures.
+
+**Manifold and Whitener [rec, changed].** Rust pyclasses own the canonical CPU arrays (fit output, store bytes, composition input). Through stages 2–4 torch still needs device-resident manifolds for `_CurvedStack`, `subspace_inject` and `pack_to_device` (geometry/packing.py), which walks dataclass fields and rebinds them to views of one device buffer per dtype. So the Python dataclasses stay as the device form: a loader builds one from the pyclass's numpy views and caches it in the session's manifold cache, keyed to the pyclass. The pyclass never holds device tensors, and the dataclass is never the source of truth. The device form shrinks as lowering moves its fields into `Program` and `ReadOp` rows.
+
+**Crossing wasm:** typed arrays, one memcpy in per artifact; whitener and manifold handles stay in wasm memory; per-token traffic is a mask out and a readback in.
+
+**Errors.** `CoreError{kind, message, col}`, mapped by pyo3 to the existing `drowse.errors` classes, so HTTP codes and the wire `code` stay the same. Messages are ported verbatim where tests assert them. The frozen Python dataclasses stay as the IR view, converted at the seam.
+
+## 4. Fit math
+
+**[decided]** CPU only.
+
+**[rec] Compute in f64, store f32.** `kernel.rs` is already f64. It holds ~40 `fp32(...)`/`coerce_fp32(...)` calls tracking Python's fp32 ties (my grep: 42 with definitions; Gemini: ~30). With one implementation the intermediate truncations go, which also removes ~1e-3 fp32 Woodbury drift before `dual_read` (subspace.py:495–503). Two fp32 policies stay explicit: the `f32::EPSILON` rank tolerance in `matrix_rank` (linalg.rs:458, matching rbf.py:55), which keeps near-collinear nodes from destabilizing the RBF solve, and fp32 affine poisedness.
+
+**[rec] Bit-identical across wheel and wasm, enforced:**
+
+- Scalar loops and the hand-rolled `linalg.rs`: no SIMD dispatch, no threads, no faer or LAPACK. The matrices are small (K ≤ 128, N ≈ 96).
+- Every transcendental through `libm` with `default-features = false` (no arch paths): `exp`, `ln`, `atan2`, `sin`, `cos`, `powf`, `hypot`. Today linalg.rs:194–196 calls `tau.hypot(1.0)` and `kernel.rs` calls std transcendentals. `sqrt` stays std, since IEEE requires it correctly rounded on both targets.
+- No `mul_add`. rustc doesn't contract `a*b + c` itself, and an explicit fma rounds differently where hardware and wasm emulation disagree.
+- A clippy `disallowed_methods` lint on those std methods. `#![no_std]` is crate-wide, and a separate math crate isn't worth the seam.
+- A CI test: a fixture set (whitener, affine fit, topology choice, RBF GCV, invert) hashes its results natively and under wasm32 in node (`wasm-bindgen-test`); the hashes must match.
+
+So a browser fit and a Python fit of the same captures agree to the bit. Captures themselves differ slightly between WebGPU and torch.
+
+**Ceilings.** linalg.rs:3–5 caps buffers at 16M elements, work at 32M, and cubic dimension at 512. Stage 2 checks them against Python's largest inputs (Woodbury at D = 8192, behavior fits at large vocab, neutral corpora). A binding cap either lifts or becomes a typed error, never a silent truncation.
+
+**Base and fill.** `kernel.rs` already has the whitener, the affine Fisher fit, PCA/kNN/Laplacian/spectral coordinates, H1 persistence and `select_topology`, `RbfFitPlan` with the 40-point GCV grid, the σ-field, `invert_rbf_origin`, the reduced-covariance accumulator and template-score normalization. From Python: sphere, Klein and projective domains; warm and stacked invert, `neutral_origin`; `rbf_cardinal_weights`; fold, `project_profile`, LEACE; Procrustes and transfer; DLS; monopolar fold; and the pipeline geometry stage as `fit_geometry(FitRequest) -> FitResult`. A template fit is the discover fit over its contexts.
+
+**[rec] No `MANIFOLD_FIT_POLICY_VERSION` bump** (manifold.py:34) unless the stage-2 refit of bundled manifolds shows a decision flip. This holds only because the two fp32 policies stay.
+
+## 5. Parity
+
+- **The Python suite is the conformance suite [decided].** Python switches onto `_core` module by module, and `pytest -q -m "not gpu"` (~5500 cases) stays green. Tests that reach into internals are rewritten against the core API. `parse(format(x)) == x` becomes a proptest.
+- **[rec] Shadow mode.** `DROWSE_CORE_SHADOW=1` runs the old path beside core across the suite during a switch, deleted when the stage lands.
+- **`recipe_chips.json`** stays the shared accept/reject contract, run by Python and drowse.ai against one parser.
+- **Fit bit-identity** (§4) in drowse's CI.
+- **Executor conformance, every PR.** Torch against `_core.reference` on random frames: every domain, `along = 0` is identity, transport preserves norm, and both §2.3 order tests. naga validates `curved.wgsl`.
+- **Browser parity: live, no goldens [decided]**, in drowse.ai [rec], since it pins both repos. Scripted tiny random checkpoints across the family intersection, including a `d < 256` model and an MoE. The same expressions (recipe_chips, curved `months`/`emotions`, dense and MoE ablations, gated terms, a sandwich-norm head tap) run through torch on CPU fp32 and melatonin-py with `to_melatonin_wire()`. Compared: per-layer `resid_post`, logits, 32 greedy tokens, gate firings, probe and geometry readbacks; tolerance ~1e-5 relative affine, 1e-4 curved, exact tokens. Then headless Chromium checks wasm against native melatonin. CI may run native melatonin under lavapipe (unverified with wgpu); real GPUs are the Mac and jobe.
+
+## 6. Packaging and release
+
+- **maturin, mixed layout [rec]:** `module-name = "drowse._core"`, pyo3 `abi3-py311`, one wheel per platform. `setup.py` goes; `drowse/web/dist` and `drowse/data` must still ship (pyproject.toml:168–174).
+- **JS stays out of PyPI.** `[tool.maturin] exclude` drops `package.json`, `webui/**` and `crates/drowse-core-wasm/dist/**` from the sdist; wheels hold only `drowse/`. Stage 0 lists both archives and fails on any of them.
+- **Version [rec, a9's call].** setuptools' `attr:` (pyproject.toml:163) has no maturin equivalent, so `[project] version` becomes the one version, `__version__` reads `importlib.metadata`, and `release.yml` reads pyproject. The version check also asserts the root `package.json` matches.
+- **Wheels [rec]:** macOS arm64, manylinux_2_28 x86_64 and aarch64, Windows x86_64, sdist (needs Rust).
+- **Dev:** `uv pip install -e ".[dev]"` works; `maturin develop --uv -r` for fast Rust iteration.
+- **CI:** fmt, `clippy -D warnings` with the math lint, `cargo test` (naga, proptests, fit hashes), a wasm-dist drift check (melatonin's `check_wasm_dist.sh`; wasm-bindgen `=0.2.130`), rust-cache in Python shards, `_core.pyi` for pyright.
+- **`release.yml`:** version check, maturin-action matrix, then tag `v$VERSION`, trusted publishing, GitHub release. One push. The tag is also the npm version.
+- **drowse.ai takes git-tag packages, never a submodule [decided].** drowse gains a root `package.json`: `@stdlogits/drowse`, `private: true` (no registry publish; git installs still work), version equal to pyproject's. `exports` maps `"./core"` to the wasm dist and `"./webui/*"` to `webui/src/lib/*`, which drowse.ai imports today by relative submodule path (`../../../../drowse/webui/src/lib/theme` becomes `@stdlogits/drowse/webui/theme`). `files` is limited to those trees, svelte and the webui's runtime libraries are `peerDependencies`, and there is no `prepare` script, so a git install builds nothing. `.gitignore` gains `!crates/drowse-core-wasm/dist/` and `!…/dist/**` after the generic `dist/` rule (:7), as it does for `drowse/web/dist`. drowse.ai pins `https://codeload.github.com/stdlogits/drowse/tar.gz/refs/tags/vX.Y.Z` (how it takes Ledger) and, from 5b, the same codeload form for `stdlogits/melatonin` (already `@stdlogits/melatonin`, MIT, committed dist). A cross-repo change now needs a drowse release first; that is one push.
+
+## 7. Staged migration
+
+Each stage is a drowse release with the suite green.
+
+| # | Lands | Deleted | Proof | Size |
+|---|---|---|---|---|
+| 0 | workspace, maturin, empty `_core`, `numpy` dependency, CI, release matrix, wasm dist pipeline, root `package.json`, dist un-ignored and kept out of PyPI; drowse.ai imports webui from a drowse tag | `setup.py` | clean-venv installs on 4 targets; rust-numpy under abi3; archives hold no JS; drowse.ai builds from the tag | ~500 lines config |
+| 1 | grammar, IR, selectors, unit refs, names, atom ladder, `Control`, bake tree | Py −2.4k; `steeringExpression.ts` −1.35k | `tests/steering`, recipe_chips native and wasm, proptest | +2.5k Rust |
+| 2 | fit and metric math from `kernel.rs` with the libm discipline; pyclasses and device dataclasses | Py −5.4k; fitting-wasm −7.6k, ~−2k TS | `tests/geometry`, `tests/fit`, shadow, fit hashes, ceilings, scratch refit of bundled manifolds | +7.5k Rust (4.8k carried) |
+| 3 | `compose`, lowering, `Program`, `frame`, f64 reference; executor over `Program`; `begin_forward`/`reset` in all drivers | Py −1.6k | `tests/steering`, `units`, `session`, `loom`, conformance with both order tests, perf on the Mac (steered ≥ 85%, ablation ≥ 80%, under 15 min) | +3k Rust |
+| 4 | read lowering, gate sources and scoring, probe and lens/SAE lowering, tap scales | Py −1.3k | `tests/readout`, gate tests, shadow | +2k Rust |
+| 5a | `curved.wgsl`, `to_melatonin_wire`, host-loop contract; melatonin asks 1–5 | — | live parity via melatonin-py, incl. `d < 256` and MoE prefill at T = 512 | +1.5k Rust, ~0.8k WGSL |
+| 5b | drowse.ai on melatonin plus core (host loop, replay, anatomy, static reads, OPFS weights) | `structuredHook*`, `browserCorePack` compiler, host half, forks, `webLlm*`, `HOOK_ABI.md`, the submodule and `.gitmodules` | headless-Chromium parity, browser smoke | ~0.3k TS loop plus the port |
+
+Stages 1–2 pay off in drowse.ai at once, on its current runtime. 5a is a drowse-and-melatonin deliverable with no UI risk; 5b is the runtime migration and can take as long as it needs.
+
+## 8. Risks and open questions
+
+**Risks:**
+
+- **Rust becomes a dev dependency** for every contributor, CI shard and sdist install.
+- **Error parity.** Tests assert classes, `col` and message text; Rust messages are ported verbatim.
+- **Three curved implementations** (torch, WGSL, reference) can drift; conformance binds them on every PR.
+- **The hot path.** A Rust call inside a hook would quietly cost throughput; the stage-3 perf gate checks it.
+- **Stale frames.** A driver that bypasses `begin_forward` runs a wrong frame silently. The private context guards it; a debug assertion that the frame belongs to the current forward would make it loud.
+- **melatonin asks 1–5 block 5a.** Ask 1's `has_site` gating is a browser memory limit for MoE, not only speed.
+- **Basin sensitivity.** A foot near a tie can land in another basin across executors; fixed seeds, and a flip is a finding.
+- **Capabilities rule.** Steering and interpretability semantics plus CPU fit math; nothing makes frontier training or serving faster. Public repo is fine.
+
+**Decided by a9 (2026-12-14):**
+
+1. **melatonin goes public when 5b lands**, the point at which it carries drowse.ai (its rule from the start: internal until then).
+2. **No fit-policy bump for the f64 fits**, unless the stage-2 refit of the bundled manifolds flips a near-tie (a DLS sign, a GCV winner).
+3. **The version lives in `pyproject.toml`**, and Windows x64 wheels ship.
+4. **drowse.ai keeps its TS lowering until 5b**; no throwaway adapter onto the v5 ABI.
+5. **Wire-as-data:** drowse-core emits melatonin's hook-program format and never links melatonin.
+
+## 9. Review
+
+Gemini read the draft against the code. I checked each claim at the cited lines before adopting it.
+
+- **§2.3:** whitener mismatch added. `P_a·B_cᵀ` vanishes only under a shared whitener, so the case for curved-first rests on `!` being exact unconditionally. A mismatched-whitener test joins the cap test.
+- **§2.4:** one sync point, `begin_forward`/`reset`. Correction to the review: node_replay.py writes no context itself; it goes through `drive_segments`.
+- **§2.1:** sparse writes carry no write rows; the summed bias is built at wire emission.
+- **§2.5:**
+  - My dispatch claim was wrong; ask 4 fixes it.
+  - Ask 1 gates `has_site`/`has_write`.
+  - Ask 2 is sparse.
+  - The `attn.proj` read is added.
+  - The StateBank reset is ask 5.
+  - The license reason is gone.
+- **§3:** `numpy` declared, rust-numpy chosen over the buffer protocol with abi3 as the gate, and the pyclass/`pack_to_device` split spelled out. Not adopted: the "clean installs break" framing. transformers already pulls numpy in, so the gap is latent.
+- **§4:** explicit `libm` including `hypot`, no `mul_add`, a clippy lint rather than `no_std`, `sqrt` kept std, the `f32::EPSILON` policy kept, native-vs-wasm hashes, ceilings checked, ~40 coercions, not 3.
+- **§6–7:** git-tag packages and a root `package.json` in stage 0, the submodule removed in 5b, stage 5 split.
+- **§8:** the public/private dependency is the new first question.

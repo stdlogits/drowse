@@ -1,0 +1,14 @@
+[package]
+name = "drowse-core-wasm"
+description = "drowse-core for the browser: the wasm module drowse.ai imports as @stdlogits/drowse/core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+drowse-core = { path = "../drowse-core" }
+wasm-bindgen.workspace = true

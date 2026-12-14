@@ -1,0 +1,25 @@
+[workspace]
+members = [
+    "crates/drowse-core",
+    "crates/drowse-core-py",
+    "crates/drowse-core-wasm",
+]
+resolver = "3"
+
+# The crates are never published. drowse's one version is `[project] version`
+# in pyproject.toml (package.json mirrors it); the crate version means nothing.
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+pyo3 = "0.30"
+# Pinned exactly: scripts/build_core_wasm.sh runs the wasm-bindgen CLI of the
+# same version, and the two must match.
+wasm-bindgen = "=0.2.130"
+
+[profile.release]
+lto = true
+codegen-units = 1

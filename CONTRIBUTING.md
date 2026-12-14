@@ -1,8 +1,10 @@
 # Contributing to drowse
 
 Bug reports, focused fixes, new model support, and documentation improvements are
-all welcome. The repository supports Python 3.11–3.13 and uses `pip` plus
-setuptools; there is no lockfile-based development workflow.
+all welcome. The repository supports Python 3.11–3.13 and builds with maturin: the
+`drowse` package is pure Python plus one Rust extension, `drowse._core`
+(`crates/`), so a source install needs a Rust toolchain
+([rustup](https://rustup.rs)). There is no lockfile-based development workflow.
 
 ## Dev setup
 
@@ -11,6 +13,12 @@ git clone https://github.com/stdlogits/drowse
 cd drowse
 pip install -e ".[dev]"
 ```
+
+An editable install builds `drowse._core` once. After changing Rust, rebuild it
+with `maturin develop --uv -r` (or reinstall). Rust checks: `cargo fmt --all`,
+`cargo clippy --workspace --all-targets -- -D warnings`, `cargo test
+--workspace`; the browser build of the core is committed under
+`crates/drowse-core-wasm/dist/` and refreshed with `scripts/build_core_wasm.sh`.
 
 Use `[hf]` for streamed dataset-backed lens/SAE fitting, `[gguf]` for GGUF
 export, `[research]` for the analysis examples, and `[notebook]` for the Plotly
@@ -61,10 +69,12 @@ changes must include the rebuilt bundle. CI rebuilds it and fails on any diff.
 ## Web app (drowse.ai)
 
 The hosted browser app lives in
-[stdlogits/drowse.ai](https://github.com/stdlogits/drowse.ai). It builds this
-repository's dashboard source (`webui/src`) from a pinned submodule, so a change
-to shared dashboard code lands here first and reaches the site when its
-submodule is bumped. Its own checks run in that repository's CI.
+[stdlogits/drowse.ai](https://github.com/stdlogits/drowse.ai). It takes this
+repository as the npm package `@stdlogits/drowse` (the root `package.json`),
+pinned to a release tag: it builds the dashboard source (`webui/src`) and loads
+drowse-core's wasm build from it. A change to shared code lands here first and
+reaches the site in the next release, when drowse.ai bumps its pin. Its own
+checks run in that repository's CI.
 
 The parity fixtures under `tests/fixtures/browser/` are the Python reference
 outputs the browser runtime replays. Changing engine semantics they cover means

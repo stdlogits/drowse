@@ -1,0 +1,9 @@
+[package]
+name = "drowse-core"
+description = "drowse's steering semantics: grammar, lowering and fit math, shared by the Python wheel and drowse.ai"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]

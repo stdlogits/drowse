@@ -1,0 +1,16 @@
+[package]
+name = "drowse-core-py"
+description = "drowse-core for Python: the drowse._core extension module"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+drowse-core = { path = "../drowse-core" }
+# One abi3 wheel per platform covers every CPython the package supports.
+pyo3 = { workspace = true, features = ["extension-module", "abi3-py311"] }

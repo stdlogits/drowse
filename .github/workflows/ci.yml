@@ -34,6 +34,8 @@ jobs:
           cache-dependency-glob: pyproject.toml
       # CPU torch: the default Linux wheel drags in ~2.5 GB of CUDA libraries
       # that neither pyright nor the CPU suite touches.
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - run: uv pip install --system torch --index-url https://download.pytorch.org/whl/cpu
       - run: uv pip install --system -e ".[dev]"
       - run: pyright
@@ -60,10 +62,55 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: pyproject.toml
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - run: uv pip install --system torch --index-url https://download.pytorch.org/whl/cpu
       - run: uv pip install --system -e ".[dev]"
       - run: pytest -q -m "not gpu" -n auto ${{ matrix.shard }}
 
+
+  # drowse-core: format, lints, tests, and the committed wasm build drowse.ai
+  # imports (`@stdlogits/drowse/core`) must equal a fresh one.
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - name: Install the pinned wasm-bindgen CLI
+        run: |
+          if ! wasm-bindgen --version 2>/dev/null | grep -q " 0.2.130$"; then
+            cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          fi
+      - run: scripts/check_core_wasm_dist.sh
+
+  # The PyPI archives: an sdist and a wheel built from it carry the native core,
+  # the dashboard bundle and the data, and nothing from the npm side.
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: pip install "maturin>=1.16,<2"
+      - run: maturin sdist --out dist
+      - name: Build the wheel from the sdist
+        run: pip wheel --no-deps --wheel-dir dist dist/*.tar.gz
+      - run: python scripts/check_package.py dist
+      - name: Install the wheel bare and import the core
+        run: |
+          python -m venv /tmp/bare
+          /tmp/bare/bin/pip install --no-deps dist/*.whl
+          cd /tmp && /tmp/bare/bin/python -c "import drowse, drowse._core; print(drowse.__version__)"
 
   webui:
     runs-on: ubuntu-latest

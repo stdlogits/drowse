@@ -3,9 +3,16 @@
 from __future__ import annotations
 
 from importlib import import_module
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _distribution_version
 from typing import TYPE_CHECKING, Any
 
-__version__ = "6.1.4"
+# The one version is `[project] version` in pyproject.toml; an installed
+# (or editable) drowse reads it back from its distribution metadata.
+try:
+    __version__ = _distribution_version("drowse.ai")
+except PackageNotFoundError:  # a source tree on sys.path, never installed
+    __version__ = "0+unknown"
 
 _EXPORTS: dict[str, tuple[str, str]] = {
     "DrowseSession": ("drowse.session.session", "DrowseSession"),

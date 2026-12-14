@@ -1,0 +1,15 @@
+{
+  "name": "@stdlogits/drowse",
+  "version": "6.1.4",
+  "description": "drowse's shared browser surface: the dashboard source and drowse-core's wasm build, taken by drowse.ai from a release tag",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "exports": {
+    "./core": {
+      "types": "./crates/drowse-core-wasm/dist/drowse_core_wasm.d.ts",
+      "default": "./crates/drowse-core-wasm/dist/drowse_core_wasm.js"
+    },
+    "./package.json": "./package.json"
+  }
+}

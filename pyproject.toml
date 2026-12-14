@@ -1,10 +1,12 @@
 [build-system]
-requires = ["setuptools>=83.0.0", "wheel"]
-build-backend = "setuptools.build_meta"
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
 
 [project]
 name = "drowse.ai"
-dynamic = ["version"]
+# The one version. package.json mirrors it (CI checks), and a push to main that
+# changes it releases (release.yml).
+version = "6.1.4"
 description = "Activation steering and trait monitoring for HuggingFace transformers"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -50,6 +52,9 @@ dependencies = [
     "huggingface-hub>=1.26",
     "accelerate>=0.27",
     "safetensors>=0.7.0",
+    # drowse-core's arrays cross into Python as numpy (rust-numpy); transformers
+    # already requires it, so this only states what was always installed.
+    "numpy>=1.26",
     "pyyaml>=6.0",
     "fastapi>=0.110",
     "uvicorn[standard]>=0.44.0",
@@ -155,20 +160,18 @@ reportUnnecessaryIsInstance = "warning"
 # warning so legitimate public API references don't break CI.
 reportPrivateImportUsage = "warning"
 
-[tool.setuptools.dynamic]
-# Single literal lives in drowse/__init__.py; setuptools reads it via AST
-# parsing without executing the module (so the eager torch re-export at
-# drowse/__init__.py doesn't fire at build time).  The CI ``build`` job
-# in .github/workflows/ci.yml is the validation gate.
-version = {attr = "drowse.__version__"}
-
-[tool.setuptools.packages.find]
-include = ["drowse*"]
-
-[tool.setuptools.package-data]
-drowse = [
-    "data/**/*.json",
-    "py.typed",
-    "web/dist/*",
-    "web/dist/**/*",
+[tool.maturin]
+# Mixed layout: the pure-Python `drowse` package plus the drowse-core extension
+# built into it as `drowse._core` (one abi3 wheel per platform).
+manifest-path = "crates/drowse-core-py/Cargo.toml"
+module-name = "drowse._core"
+# The npm side of the repository (the dashboard source, the wasm dist and its
+# package.json) never ships to PyPI; the committed dashboard bundle under
+# drowse/web/dist does.
+exclude = [
+    { path = "package.json", format = "sdist" },
+    { path = "webui/**/*", format = "sdist" },
+    { path = "crates/drowse-core-wasm/dist/**/*", format = "sdist" },
+    # Agent references are for working on drowse, not for running it.
+    { path = "drowse/**/AGENTS.md", format = "wheel" },
 ]

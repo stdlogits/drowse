@@ -13,6 +13,18 @@ build/
 !drowse/web/dist/
 !drowse/web/dist/**
 
+# drowse-core's wasm build is committed too: drowse.ai imports it from the
+# package (`@stdlogits/drowse/core`). Refresh via scripts/build_core_wasm.sh.
+!crates/drowse-core-wasm/dist/
+!crates/drowse-core-wasm/dist/**
+
+# Rust: build output, the pinned wasm-bindgen CLI, and the extension module an
+# editable install builds into the package.
+target/
+.tools/
+drowse/_core*.so
+drowse/_core*.pyd
+
 # Node modules from the webui/ Svelte source.
 webui/node_modules/
 webui/dist/

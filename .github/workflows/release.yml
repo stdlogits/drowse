@@ -1,76 +1,156 @@
 name: Release
 
+# A push to main that changes `[project] version` in pyproject.toml releases it:
+# abi3 wheels for each platform plus the sdist go to PyPI, then the commit is
+# tagged `v$VERSION` (the ref drowse.ai pins `@stdlogits/drowse` to) and gets a
+# GitHub release. A push without a version change is a no-op.
+
 on:
   push:
     branches: [main]
 
+# One release at a time: two version bumps back to back queue rather than race
+# for the same tag.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
 jobs:
-  release:
+  # The gate. The tag marks a finished release; PyPI is probed on its own so a
+  # run that failed after publishing resumes without uploading twice.
+  guard:
     runs-on: ubuntu-latest
-    environment: pypi
-    permissions:
-      contents: write
-      id-token: write
+    outputs:
+      version: ${{ steps.state.outputs.version }}
+      should_release: ${{ steps.state.outputs.should_release }}
+      pypi_published: ${{ steps.state.outputs.pypi_published }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-
-      - name: Read version from drowse/__init__.py
-        # Source of truth for the version is ``__version__`` in
-        # drowse/__init__.py; pyproject.toml resolves it dynamically via
-        # setuptools.dynamic.attr.  Parse the literal directly here rather
-        # than ``pip install -e .`` just to read it.
-        id: ver
-        run: |
-          python - <<'EOF' >> "$GITHUB_OUTPUT"
-          import pathlib, re
-          text = pathlib.Path("drowse/__init__.py").read_text()
-          match = re.search(r'^__version__ = "([^"]+)"', text, re.M)
-          if match is None:
-              raise SystemExit("drowse/__init__.py has no __version__")
-          print(f"version={match.group(1)}")
-          EOF
-
-      - name: Check if tag already exists
-        id: check
-        env:
-          VERSION: ${{ steps.ver.outputs.version }}
-        run: |
-          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - uses: actions/setup-python@v7
-        if: steps.check.outputs.exists == 'false'
         with:
           python-version: "3.12"
-
-      - name: Build
-        if: steps.check.outputs.exists == 'false'
+      - name: Read the version and the release state
+        id: state
         run: |
-          pip install build
-          python -m build
+          VERSION="$(python - <<'EOF'
+          import json, pathlib, tomllib
+          version = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"]
+          npm = json.loads(pathlib.Path("package.json").read_text())["version"]
+          if npm != version:
+              raise SystemExit(f"package.json version {npm} != pyproject.toml version {version}")
+          print(version)
+          EOF
+          )"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+          fi
+          code="$(curl -s -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/drowse.ai/$VERSION/json")"
+          if [ "$code" = "200" ]; then
+            echo "pypi_published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "pypi_published=false" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Create tag
-        if: steps.check.outputs.exists == 'false'
+  # abi3-py311: one wheel per platform covers every supported CPython.
+  wheels:
+    needs: guard
+    if: needs.guard.outputs.should_release == 'true' && needs.guard.outputs.pypi_published == 'false'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-latest, target: x86_64, manylinux: "2_28" }
+          - { runner: ubuntu-latest, target: aarch64, manylinux: "2_28" }
+          - { runner: macos-latest, target: aarch64, manylinux: auto }
+          - { runner: windows-latest, target: x64, manylinux: auto }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Build the abi3 wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          args: --release --out dist
+          manylinux: ${{ matrix.manylinux }}
+          sccache: true
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ matrix.runner }}-${{ matrix.target }}
+          path: dist
+
+  sdist:
+    needs: guard
+    if: needs.guard.outputs.should_release == 'true' && needs.guard.outputs.pypi_published == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the sdist
+        uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-sdist
+          path: dist
+
+  # Trusted publishing (OIDC). Every wheel and the sdist upload as one set; a
+  # failed wheel blocks the whole upload.
+  pypi:
+    needs: [guard, wheels, sdist]
+    if: needs.guard.outputs.should_release == 'true' && needs.guard.outputs.pypi_published == 'false'
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+      - run: python scripts/check_package.py dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
+
+  # Tag and GitHub release. `!cancelled() && !failure()` lets this finish a
+  # resumed run whose PyPI upload was skipped as already done, but not one where
+  # the upload failed.
+  github-release:
+    needs: [guard, pypi]
+    if: ${{ !cancelled() && !failure() && needs.guard.outputs.should_release == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Tag and create the GitHub release
         env:
-          VERSION: ${{ steps.ver.outputs.version }}
+          VERSION: ${{ needs.guard.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag "v$VERSION"
-          git push origin "v$VERSION"
-
-      - name: Publish to PyPI
-        if: steps.check.outputs.exists == 'false'
-        uses: pypa/gh-action-pypi-publish@release/v1
-
-      - name: Create GitHub release
-        if: steps.check.outputs.exists == 'false'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.ver.outputs.version }}
-        run: gh release create "v$VERSION" --generate-notes dist/*
+          if ! git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            git tag "v$VERSION"
+            git push origin "v$VERSION"
+          fi
+          gh release view "v$VERSION" >/dev/null 2>&1 || gh release create "v$VERSION" --generate-notes --verify-tag

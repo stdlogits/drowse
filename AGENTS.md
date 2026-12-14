@@ -31,15 +31,37 @@ reference; `README.md` is the user guide (it ships to PyPI).
 
 ## Version and releases
 
-`__version__` in `drowse/__init__.py` is the one version (`pyproject.toml`
-reads it). Version bumps are a9's call. A push to `main` that changes it makes
-`release.yml` tag `v$VERSION`, build, publish `drowse.ai` to PyPI and cut a
-GitHub release; a push without a bump is a no-op. A release is one push.
+`[project] version` in `pyproject.toml` is the one version: `drowse.__version__`
+reads it back from the installed metadata, and the root `package.json` mirrors
+it (CI and the release gate check). Version bumps are a9's call. A push to
+`main` that changes it makes `release.yml` build abi3 wheels (macOS arm64,
+manylinux_2_28 x86_64 and aarch64, Windows x64) and the sdist, publish
+`drowse.ai` to PyPI, then tag `v$VERSION` and cut a GitHub release; a push
+without a bump is a no-op. A release is one push.
+
+The tag is also the npm package: drowse.ai pins `@stdlogits/drowse` to
+`https://codeload.github.com/stdlogits/drowse/tar.gz/refs/tags/vX.Y.Z` and
+imports the dashboard source and drowse-core's wasm build from it, so a change
+drowse.ai needs reaches it with a drowse release and a pin bump there.
+
+## drowse-core
+
+`crates/drowse-core` is a pure Rust crate holding drowse's steering semantics
+(the grammar, lowering, controls, read algebra and fit math), built into the
+wheel as `drowse._core` (`crates/drowse-core-py`, pyo3, abi3) and for the
+browser as the committed `crates/drowse-core-wasm/dist/` (wasm-bindgen 0.2.130,
+exported as `@stdlogits/drowse/core`). Python executes its program with torch
+hooks; drowse.ai executes it on melatonin. It moves in from Python in stages,
+each a release with the suite green; `crates/drowse-core/DESIGN.md` is the plan
+and says which stages have landed. Rust is now a build dependency: an editable
+install compiles the extension, and after a Rust change `maturin develop --uv
+-r` (or reinstalling) rebuilds it, since an editable install doesn't notice.
 
 ## Commands
 
 ```bash
-pip install -e ".[dev]"            # editable + pytest/ruff/pyright/build
+pip install -e ".[dev]"            # editable + pytest/ruff/pyright/build; needs Rust (rustup)
+maturin develop --uv -r            # rebuild drowse._core after a Rust change
 # extras: sae (SAELens 6.x), hf (datasets: streamed lens/SAE corpora), gguf,
 #         cuda + flash (Linux/NVIDIA), research, notebook
 
@@ -92,6 +114,10 @@ python scripts/generate_webui_types.py [--check]          # PYTHONPATH=. in a wo
 cd webui && npm ci && npm run check && npm run build      # Node 24.x; commit drowse/web/dist
 python scripts/migrate_lens_v7.py --home DIR [--dry-run]  # pre-5.4 lens homes
 python scripts/regenerate_bundled.py [TARGETS...]         # bundled corpora + neutral baseline
+cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+scripts/build_core_wasm.sh                                # commit crates/drowse-core-wasm/dist
+scripts/check_core_wasm_dist.sh                           # CI: the committed wasm build is current
+maturin sdist -o dist && maturin build -r -o dist && python scripts/check_package.py dist
 ```
 
 Model-loading verbs also take `-d/--device`, `-q/--quantize 4bit|8bit` and
