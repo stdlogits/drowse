@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build drowse-core's wasm module into crates/drowse-core-wasm/dist/, the
-# committed output drowse.ai imports as `@stdlogits/drowse/core`.
+# committed output drowse.ai imports as `@stdlogits/drowse/core`. dist/SOURCE_HASH
+# names the sources it was built from (scripts/core_wasm_source_hash.sh).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -38,4 +39,5 @@ rm -rf "$OUT"
 "$WASM_BINDGEN" --target web --remove-producers-section --remove-name-section --out-dir "$OUT" \
   "$ROOT/target/wasm32-unknown-unknown/release/drowse_core_wasm.wasm"
 rm -f "$OUT/.gitignore" "$OUT/package.json"
+"$ROOT/scripts/core_wasm_source_hash.sh" > "$OUT/SOURCE_HASH"
 echo "Built drowse-core wasm into $OUT"
