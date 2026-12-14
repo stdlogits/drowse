@@ -628,9 +628,10 @@ GROUP = Verb(
             args=(
                 _MODEL_POS,
                 arg("source", nargs="?", default="neuronpedia",
-                    help="neuronpedia (default), rs-r / rs-s (stdlogits/rs-lenses' "
-                         "R- and S-lens, out and mid, Qwen3-8B and Gemma 4 12B), "
-                         "workspace-r (RelP), or workspace-j"),
+                    help="neuronpedia (default), rs-r / rs-s (neuron-lens's "
+                         "penultimate R-lens and S-lens of record, out and mid, "
+                         "from stdlogits/rs-lenses-<family>), workspace-r (RelP), "
+                         "or workspace-j"),
                 arg("--revision", default="main", help="Provider revision to resolve and pin"),
                 arg("--repo", default=None, metavar="REPO",
                     help="Override the provider repository"),

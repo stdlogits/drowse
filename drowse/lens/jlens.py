@@ -160,6 +160,16 @@ class JacobianLens:
     the ``out`` site, so the R family's readout code keeps reading ``out``.
     A read at a site the lens does not hold raises
     :class:`LensNotFittedError`; it never falls back to the other site.
+
+    An output kind's ``target`` is the block whose output its Jacobians map
+    to: ``None`` for the model's last block (a whole-model lens, as the
+    paper's J-lens), or a lower block, as neuron-lens's R-lens of record,
+    which ends at the penultimate block (``n_layers − 2``: the model cut
+    before its last block, read with the model's own final norm and
+    unembedding).  From its target on the transport is the identity, so a
+    read at ``out`` of a layer ``≥ target`` or at ``mid`` of a layer
+    ``> target`` is the logit lens (:meth:`reads_logit`), and the lens holds
+    no matrix there.
     """
 
     def __init__(
@@ -171,6 +181,7 @@ class JacobianLens:
         key: LensKey = LensKey("J"),
         mid: Mapping[int, torch.Tensor] | None = None,
         d_emb: int | None = None,
+        target: int | None = None,
     ) -> None:
         if key.site != "out":
             raise ValueError(
@@ -183,6 +194,9 @@ class JacobianLens:
         self.d_emb = self.d_model if d_emb is None else int(d_emb)
         if key.family == "R" and self.d_emb != self.d_model:
             raise ValueError(f"an output-kind ({key.kind}) lens has no separate d_emb")
+        if target is not None and (key.family != "R" or int(target) < 0):
+            raise ValueError(f"a {key.kind} lens has no target block {target!r}")
+        self.target = None if target is None else int(target)
         self._sites: dict[str, dict[int, torch.Tensor]] = {}
         for site, given in (("out", jacobians), ("mid", mid)):
             if given is None:
@@ -196,6 +210,16 @@ class JacobianLens:
                         f"{list(self.matrix_shape)} matrices"
                     )
             self._sites[site] = matrices
+        if self.target is not None:
+            past = sorted(
+                (site, layer) for site, matrices in self._sites.items() for layer in matrices
+                if self._past_target(layer, site, self.target)
+            )
+            if past:
+                raise ValueError(
+                    f"a {key.kind} lens targeting block {self.target} holds no matrix "
+                    f"from its target on (got {past[0][0]} layer {past[0][1]})"
+                )
 
     # -- identity and layout ------------------------------------------------
 
@@ -217,6 +241,26 @@ class JacobianLens:
     def matrix_shape(self) -> tuple[int, int]:
         """``(d, d)`` for an output kind, ``(d, d_emb)`` for an input kind."""
         return (self.d_model, self.d_model if self.key.family == "R" else self.d_emb)
+
+    @staticmethod
+    def _past_target(layer: int, site: str, target: int) -> bool:
+        return (site == "out" and int(layer) >= target) or (site == "mid" and int(layer) > target)
+
+    def target_block(self, n_layers: int) -> int:
+        """The block whose output an output kind maps to on an ``n_layers``
+        model: :attr:`target`, or the last block for a whole-model lens."""
+        self._require_family("R", "a target block")
+        return int(n_layers) - 1 if self.target is None else self.target
+
+    def reads_logit(self, layer: int, site: str, n_layers: int) -> bool:
+        """Whether an output kind's read at ``(layer, site)`` is the logit
+        lens: ``out`` from its target block on, ``mid`` above it."""
+        return self._past_target(int(layer), site, self.target_block(n_layers))
+
+    def logit_layers(self, site: str, n_layers: int) -> list[int]:
+        """The layers of an ``n_layers`` model whose read at ``site`` is the
+        logit lens (:meth:`reads_logit`), ascending."""
+        return [layer for layer in range(int(n_layers)) if self.reads_logit(layer, site, n_layers)]
 
     def matrices(self, site: str = "out") -> dict[int, torch.Tensor]:
         """``{layer: matrix}`` at ``site`` (the live dict, not a copy)."""
@@ -261,9 +305,10 @@ class JacobianLens:
             layers = self.layers(site)
             span = f"[{layers[0]}..{layers[-1]}]" if layers else "[]"
             spans.append(f"{site}={span} ({len(layers)} layers)")
+        target = "" if self.target is None else f", target={self.target}"
         return (
             f"JacobianLens({self.kind}, d_model={self.d_model}, "
-            f"n_prompts={self.n_prompts}, {', '.join(spans) or 'no sites'})"
+            f"n_prompts={self.n_prompts}{target}, {', '.join(spans) or 'no sites'})"
         )
 
     # -- reads ----------------------------------------------------------------
@@ -361,6 +406,7 @@ class JacobianLens:
             d_model=self.d_model,
             d_emb=self.d_emb,
             key=self.key,
+            target=self.target,
         )
 
     @classmethod
@@ -381,8 +427,9 @@ class JacobianLens:
                 or other.d_model != first.d_model
                 or other.d_emb != first.d_emb
                 or other.key != first.key
+                or other.target != first.target
             ):
-                raise ValueError("lenses disagree on n_prompts / d_model / d_emb / key")
+                raise ValueError("lenses disagree on n_prompts / d_model / d_emb / key / target")
         union: dict[str, dict[int, torch.Tensor]] = {}
         for lens in lenses:
             for site in lens.sites:

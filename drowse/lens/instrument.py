@@ -902,7 +902,7 @@ class LensInstrument:
     def _no_input_lens(self) -> str:
         return (
             f"no S-lens available for {self.model_id} — run "
-            f"`drowse lens fetch {self.model_id} rs-s` where rs-lenses publishes "
+            f"`drowse lens fetch {self.model_id} rs-s` where neuron-lens publishes "
             f"one, or select a local S lens with `drowse lens use`"
         )
 
@@ -1681,8 +1681,8 @@ class LensInstrument:
         after its attention (the MLP's input).  Residuals: each S half reads
         ``h − μ``, ``μ`` the neutral mean at ``site``.  ``layers`` defaults to
         every layer either family's lens reads at ``site`` (the R family's
-        ``out`` includes the last block, read through the identity:
-        :func:`~drowse.lens.read.output_transport`); ``positions`` to the
+        include those from its target on, read through the identity as the
+        logit lens: :func:`~drowse.lens.read.output_transport`); ``positions`` to the
         final position.  Every read leaves the device in one transfer.
         Returns ``{position: [LensRead per layer]}``.
         """
@@ -1710,8 +1710,8 @@ class LensInstrument:
             for lens in (self.resident(), self.resident_input()):
                 if lens is not None and site in getattr(lens, "sites", ("out",)):
                     held.update(int(layer) for layer in lens.layers(site))
-                    if lens.key.family == "R" and site == "out":
-                        held.add(runtime.n_layers - 1)
+                    if lens.key.family == "R":
+                        held.update(lens.logit_layers(site, runtime.n_layers))
             if not held:
                 from drowse.lens.jlens import LensNotFittedError
 

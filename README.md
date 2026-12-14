@@ -246,9 +246,12 @@ carries a large component every position shares, so its S read subtracts the
 model's neutral layer mean first (`of="residual"`); a direction such as a
 steering vector or a neuron's write is read as it is (`of="direction"`).
 
-[`stdlogits/rs-lenses`](https://huggingface.co/stdlogits/rs-lenses) publishes
-both lenses at both places for Qwen3-8B and Gemma 4 12B (`lens fetch MODEL
-rs-r` and `rs-s`). Drowse keeps one R-family and one S-family lens selected per
+[neuron-lens](https://neuron-lens.com) publishes both lenses at both places
+for every model it catalogs (Qwen3, Qwen3.5, Gemma 4, OLMo 3, OLMo Hybrid,
+Olmicro and Pythia), one repository per family,
+`stdlogits/rs-lenses-<family>` (`lens fetch MODEL rs-r` and `rs-s`). Its
+R-lens ends at the penultimate block, so reads at the last two blocks' outputs
+and the last block's `mid` are the logit lens, labelled `logit`. Drowse keeps one R-family and one S-family lens selected per
 model. `jlens/<word>` steers toward saying a token and `slens/<word>` toward
 having read it; as probes, `jlens/` reads the mean readout probability and
 `slens/` the footprint z averaged over the layers where the S lens is the
@@ -435,7 +438,7 @@ drowse lens fit org/model --prompts 1000 \
   --hf-corpus HuggingFaceFW/fineweb-2:cmn_Hani,files=64
 # Pick which lens the session reads (one R-family and one S-family source)
 drowse lens use org/model local:r
-# rs-lenses' R- and S-lens, both sites, for Qwen3-8B and Gemma 4 12B
+# neuron-lens's R- and S-lens of record, both sites, for any model it catalogs
 drowse lens fetch Qwen/Qwen3-8B rs-r
 drowse lens fetch Qwen/Qwen3-8B rs-s
 # Without a neuron-lens catalog, count the S lens's corpus for the S token mask

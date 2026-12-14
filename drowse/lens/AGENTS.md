@@ -151,7 +151,7 @@ per family; `active.json` keys families by Jacobian direction (`output`,
 
 | Source | Kind: sites | Repository, files under `<stem>/` (model id's last part, casefolded) |
 |---|---|---|
-| `rs-r` | R: `out`, `mid` | `stdlogits/rs-lenses` `r-lens/{lens,mid}.pt` (Qwen3-8B, Gemma 4 12B) |
+| `rs-r` | R: `out`, `mid` | `stdlogits/rs-lenses-<family>` `r-lens/{lens,mid}.pt`, the penultimate R-lens of record (every model neuron-lens releases: `base.neuron_lens.RELEASED`) |
 | `rs-s` | S: `out`, `mid` | same repo, `s-lens/{out,mid}.pt` |
 | `workspace-r` | R: `out` | `camilablank/workspace-lenses` `r-lens/lens.pt`, estimator `relp` |
 | `workspace-j` | J: `out` | same repo, `j-lens/lens.pt`, estimator `standard`, same forwards |
@@ -165,8 +165,23 @@ extra key such as a `basis` means the matrices are in another basis, so it is
 refused rather than read wrong. rs-lenses embedded records must name the
 model, estimator `relp`, and the kind and site bound; a binding's files must
 agree on corpus, `t_max`, `skip_first` and `n_prompts`; files without a record
-(Gemma 4's) bind to `RS_LENSES_CORPUS` (128 tokens, skip 16) with
-`embedded = false`.
+(Gemma 4 12B's S-lens) bind to `RS_LENSES_CORPUS` (128 tokens, skip 16) with
+`embedded = false`. The family repository comes from `base.neuron_lens`
+(the model folder's prefix, `qwen3.5` before `qwen3`; the 2.x
+`stdlogits/rs-lenses` now holds only a card).
+
+**Target block.** An R-family file must record `target_layer`, the block whose
+output it maps to. Both rs-lenses and the workspace lenses end at the
+penultimate block (the model cut before its last block, read with its own
+final norm and unembedding) and pad their files with the identity from there
+on (`out` of the target and above, `mid` above it). The fetch checks that
+padding is exactly the identity and leaves it unbound (`_below_target`);
+`JacobianLens.target` carries the block, and `reads_logit` / `logit_layers`
+name the reads past it, which `read.output_transport` serves as the logit
+lens (`logit`), as it does the last block's `out` of a whole-model local fit
+(`target = None`). Binding format v3 records `target_layer` (`None` for S);
+older bindings no longer parse, so a re-fetch rebinds them. Local fits stay
+whole-model.
 
 A binding (`{format_version, kind, provider, name, model_id, model_revision,
 repo_id, repo_revision, files: {"R:out": {path, sha256, layers}}, d_model,

@@ -195,7 +195,7 @@ def test_lens_providers_cover_every_fetchable_source_by_family() -> None:
     by_name = {row["source"]: row for row in rows}
     assert by_name["rs-s"] == {
         "source": "rs-s", "lens": "S", "family": "S",
-        "sites": ["out", "mid"], "repo_id": "stdlogits/rs-lenses",
+        "sites": ["out", "mid"], "repo_id": "stdlogits/rs-lenses-<family>",
     }
     assert by_name["workspace-j"]["family"] == "R"
     assert by_name["workspace-j"]["sites"] == ["out"]
@@ -457,7 +457,10 @@ def test_workspace_lens_fetch_binds_loads_and_switches(
     loaded = load_lens("org/model")
     assert loaded is not None
     lens, _ = loaded
-    assert lens.source_layers == [0, 1, 2] and lens.key == LensKey("R")
+    # The file's layer 2 is its target block's identity: left unbound, read
+    # as the logit lens.
+    assert lens.source_layers == [0, 1] and lens.key == LensKey("R")
+    assert lens.target == 2
     assert not list((tmp_path / "drowse").rglob("*.safetensors"))
     assert checkpoint.exists()
 

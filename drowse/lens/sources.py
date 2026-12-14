@@ -28,6 +28,7 @@ from typing import Any, TypeGuard
 import torch
 import yaml
 
+from drowse.base import neuron_lens
 from drowse.base.atomic import artifact_lock, write_json_atomic
 # The three Hub indirections are imported (not redefined) so ``base.hf`` stays
 # the single monkeypatchable HF seam; tests patch them on this module.
@@ -42,13 +43,15 @@ from drowse.lens.key import (
 from drowse.errors import RequestError, SourceSpecError
 
 LENS_SOURCE_FORMAT_VERSION = 2
-LENS_BINDING_FORMAT_VERSION = 2
+LENS_BINDING_FORMAT_VERSION = 3
 HUGGINGFACE = "huggingface"
 NEURONPEDIA_REPO = "neuronpedia/jacobian-lens"
 WORKSPACE_REPO = "camilablank/workspace-lenses"
-RS_LENSES_REPO = "stdlogits/rs-lenses"
+#: neuron-lens's lenses of record live one repository per model family,
+#: ``stdlogits/rs-lenses-<family>`` (:mod:`drowse.base.neuron_lens`).
+RS_LENSES_REPO = f"{neuron_lens.LENS_REPO_PREFIX}-<family>"
 #: The text corpus every rs-lenses file was fitted on (its model card).  A
-#: file that carries no embedded fit record (Gemma 4's) is bound to it.
+#: file that carries no embedded fit record (Gemma 4 12B's S-lens) is bound to it.
 RS_LENSES_CORPUS = (
     "HuggingFaceFW/dclm_100BT-shuffled@2fa015e4044ec442a0734e89658cdcc538d10dd4"
 )
@@ -63,7 +66,9 @@ class _Provider:
     ``files`` maps each site the provider publishes to its path below the
     model's folder (``<model stem>/<path>``); a fetch binds every one the
     repository holds, and at least one.  Neuronpedia has no layout (its file
-    is found through a config match) and publishes ``out`` only.
+    is found through a config match) and publishes ``out`` only.  rs-lenses
+    publishes one repository per model family, so its ``repo`` is a pattern
+    and :meth:`repo_for` names the model's.
     """
 
     provider: str
@@ -71,6 +76,18 @@ class _Provider:
     kind: str
     files: Mapping[str, str] = field(default_factory=dict)
     estimator: str | None = None  # the declared provenance estimator
+
+    def repo_for(self, model_id: str) -> str:
+        """The repository holding ``model_id``'s lens."""
+        if self.provider != "rs-lenses":
+            return self.repo
+        repo = neuron_lens.lens_repo(model_id)
+        if repo is None:
+            raise FileNotFoundError(
+                f"neuron-lens publishes no lenses for {model_id!r} (its families: "
+                f"{', '.join(neuron_lens.FAMILIES)})"
+            )
+        return repo
 
     @property
     def keys(self) -> tuple[LensKey, ...]:
@@ -106,10 +123,14 @@ LENS_PROVIDERS: dict[str, _Provider] = {
         files={"out": "j-lens/lens.pt"}, estimator="standard",
     ),
 }
+#: The provider record a binding keeps.  ``target_layer`` is the block an
+#: R-family file maps to (``None`` for an S-family file): the workspace and
+#: rs-lenses R-lenses both end at the penultimate block, and the layers from
+#: there on, which their files pad with the identity, are not bound.
 _PROVENANCE_FIELDS = {
     "neuronpedia": {"config_file", "config_sha256", "dim_batch"},
     "workspace-lenses": {"estimator", "rules_json", "target_layer"},
-    "rs-lenses": {"estimator", "rules_json", "embedded"},
+    "rs-lenses": {"estimator", "rules_json", "embedded", "target_layer"},
 }
 #: Automatic attachment and source-picker order, per family.  The provider
 #: tier first: rs-lenses' R-lens (both sites), the workspace R-lens, the
@@ -333,9 +354,10 @@ def _parse_binding(payload: Any, model_id: str, name: str) -> LensBinding:
         provenance["estimator"] != provider.estimator
         or not isinstance(provenance["rules_json"], str)
         or (
-            provider.provider == "workspace-lenses"
+            provider.family == "R"
             and not _int_at_least(provenance["target_layer"], 0)
         )
+        or (provider.family == "S" and provenance["target_layer"] is not None)
         or (
             provider.provider == "rs-lenses"
             and not isinstance(provenance["embedded"], bool)
@@ -444,12 +466,38 @@ def _validated_site_matrices(
     return clean, int(n_prompts), int(d_model)
 
 
+def _below_target(
+    matrices: dict[int, torch.Tensor], kind: str, site: str, target: int | None,
+) -> dict[int, torch.Tensor]:
+    """An R-family file's matrices with the identity padding past its
+    ``target`` block dropped (``out`` from the target on, ``mid`` above it:
+    :meth:`~drowse.lens.jlens.JacobianLens.reads_logit`).  A file whose
+    matrix there is not the identity is not a lens ending at ``target``."""
+    if target is None:
+        return matrices
+    kept: dict[int, torch.Tensor] = {}
+    for layer, matrix in matrices.items():
+        if (site == "out" and layer >= target) or (site == "mid" and layer > target):
+            eye = torch.eye(int(matrix.shape[0]), dtype=matrix.dtype)
+            if not torch.equal(matrix, eye):
+                raise ValueError(
+                    f"external {kind}-lens {site} layer {layer} lies past its target "
+                    f"block {target} but is not the identity"
+                )
+            continue
+        kept[layer] = matrix
+    if not kept:
+        raise ValueError(f"external {kind}-lens holds no {site} layer below its target")
+    return kept
+
+
 def _external_lens(
     kind: str, sites: Mapping[str, dict[int, torch.Tensor]], *, n_prompts: int, d_model: int,
+    target: int | None = None,
 ) -> JacobianLens:
     return JacobianLens(
         sites.get("out"), mid=sites.get("mid"),
-        n_prompts=n_prompts, d_model=d_model, key=LensKey(kind),
+        n_prompts=n_prompts, d_model=d_model, key=LensKey(kind), target=target,
     )
 
 
@@ -586,9 +634,10 @@ def _embedded_record(
     """Validate a provider file's embedded fit record against what it is bound as.
 
     Returns ``None`` for a file with no record when ``required`` is false
-    (rs-lenses' Gemma 4 files carry none).  A record must name this model and
-    the provider's estimator; an rs-lenses record must also name the kind and
-    site it is bound as, so a misplaced file cannot bind.
+    (rs-lenses' Gemma 4 12B S-lens carries none).  A record must name this
+    model and the provider's estimator, and an R-family record its target
+    block; an rs-lenses record must also name the kind and site it is bound
+    as, so a misplaced file cannot bind.
     """
     prov = payload.get("provenance")
     if prov is None and not required:
@@ -628,10 +677,10 @@ def _embedded_record(
         if not _int_at_least(value, minimum):
             raise ValueError(f"{provider.provider} lens provenance has invalid {name}")
         fields[name] = int(value)
-    if provider.provider == "workspace-lenses":
+    if provider.family == "R":
         target = prov.get("target_layer")
         if not _int_at_least(target, 0):
-            raise ValueError("workspace-lenses lens provenance has invalid target_layer")
+            raise ValueError(f"{provider.provider} lens provenance has invalid target_layer")
         fields["target_layer"] = int(target)
     rules = config.get("rules", {})
     return {
@@ -650,7 +699,10 @@ def _fetch_layout(
 
     The workspace arms bind their one ``out`` file; rs-lenses binds every site
     the repository holds for the model (``r-lens/{lens,mid}.pt``,
-    ``s-lens/{out,mid}.pt``), at least one, all of one kind and one fit.
+    ``s-lens/{out,mid}.pt``), at least one, all of one kind and one fit.  An
+    R-family fit records its target block (the penultimate, for both
+    publishers); the identity padding its files carry from there on is
+    checked and left unbound, so reads there are the logit lens.
     """
     provider = LENS_PROVIDERS[name]
     repo_revision = _repo_commit(repo_id, revision)
@@ -682,10 +734,18 @@ def _fetch_layout(
         matrices, count, _ = _validated_site_matrices(
             payload, provider.kind, expected_d_model=d_model, expected_layers=n_layers,
         )
-        records.append(_embedded_record(
+        record = _embedded_record(
             payload, model_id, provider, key,
-            required=provider.provider == "workspace-lenses",
-        ))
+            required=provider.provider == "workspace-lenses" or provider.family == "R",
+        )
+        records.append(record)
+        if record is not None and "target_layer" in record:
+            if not record["target_layer"] < n_layers:
+                raise ValueError(
+                    f"{name} {key.label} file targets block {record['target_layer']} "
+                    f"of a {n_layers}-block model"
+                )
+            matrices = _below_target(matrices, provider.kind, site, record["target_layer"])
         n_prompts.add(count)
         sites[site] = matrices
         files[key] = BoundLensFile(
@@ -701,23 +761,21 @@ def _fetch_layout(
     }
     if len(recipes) > 1:
         raise ValueError(f"{name} files for {model_id!r} were fitted on different corpora")
+    targets = {record.get("target_layer") for record in embedded}
+    if len(targets) > 1:
+        raise ValueError(f"{name} files for {model_id!r} disagree on their target block")
+    target = targets.pop() if targets else None
     if embedded:
         corpus, seq_len, skip_first = recipes.pop()
     else:
         corpus, seq_len, skip_first = RS_LENSES_CORPUS, RS_LENSES_SEQ_LEN, RS_LENSES_SKIP_FIRST
-    if provider.provider == "workspace-lenses":
-        record = embedded[0]
-        provenance: dict[str, Any] = {
-            "estimator": provider.estimator,
-            "rules_json": record["rules_json"],
-            "target_layer": record["target_layer"],
-        }
-    else:
-        provenance = {
-            "estimator": provider.estimator,
-            "rules_json": embedded[0]["rules_json"] if embedded else "{}",
-            "embedded": bool(embedded),
-        }
+    provenance: dict[str, Any] = {
+        "estimator": provider.estimator,
+        "rules_json": embedded[0]["rules_json"] if embedded else "{}",
+        "target_layer": target,
+    }
+    if provider.provider == "rs-lenses":
+        provenance["embedded"] = bool(embedded)
     return LensBinding(
         name=name,
         model_id=model_id,
@@ -745,13 +803,15 @@ def fetch_lens_source(
 ) -> LensBinding:
     """Fetch a named external lens into the HF cache and bind it.
 
-    The CLI/server dispatch point.  ``rs-r`` and ``rs-s`` are rs-lenses' R-
-    and S-lens (both sites, Qwen3-8B and Gemma 4 12B text), ``workspace-r``
-    the workspace RelP lens, ``workspace-j`` the standard lens fitted on the
-    same forward passes, ``neuronpedia`` the official paper lens.  No payload
-    is copied into ``DROWSE_HOME``; the binding pins the publisher and
-    base-model repositories to commits.  ``activate`` selects the binding in
-    its family's slot.
+    The CLI/server dispatch point.  ``rs-r`` and ``rs-s`` are neuron-lens's
+    lenses of record, the penultimate R-lens and the S-lens (both sites,
+    every released model: :data:`drowse.base.neuron_lens.RELEASED`, from
+    ``stdlogits/rs-lenses-<family>``), ``workspace-r`` the workspace RelP
+    lens, ``workspace-j`` the standard lens fitted on the same forward
+    passes, ``neuronpedia`` the official paper lens.  No payload is copied
+    into ``DROWSE_HOME``; the binding pins the publisher and base-model
+    repositories to commits.  ``activate`` selects the binding in its
+    family's slot.
     """
     provider = LENS_PROVIDERS.get(source)
     if provider is None:
@@ -759,7 +819,7 @@ def fetch_lens_source(
             f"unknown lens fetch source {source!r}; expected "
             + ", ".join(sorted(LENS_PROVIDERS))
         )
-    repo = repo_id or provider.repo
+    repo = repo_id or provider.repo_for(model_id)
     binding = (
         _fetch_neuronpedia(model_id, repo_id=repo, revision=revision)
         if not provider.files
@@ -793,6 +853,7 @@ def load_external_lens(
             raw = Path(config_path).read_bytes()
             if hashlib.sha256(raw).hexdigest() != binding.provenance["config_sha256"]:
                 raise ValueError("cached Neuronpedia config digest changed")
+        target = binding.provenance.get("target_layer")
         sites: dict[str, dict[int, torch.Tensor]] = {}
         for site in binding.sites:
             bound = binding.file(site)
@@ -804,11 +865,13 @@ def load_external_lens(
                 _load_provider_checkpoint(checkpoint_path, binding.kind), binding.kind,
                 expected_d_model=binding.d_model,
             )
+            matrices = _below_target(matrices, binding.kind, site, target)
             if n_prompts != binding.n_prompts or tuple(sorted(matrices)) != bound.layers:
                 raise ValueError("cached external lens does not match its binding")
             sites[site] = matrices
         lens = _external_lens(
             binding.kind, sites, n_prompts=binding.n_prompts, d_model=binding.d_model,
+            target=target,
         )
     except (OSError, ValueError, RuntimeError, TypeError):
         return None

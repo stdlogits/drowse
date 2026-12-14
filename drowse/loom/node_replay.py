@@ -966,11 +966,15 @@ class NodeReplayer:
             return {layer: g[i] for i, layer in enumerate(layers)}
 
         g_out = cotangents("out")
-        if g_out:
-            # The R target: h_final is the last block's output, whose transport
-            # is the identity (drowse.lens.read.output_transport, the reads' rule).
-            g_out[n - 1] = u
         g_mid = cotangents("mid")
+        # From the lens's target on the transport is the identity, the logit
+        # lens (drowse.lens.read.output_transport, the reads' rule): the last
+        # block's out for a whole-model lens, the last two blocks' out and the
+        # last block's mid for the penultimate R-lens of record.
+        for site, cot in (("out", g_out), ("mid", g_mid)):
+            if cot:
+                for layer in lens.logit_layers(site, n):
+                    cot[layer] = u
         neuron_c = {
             L: neuron_contributions(spec.blocks[L], g, taps.acts[L], taps.mlp_out[L])
             for L, g in sorted(g_out.items())

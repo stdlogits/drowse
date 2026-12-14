@@ -29,6 +29,18 @@ def _script() -> Any:
     return module
 
 
+
+def _v2_binding(name: str) -> dict[str, Any] | None:
+    """A migrated binding as written (the v2 schema), or ``None``."""
+    from drowse.lens.sources import LENS_SOURCES
+
+    path = LENS_SOURCES.binding_path(_MODEL, name)
+    if not path.exists():
+        return None
+    payload = json.loads(path.read_text())
+    assert payload["format_version"] == 2
+    return payload
+
 @pytest.fixture(autouse=True)
 def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("DROWSE_HOME", str(tmp_path))
@@ -192,10 +204,13 @@ def test_migrates_a_v6_home_without_touching_shard_bytes(_home: Path) -> None:
     assert LENS_SOURCES.active(_MODEL, "S") is None
     loaded_active = load_lens(_MODEL)
     assert loaded_active is not None and loaded_active[0].key == LensKey("R")
-    binding = load_external_lens_binding(_MODEL, "workspace-r")
-    assert binding is not None and binding.kind == "R" and binding.sites == ("out",)
-    assert binding.files[LensKey("R")].sha256 == "c" * 64
-    assert load_external_lens_binding(_MODEL, "neuronpedia") is None
+    # The v7-era (v2) binding schema; current drowse reads v3 and asks for a
+    # re-fetch, so the binding is checked as written.
+    binding = _v2_binding("workspace-r")
+    assert binding is not None and set(binding["files"]) == {"R:out"}
+    assert binding["files"]["R:out"]["sha256"] == "c" * 64
+    assert _v2_binding("neuronpedia") is None
+    assert load_external_lens_binding(_MODEL, "workspace-r") is None
     sidecar = load_local_lens_sidecar(_MODEL, "r")
     assert sidecar is not None and sidecar["estimator_policy"]["rules"] is not None
 
@@ -221,8 +236,6 @@ def test_pre_fix_relp_pointer_migrates_as_an_r_lens(_home: Path) -> None:
 
 
 def test_neuronpedia_binding_is_hashed_from_the_local_cache(_home: Path) -> None:
-    from drowse.lens.sources import load_external_lens_binding
-
     _v6_home()
     digests: list[tuple[str, str, str]] = []
 
@@ -232,10 +245,10 @@ def test_neuronpedia_binding_is_hashed_from_the_local_cache(_home: Path) -> None
 
     _script().migrate_home(_home, log=lambda _line: None, digest_of=digest_of)
     assert digests == [("neuronpedia/jacobian-lens", "model/lens.pt", "np-commit")]
-    binding = load_external_lens_binding(_MODEL, "neuronpedia")
+    binding = _v2_binding("neuronpedia")
     assert binding is not None
-    assert binding.files[LensKey("J")].sha256 == "e" * 64
-    assert binding.provenance["config_sha256"] == "d" * 64
+    assert binding["files"]["J:out"]["sha256"] == "e" * 64
+    assert binding["provenance"]["config_sha256"] == "d" * 64
 
 
 def test_refuses_a_model_with_both_trees(_home: Path) -> None:

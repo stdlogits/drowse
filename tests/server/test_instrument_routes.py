@@ -447,7 +447,7 @@ class TestSources:
         providers = {row["source"]: row for row in body["providers"]}
         assert providers["rs-r"] == {
             "source": "rs-r", "lens": "R", "family": "R",
-            "sites": ["out", "mid"], "repo_id": "stdlogits/rs-lenses",
+            "sites": ["out", "mid"], "repo_id": "stdlogits/rs-lenses-<family>",
         }
         assert providers["rs-s"]["family"] == "S"
         assert providers["neuronpedia"]["sites"] == ["out"]

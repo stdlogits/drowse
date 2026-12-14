@@ -30,14 +30,19 @@ readout is the model's own.  A residual read with no mean to centre on raises
 
 A half with no lens, no lens at this site, or no matrix at this layer comes
 back absent with the reason; it is never filled from the other site or the
-other family.  One layer needs no matrix: an output kind's target is the last
-block's output, so at that layer's ``out`` its transport is the identity
-(``J = I`` exactly, under the standard and the RelP rules alike: no block lies
-between the site and the target).  An output fit therefore stops a layer short
-there (:func:`~drowse.lens.key.site_layers`), and the R half at the last
-``out`` is the logit lens, labelled ``logit`` (:func:`output_transport`).  The weights are the depth rule's ``(w_S, w_R)`` at the layer
-whether or not a half is present, so a consumer can fade a light half or say
-that a heavy one is missing.
+other family.  From an output kind's target on no matrix is needed: its
+transport is the identity there (``J = I`` exactly, under the standard and
+the RelP rules alike: no block lies between the site and the target).  A
+whole-model lens's target is the last block's output; neuron-lens's R-lens of
+record ends at the penultimate block's (the model cut before its last block,
+read with the model's own final norm and unembedding), so its last two
+blocks' ``out`` and the last block's ``mid`` read through the identity.  A
+lens holds no matrix from its target on (:func:`~drowse.lens.key.site_layers`,
+:attr:`~drowse.lens.jlens.JacobianLens.target`), and the R half there is the
+logit lens, labelled ``logit`` (:func:`output_transport`).  The weights are
+the depth rule's ``(w_S, w_R)`` at the layer whether or not a half is
+present, so a consumer can fade a light half or say that a heavy one is
+missing.
 
 Every request of a batch is computed on the device and leaves it in **one**
 transfer (:func:`plan_reads` → :class:`PendingReads`, which a caller may fold
@@ -191,16 +196,20 @@ def output_transport(
 ) -> tuple[torch.Tensor | None, str]:
     """An output-kind (J/R) lens's transport at ``(layer, site)`` on ``device``
     and the label its read carries: the fitted ``J_L`` and the lens's label,
-    or, at the last block's ``out``, ``None`` (the identity: that output is
-    the lens's own target) and :data:`LOGIT_LENS`.  The identity needs a lens
-    that holds the ``out`` site; anything else the lens lacks raises
-    :class:`~drowse.lens.jlens.LensNotFittedError`, as :meth:`JacobianLens.matrix`
-    does.  The one place a read meets the last layer: :func:`plan_reads` and
-    the unit reads' population statistics both ask here."""
+    or, from the lens's target on (``out`` of its target block and above,
+    ``mid`` above it: :meth:`JacobianLens.reads_logit`), ``None`` (the
+    identity) and :data:`LOGIT_LENS`.  A whole-model lens's target is the
+    last block; the R-lens of record's is the penultimate one, so its reads
+    at the last two blocks' outputs and the last block's ``mid`` are the
+    logit lens.  The identity needs a lens that holds the site; anything
+    else the lens lacks raises :class:`~drowse.lens.jlens.LensNotFittedError`,
+    as :meth:`JacobianLens.matrix` does.  The one place a read meets the
+    lens's target: :func:`plan_reads` and the unit reads' population
+    statistics both ask here."""
     if lens.key.family != "R":
         raise ValueError(f"a {lens.kind} lens has no output transport")
-    if site == "out" and int(layer) == int(n_layers) - 1:
-        lens.matrices("out")
+    if lens.reads_logit(int(layer), site, int(n_layers)):
+        lens.matrices(site)
         return None, LOGIT_LENS
     return _matrix(lens, int(layer), site, device), lens.site_key(site).label
 

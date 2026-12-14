@@ -11,10 +11,12 @@ light half is still returned, for the UI to fade).
 - **writes** — the pole's write ``±w`` (``s · γ_out ⊙ W_down[:, n]``,
   :func:`~drowse.model.units.neuron_write`) read at ``out`` of its layer
   through :meth:`~drowse.lens.instrument.LensInstrument.read` as a direction
-  (uncentred).  The last block's ``out`` is the final residual, where the R
-  read is the logit lens exactly (``J = I``), labelled ``logit``: the lens
-  read's own rule (:func:`~drowse.lens.read.output_transport`), which the
-  population statistics here share.
+  (uncentred).  From the R lens's target on (the last block's ``out``, and
+  for the penultimate R-lens of record also the penultimate block's ``out``
+  and the last block's ``mid``) the R read is the logit lens exactly
+  (``J = I``), labelled ``logit``: the lens read's own rule
+  (:func:`~drowse.lens.read.output_transport`), which the population
+  statistics here share.
 - **fires on** — the pole's read direction ``â ± b̂`` (unit gate and up rows
   times the MLP input norm's gain) read at ``mid``.
 
@@ -697,8 +699,8 @@ class UnitReader:
     def _r_matrix(self, lenses: _Lenses, layer: int, site: str) -> tuple[torch.Tensor | None, str | None]:
         """The R transport at ``(layer, site)`` and its label, by the lens
         read's rule (:func:`~drowse.lens.read.output_transport`): the lens's
-        matrix, at the last block's ``out`` ``None`` (the identity, the logit
-        lens), and ``(None, None)`` where the lens has none."""
+        matrix, from its target on ``None`` (the identity, the logit lens),
+        and ``(None, None)`` where the lens has none."""
         if lenses.r is None or site not in lenses.r.sites:
             return None, None
         try:
@@ -903,8 +905,8 @@ class UnitReader:
         self, rows: torch.Tensor, layer: int, site: str, *, k: int, lenses: _Lenses,
     ) -> list[PlaceRead]:
         """Raw reads of ``rows`` at ``(layer, site)`` through the lens
-        instrument's read (at the last block's ``out`` the R half is the logit
-        lens, by the read's own rule)."""
+        instrument's read (from the R lens's target on the R half is the
+        logit lens, by the read's own rule)."""
         reads = self.lens.read(rows, int(layer), site, of="direction", k=k)
         assert isinstance(reads, list)
         return [

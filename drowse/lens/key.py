@@ -114,16 +114,19 @@ class LensKey:
         return cls(kind, site)
 
 
-def site_layers(kind: str, site: str, n_layers: int) -> list[int]:
+def site_layers(kind: str, site: str, n_layers: int, target: int | None = None) -> list[int]:
     """Every layer a ``kind`` lens holds at ``site`` on an ``n_layers`` model.
 
-    The output kinds' ``out`` site stops below the last block, whose output is
-    their target (its Jacobian is the identity); every other site covers
-    every block.
+    An output kind maps to its ``target`` block's output (``None``: the last
+    block, a whole-model lens), where its Jacobian is the identity, so its
+    ``out`` site stops below the target and its ``mid`` site at it; the
+    input kinds cover every block at both sites.
     """
     key = LensKey(kind, site)
-    top = n_layers - 1 if (key.family == "R" and site == "out") else n_layers
-    return list(range(max(top, 0)))
+    if key.family != "R":
+        return list(range(max(n_layers, 0)))
+    top = n_layers - 1 if target is None else int(target)
+    return list(range(max(top if site == "out" else top + 1, 0)))
 
 
 def lens_selectable(sites: Iterable[str]) -> bool:

@@ -12,7 +12,8 @@ drowse 5.4 reads only lens format v7.  This rewrites every
   A ``local/relp`` pointer written before 2026-10-28 (which recorded the
   standard policy for a RelP fit) migrates as the R-lens it is.
 - Provider bindings are rewritten to the v2 schema that maps files to lens
-  keys.  A v1 Neuronpedia binding recorded no checkpoint digest; it is hashed
+  keys.  (Current drowse binds format v3, which records an R-lens's target
+  block; re-run ``drowse lens fetch`` for a migrated binding.)  A v1 Neuronpedia binding recorded no checkpoint digest; it is hashed
   from the local Hugging Face cache when present, and otherwise dropped with
   a note to re-fetch (bindings are small; the payload never left the cache).
 - ``active.json`` becomes the per-family selection (the old source lands in
