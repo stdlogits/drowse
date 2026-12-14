@@ -401,10 +401,10 @@ def _wire(key: str, val: "AlphaEntry") -> tuple[Any, ...]:
 
 
 def _steering_wire(steering: "Steering") -> tuple[list[tuple[Any, ...]], _TriggerWire]:
-    return (
-        [_wire(key, val) for key, val in steering.alphas.items()],
-        _trigger_wire(steering.trigger),
-    )
+    entries = [_wire(key, val) for key, val in steering.alphas.items()]
+    # The default trigger is read only when a bare vector inherits it.
+    inherited = any(e[0] == "vector" and e[3] is None for e in entries)
+    return entries, _trigger_wire(steering.trigger if inherited else Trigger.BOTH)
 
 
 def _index_provider() -> Callable[[], _core.SelectorIndex]:
