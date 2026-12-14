@@ -10,6 +10,10 @@
       "types": "./crates/drowse-core-wasm/dist/drowse_core_wasm.d.ts",
       "default": "./crates/drowse-core-wasm/dist/drowse_core_wasm.js"
     },
+    "./webui/vite.config": "./webui/vite.config.ts",
+    "./webui/svelte.config": "./webui/svelte.config.js",
+    "./webui/*": "./webui/src/*",
+    "./data/*": "./drowse/data/*",
     "./package.json": "./package.json"
   }
 }
