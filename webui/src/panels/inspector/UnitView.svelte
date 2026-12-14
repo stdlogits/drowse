@@ -1,15 +1,19 @@
 <script lang="ts">
-  // A unit selected (the Unit canvas): a neuron or an attention head, from its weights and on this
-  // conversation. Its ID, the catalog's label with its credit and its Neuron Lens page (when the
-  // model is catalogued and the labels are fetched), and its facts. A neuron has two poles, read
-  // one side at a time: what it writes (its write at the block's output) and what it fires on (its
-  // read direction after attention), each through the lens its depth calls for, the other lens's
-  // read faded beneath. A head shows what it copies and suppresses (its OV map) and what its query,
-  // key and value read. "Hide hub tokens" ranks every read by the layer-contrastive z, so the
-  // tokens every unit of the layer reads drop out. What it can do comes first, under its name: be
-  // pushed (a neuron, either pole) or silenced (exact mean-ablation), each a chip in the recipe's
-  // strip that opens for its strength (lib/steerActions.ts), or probed. Then its activation on each
-  // token of the latest reply.
+  // A unit selected (the Unit canvas): a neuron, an attention head, an attention neuron, a query
+  // neuron or an expert, from its weights and on this conversation. Its ID, the catalog's label
+  // with its credit and its Neuron Lens page (when the model is catalogued and the labels are
+  // fetched), and its facts. A neuron has two poles, read one side at a time: what it writes (its
+  // write at the block's output) and what it fires on (its read direction after attention), each
+  // through the lens its depth calls for, the other lens's read faded beneath. An attention neuron
+  // reads the same way (its write, the value row it carries, the gate that opens it), a query
+  // neuron by its key and query rows. A head shows what it copies and suppresses (its OV map) and
+  // what its query, key and value read. An expert has no lens read: its facts and its neurons'
+  // range. "Hide hub tokens" ranks every read by the layer-contrastive z, so the tokens every unit
+  // of the layer reads drop out. What it can do comes first, under its name: be pushed (a neuron
+  // or an attention neuron, either pole) or silenced (exact mean-ablation), each a chip in the
+  // recipe's strip that opens for its strength (lib/steerActions.ts), or probed (a query neuron's
+  // activation lives in its DeltaNet's recurrence: it is only read). Then its activation on each
+  // token of the latest reply (neurons and heads).
   import { Icon, MorphText, Segmented, Switch, Swap, Token, formatValue } from "@stdlogits/ledger";
   import UnitTrace from "./UnitTrace.svelte";
   import LensAbsent from "./LensAbsent.svelte";
@@ -43,16 +47,18 @@
     parseUnit,
     peakPole,
     poleOf,
+    readLabel,
     unitFacts,
     unitTitle,
     withAgreement,
   } from "../../lib/units";
-  import type { UnitTerm } from "../../lib/unitTerms";
+  import { UNIT_NOUNS, canPush, isPoled, isTapped, type UnitTerm } from "../../lib/unitTerms";
   import type { UnitCatalogBlockJSON, UnitLabelJSON, UnitPlaceJSON } from "../../lib/types";
 
   let { id }: { id: string } = $props();
 
   const ref = $derived(parseUnit(id));
+  const poled = $derived(ref ? isPoled(ref.kind) : true);
   const isHead = $derived(ref?.kind === "head");
   let pole = $state<"+" | "-">("+");
   /** The side the person chose; until then the view opens on the side that fired here. */
@@ -70,11 +76,7 @@
   const read = $derived<UnitRead | null>(loaded?.value ?? unitRead(id, !hideHubs)?.value ?? null);
   const tint = $derived(depthTint(read?.depth));
 
-  const label = $derived.by((): UnitLabelJSON | null => {
-    if (!read) return null;
-    if (read.kind === "head") return read.label;
-    return poleOf(read, pole)?.label ?? null;
-  });
+  const label = $derived.by((): UnitLabelJSON | null => (read ? readLabel(read, pole) : null));
   const catalogBlock = $derived(read && "catalog" in read ? (read as { catalog?: UnitCatalogBlockJSON }).catalog ?? null : null);
   const link = $derived(label?.url ?? (catalogBlock?.bound ? catalogBlock.url : null));
   const credit = $derived(label?.credit ?? (catalogBlock?.bound ? catalogBlock.credit : null) ?? (unitsState.catalog?.bound ? unitsState.catalog.credit : null));
@@ -85,15 +87,30 @@
   interface Group { title: string; place: UnitPlaceJSON }
   const groups = $derived.by((): Group[][] => {
     if (!read) return [];
-    if (read.kind === "head") {
-      return [
-        [{ title: "Copies", place: read.copies }, { title: "Suppresses", place: read.suppresses }],
-        [{ title: "Query", place: read.inputs.query }, { title: "Key", place: read.inputs.key }, { title: "Value", place: read.inputs.value }],
-      ];
+    switch (read.kind) {
+      case "head":
+        return [
+          [{ title: "Copies", place: read.copies }, { title: "Suppresses", place: read.suppresses }],
+          [{ title: "Query", place: read.inputs.query }, { title: "Key", place: read.inputs.key }, { title: "Value", place: read.inputs.value }],
+        ];
+      case "neuron": {
+        const p = poleOf(read, pole);
+        return p ? [[{ title: "Writes", place: p.writes }, { title: "Fires on", place: p.fires_on }]] : [];
+      }
+      case "attn": {
+        const p = poleOf(read, pole);
+        return p ? [[{ title: "Writes", place: p.writes }, { title: "Carries", place: p.value }, { title: "Opens on", place: read.gate }]] : [];
+      }
+      case "query": {
+        const p = poleOf(read, pole);
+        return p ? [[{ title: "Keys on", place: p.key }, { title: "Queries for", place: p.query }]] : [];
+      }
+      case "expert":
+        return [];
     }
-    const p = poleOf(read, pole);
-    return p ? [[{ title: "Writes", place: p.writes }, { title: "Fires on", place: p.fires_on }]] : [];
   });
+  /** An expert's facts: the neurons it holds, as the layer numbers them. */
+  const expertSpan = $derived(read?.kind === "expert" && read.width > 0 ? `n${read.first_neuron}–n${read.first_neuron + read.width - 1}` : null);
   /** Each row's groups, the halves in depth order, with agreement across the row's primary reads. */
   const rows = $derived(groups.map(row => {
     const halves = row.map(g => orderedHalves(g.place));
@@ -103,17 +120,18 @@
   }));
 
   // ---------- on this conversation
-  const reply = $derived(unitActivityAvailable() ? latestReply() : null);
+  /** Activity over a reply is read for neurons and heads (the replay's two populations). */
+  const reply = $derived(unitActivityAvailable() && (ref?.kind === "neuron" || ref?.kind === "head") ? latestReply() : null);
   $effect(() => {
     if (reply && !genStatus.active) requestNodeActivity(reply.nodeId, { units: [id], top: 1 });
   });
   const activity = $derived(reply ? nodeActivity(reply.nodeId, { units: [id], top: 1 }) : null);
   const trace = $derived(activity?.value?.traces[id] ?? null);
   const traceTokens = $derived(activity?.value?.tokens.map(t => t.token) ?? []);
-  const sign = $derived<1 | -1>(!isHead && pole === "-" ? -1 : 1);
+  const sign = $derived<1 | -1>(poled && pole === "-" ? -1 : 1);
   const fired = $derived(trace ? firesOn(trace.map(v => (v === null ? null : Math.max(0, v * sign)))) : 0);
   $effect(() => {
-    if (chosen || isHead || !trace) return;
+    if (chosen || !poled || !trace) return;
     pole = peakPole(trace);
   });
 
@@ -122,9 +140,12 @@
   const entry = $derived(steerRack.entries.get(id));
   const expression = $derived(entry?.mode === "unit" && term ? formatUnitTerm(id, entry) : null);
   const probed = $derived(unitProbed(id));
-  const actions = $derived<{ term: UnitTerm; label: string }[]>(isHead
-    ? [{ term: "silence", label: "Silence" }]
-    : [{ term: "plus", label: "Push +" }, { term: "minus", label: "Push −" }, { term: "silence", label: "Silence" }]);
+  const actions = $derived<{ term: UnitTerm; label: string }[]>(!ref || !isTapped(ref.kind)
+    ? []
+    : canPush(ref.kind)
+      ? [{ term: "plus", label: "Push +" }, { term: "minus", label: "Push −" }, { term: "silence", label: "Silence" }]
+      : [{ term: "silence", label: "Silence" }]);
+  const tapped = $derived(ref ? isTapped(ref.kind) : true);
   /** Into the recipe's strip, its chip opened (taken out only there). */
   function act(term: UnitTerm): void {
     if (term === "silence") silenceUnit(id);
@@ -151,6 +172,7 @@
 <div class="unit" style:--tint={tint ?? undefined}>
   <div class="dw-sec name">
     <h2 class="dw-title">{unitTitle(id)}</h2>
+    {#if ref && ref.kind !== "neuron" && ref.kind !== "head"}<span class="meta">{UNIT_NOUNS[ref.kind]}{read?.kind === "attn" || read?.kind === "query" ? ` · head ${read.head}, channel ${read.channel}` : ""}</span>{/if}
     {#if labelText(label)}<p class="label">{labelText(label)}</p>{/if}
     {#if credit || link || canFetch}
       <div class="dw-row split">
@@ -166,10 +188,12 @@
     {/if}
     {#if facts}
       <div class="dw-facts">
-        {#if facts.typical !== null}<span data-tip={facts.scale ? `Readings divide by this: act_top ${factText(facts.scale.top)} under the soft floor (${facts.scale.detail})` : undefined}>typical {isHead ? "write" : "firing"} <b>{factText(facts.typical)}</b>{facts.scale?.source === "neutral" ? " on the neutral text" : ""}</span>{/if}
+        {#if facts.typical !== null}<span data-tip={facts.scale ? `Readings divide by this: act_top ${factText(facts.scale.top)} under the soft floor (${facts.scale.detail})` : undefined}>typical {isHead ? "write" : ref?.kind === "expert" ? "output" : "firing"} <b>{factText(facts.typical)}</b>{facts.scale?.source === "neutral" ? " on the neutral text" : ""}</span>{/if}
         {#if facts.rate !== null}<span>fires on <b>{rateText(facts.rate)}</b> of tokens</span>{/if}
         {#if facts.writeNorm !== null}<span>write norm <b>{factText(facts.writeNorm)}</b></span>{/if}
         {#if facts.copy !== null}<span>copy score <b>{factText(facts.copy)}</b></span>{/if}
+        {#if read?.kind === "attn"}<span data-tip="The gate row's cosine with its head's shared gate direction (what every channel of the head opens on), which the Opens on read leaves out">shared gate <b>{factText(read.scalars.gate_shared)}</b></span>{/if}
+        {#if expertSpan}<span>neurons <b>{expertSpan}</b></span>{/if}
       </div>
     {:else}
       <div class="ghost-line" aria-hidden="true"></div>
@@ -185,23 +209,31 @@
           {#if term === a.term}<Icon name="check" />{/if}{a.label}
         </button>
       {/each}
-      <button type="button" class="dw-quiet act" aria-pressed={probed} disabled={unitProbeBusy(id)} onclick={() => void toggleUnitProbe(id)}>
-        {#if probed}<Icon name="check" />{/if}{probed ? "Probing" : "Probe it"}
-      </button>
+      {#if tapped}
+        <button type="button" class="dw-quiet act" aria-pressed={probed} disabled={unitProbeBusy(id)} onclick={() => void toggleUnitProbe(id)}>
+          {#if probed}<Icon name="check" />{/if}{probed ? "Probing" : "Probe it"}
+        </button>
+      {:else}
+        <span class="meta">Read from its weights: its activation lives inside its DeltaNet's recurrence</span>
+      {/if}
     </div>
     {#if expression}<span class="meta expr">{expression}</span>{/if}
   </div>
 
   <div class="dw-sec reads">
     <div class="dw-row split">
-      {#if !isHead}
+      {#if poled}
         <Segmented label="Side" value={pole} onchange={(v) => { pole = v; chosen = true; }}
           options={[{ value: "+", label: "+ side" }, { value: "-", label: "− side" }]} />
       {/if}
-      <span class="hubs"><Switch checked={hideHubs} onchange={(on) => (hideHubs = on)} label="Hide hub tokens" /></span>
+      {#if ref?.kind !== "expert"}
+        <span class="hubs"><Switch checked={hideHubs} onchange={(on) => (hideHubs = on)} label="Hide hub tokens" /></span>
+      {/if}
     </div>
 
-    {#if read}
+    {#if read && rows.length === 0}
+      <span class="meta">An expert is read by its firing; its neurons each have their own view.</span>
+    {:else if read}
       <Swap key={`${pole}|${read === loaded?.value ? "now" : "stale"}`}>
         <div class="stack" class:stale={read !== loaded?.value}>
           {#each rows as row, r (r)}

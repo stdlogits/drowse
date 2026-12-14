@@ -34,7 +34,7 @@ import { encodeChatBackup, importChatBackup, downloadPreparedChatBackup, chatBac
 import { CONVERSATION_ACCENTS, type ConversationAccent } from "../conversationLibrary";
 import { getWorkspaceController, getComposerController, getRawBufferController, getCastController, getSystemPromptController, getInterfaceController, type ComposerDraft, type WorkspaceNavigation } from "../workspaceController";
 import { serializeExpression } from "../expression";
-import { UNIT_ABLATE_ALPHA, UNIT_PUSH_ALPHA, unitTermProblem } from "../unitTerms";
+import { UNIT_ABLATE_ALPHA, UNIT_PUSH_ALPHA, canPush, unitKindOf, unitTermProblem } from "../unitTerms";
 import { fitGeometry } from "../manifolds/fitKind";
 import { setTheme, theme } from "../theme";
 import type { Choice } from "@stdlogits/ledger";
@@ -391,7 +391,7 @@ export function createWorkspaceTools(): AppTool[] {
       return result({ expression: currentSteeringExpression(), rack_replaced: true, as_chips: steerRack.readOnlyRecipe === null, read_only_note: steerRack.recipeNote?.text ?? null });
     }, { surfaces: ["RecipeBar", "TermEditor"], services: ["sessions.validateSteering"] }),
     tool("drowse_edit_steer_rack", "Edit a visible steering card", "Add, update, remove, or clear visible steering cards after validating the resulting expression. Flat cards share subspace_along; curved cards have individual along/onto; lens/SAE atoms have alpha. Custom expressions require set_steering instead of implicit replacement.", objectSchema({
-      action: choice(["upsert", "remove", "clear", "strength"], "Card mutation or shared flat strength."), selector: string("Exact namespace/name, jlens/word (toward saying it), slens/word (toward having read it), sae/feature_id, or a unit (neuron/L8n344, head/L20h17); pass geometry variant separately.", 256),
+      action: choice(["upsert", "remove", "clear", "strength"], "Card mutation or shared flat strength."), selector: string("Exact namespace/name, jlens/word (toward saying it), slens/word (toward having read it), sae/feature_id, or a unit (neuron/L8n344, head/L20h17, attn/L3a165, expert/L5e12); pass geometry variant separately.", 256),
       variant: string("Geometry variant such as raw, sae-release, role-name, from-model.", 256), label: nullable(string("Target node label; null uses coordinates.", 256)), coords: { type: "array", items: number("Authoring coordinate."), minItems: 1, maxItems: 64 },
       subspace_along: number("Shared slide coefficient for EVERY flat card; 0 disables their push."), along: number("Curved card slide coefficient."), onto: number("Curved residual collapse; zero leaves it unchanged.", 0, 1), alpha: number("Lens/SAE atom or unit coefficient. Values are model dependent; start modestly. A unit ablation runs at 1 (the unit held at its neutral mean) and refuses a negative alpha."),
       enabled: boolean("Include this card in the expression."), ablate: boolean("Mean-ablate a flat concept or atom instead of pushing."), trigger: choice(["BOTH", "BEFORE", "AFTER", "THINKING", "RESPONSE"], "Trigger phase: BOTH (default) steers the prompt and every generated token, BEFORE only the prompt prefill, AFTER the reply after thinking, THINKING only thinking tokens, RESPONSE every generated token. It replaces a counted window and keeps a probe gate; set_steering writes @first:N, @after:N and @when: gates."),
@@ -468,8 +468,10 @@ async function editRack(input: Record<string, unknown>, context: ToolContext) {
     } else {
       const entry: SteerEntry = entries.get(selector) ?? (() => {
         if (selector.startsWith("jlens/") || selector.startsWith("slens/") || selector.startsWith("sae/")) return { mode: selector.startsWith("jlens/") ? "jlens" : selector.startsWith("slens/") ? "slens" : "sae", alpha: 0.3, ablate: false, enabled: true, trigger: "BOTH" };
-        // A new unit: a neuron pushed, a head (which has no push) ablated, each at its own strength.
-        if (selector.startsWith("neuron/") || selector.startsWith("head/")) return { mode: "unit", alpha: selector.startsWith("head/") ? UNIT_ABLATE_ALPHA : UNIT_PUSH_ALPHA, ablate: selector.startsWith("head/"), enabled: true, trigger: "BOTH" };
+        // A new unit: a neuron or attention neuron pushed, a head or expert (which have no push)
+        // ablated, each at its own strength. A query neuron is refused by the one rule below.
+        const unitKind = unitKindOf(selector);
+        if (unitKind !== null) return { mode: "unit", alpha: canPush(unitKind) ? UNIT_PUSH_ALPHA : UNIT_ABLATE_ALPHA, ablate: !canPush(unitKind), enabled: true, trigger: "BOTH" };
         else {
           const info = steerRack.catalog.find(row => `${row.namespace}/${row.name}` === selector);
           if (!info) throw new ToolError("NOT_FOUND", "Choose an exact namespace/name from the control catalog.");

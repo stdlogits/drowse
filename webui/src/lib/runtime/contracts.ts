@@ -6,7 +6,6 @@ import type {
   CreateTemplateRequest,
   FilterMatchesJSON,
   FitManifoldRequest,
-  HeadReadJSON,
   GenerateManifoldRequest,
   InstallManifoldRequest,
   InstrumentFamily,
@@ -18,7 +17,7 @@ import type {
   ManifoldListResponse,
   MeasurementsEnvelopeJSON,
   MergeManifoldRequest,
-  NeuronReadJSON,
+  UnitReadJSON,
   NodeDiffJSON,
   PairwiseCompareResponse,
   PreparationOp,
@@ -618,10 +617,12 @@ export interface RuntimeInstrumentsService {
    * Unit reads (optional: a runtime without them omits these members, and
    * `unitReadsAvailable` hides the unit views). `unitRead` is one unit from
    * its weights: per neuron pole its writes and what it fires on, per head
-   * its copies, suppressions and inputs, each through the depth rule's S/R
-   * pair, with firing statistics and the catalog label.
+   * its copies, suppressions and inputs, per attention neuron pole its write
+   * and value row (and its gate), per query neuron pole its key and query
+   * rows, each through the depth rule's S/R pair, with firing statistics and
+   * the catalog label; an expert's firing and label.
    */
-  unitRead?(unit: string, options?: { k?: number; hideHubs?: boolean }, id?: string): Promise<NeuronReadJSON | HeadReadJSON>;
+  unitRead?(unit: string, options?: { k?: number; hideHubs?: boolean }, id?: string): Promise<UnitReadJSON>;
   /** Neuron poles that write (`by: "writes"`) or fire on (`"fires"`) a token. */
   unitTop?(token: string, options?: { by?: "writes" | "fires"; layers?: string; k?: number }, id?: string): Promise<UnitTopJSON>;
   /** A direction (a selector, or a vector at a layer) split over each layer's neuron writes. */

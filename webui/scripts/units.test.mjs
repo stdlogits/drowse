@@ -157,6 +157,13 @@ try {
   assert.equal(parseUnit("stars"), null);
   assert.equal(unitTitle("neuron/L31n4410"), "L31 n4410");
   assert.equal(unitTitle("head/L28h12"), "L28 h12");
+  // The kinds beyond neurons and heads, by neuron-lens.com's letters.
+  assert.deepEqual(parseUnit("attn/L3a165"), { kind: "attn", layer: 3, index: 165, id: "attn/L3a165" });
+  assert.equal(parseUnit("L7 q440").id, "query/L7q440");
+  assert.equal(parseUnit("expert/L5E12").id, "expert/L5e12");
+  assert.equal(parseUnit("expert/L5n12"), null, "an expert reference names an expert");
+  assert.equal(unitTitle("attn/L3a165"), "L3 a165");
+  assert.equal(parseQuery("attn/L3").mode, "id", "a reference being typed searches by ID");
 
   // Lenses: the depth's family first, the other faded; an absent primary yields.
   assert.equal(lensText({ lens: "R:out", family: "R" }), "R · out");
@@ -336,6 +343,12 @@ try {
   assert.match(unitTermProblem("neuron/L031n4", { ablate: true, alpha: 1 }), /names no unit/);
   assert.match(unitTermProblem("neuron/L3n4", { ablate: "yes", alpha: 1 }), /ablate/);
   assert.match(unitTermProblem("neuron/L3n4", { ablate: true, alpha: Infinity }), /finite/);
+  // An attention neuron pushes like a neuron; an expert only ablates; a query neuron is only read.
+  assert.equal(unitTermProblem("attn/L3a165", { ablate: false, alpha: -3 }), null);
+  assert.equal(unitTermProblem("expert/L5e12", { ablate: true, alpha: 1 }), null);
+  assert.match(unitTermProblem("expert/L5e12", { ablate: false, alpha: 1 }), /no push/);
+  assert.match(unitTermProblem("query/L7q440", { ablate: true, alpha: 1 }), /recurrence/);
+  assert.match(unitTermProblem("attn/L3n165", { ablate: true, alpha: 1 }), /names no unit/);
 
   // Probes: a unit attaches by its reference and lists in the rack.
   const probes = await server.ssrLoadModule("/src/lib/stores/probes.svelte.ts");

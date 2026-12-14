@@ -41,7 +41,8 @@
   import { fitGeometry } from "../../lib/manifolds/fitKind";
   import { manifoldSelectorOptions, selectedManifoldOption } from "../../lib/manifolds/selectors";
   import { pushConcept, pushFeature, pushLensToken, pushPosition, pushUnit, silenceUnit } from "../../lib/steerActions";
-  import { labelText, parseQuery, signedValue, unitTitle, type UnitRef } from "../../lib/units";
+  import { labelText, parseQuery, signedValue, unitTitle, type UnitKind, type UnitRef } from "../../lib/units";
+  import { UNIT_NOUNS, canPush, isTapped } from "../../lib/unitTerms";
   import { UnitLabels } from "../../drawers/token/labels.svelte";
   import type { UnitLabelJSON, Variant } from "../../lib/types";
 
@@ -99,14 +100,15 @@
     if (name !== null) onpicked();
   }
 
-  // ---------- a neuron or a head
-  interface UnitPick { id: string; kind: "neuron" | "head"; pole: "+" | "-"; label: string | null; value: string | null }
+  // ---------- a unit: a neuron or a head by search or activity, any kind by its ID
+  interface UnitPick { id: string; kind: UnitKind; pole: "+" | "-"; label: string | null; value: string | null }
   const uq = $derived(kind === "unit" ? parseQuery(settled) : null);
   const architecture = $derived(sessionState.info?.architecture ?? null);
-  /** Whether the model has the unit (when the runtime describes its shape). */
+  /** Whether the model has the unit (when the runtime describes its shape; the engine checks the
+   *  other kinds' indices). */
   function exists(ref: UnitRef): boolean {
     if (!architecture) return true;
-    const per = ref.kind === "neuron" ? architecture.neurons_per_layer : architecture.heads_per_layer;
+    const per = ref.kind === "neuron" ? architecture.neurons_per_layer : ref.kind === "head" ? architecture.heads_per_layer : null;
     return ref.layer < architecture.layers && (per === null || ref.index < per);
   }
   const reply = $derived(uq?.mode === "active" && unitActivityAvailable() ? latestReply() : null);
@@ -266,10 +268,10 @@
       if (group && group.nodes[0] !== undefined) pickNode(group, group.nodes[0]);
     } else if (kind === "unit") {
       const ref = parseQuery(text);
-      if (ref.mode === "id" && ref.ref && exists(ref.ref)) picked(ref.ref.kind === "neuron" ? pushUnit(ref.ref.id) : silenceUnit(ref.ref.id));
+      if (ref.mode === "id" && ref.ref && exists(ref.ref)) picked(canPush(ref.ref.kind) ? pushUnit(ref.ref.id) : silenceUnit(ref.ref.id));
       else if (ref.mode !== "id" && unitPicks[0]) {
         const first = unitPicks[0];
-        picked(first.kind === "neuron" ? pushUnit(first.id, first.pole) : silenceUnit(first.id));
+        picked(canPush(first.kind) ? pushUnit(first.id, first.pole) : silenceUnit(first.id));
       }
     }
   }
@@ -305,13 +307,15 @@
           {#each unitPicks as u (u.id)}
             <div class="pick" role="listitem">
               <span class="pid">{unitTitle(u.id)}</span>
-              <span class="plabel">{u.label ?? (u.kind === "head" ? "attention head" : "MLP neuron")}</span>
+              <span class="plabel">{u.label ?? UNIT_NOUNS[u.kind]}</span>
               {#if u.value !== null}<span class="pval">{u.value}</span>{/if}
               <span class="acts">
-                {#if u.kind === "neuron"}
+                {#if canPush(u.kind)}
                   <button type="button" class="dw-text" onclick={() => picked(pushUnit(u.id, u.pole))}>Push{u.pole === "-" ? " −" : ""}</button>
                 {/if}
-                <button type="button" class="dw-text" onclick={() => picked(silenceUnit(u.id))}>Silence</button>
+                {#if isTapped(u.kind)}
+                  <button type="button" class="dw-text" onclick={() => picked(silenceUnit(u.id))}>Silence</button>
+                {/if}
               </span>
             </div>
           {/each}

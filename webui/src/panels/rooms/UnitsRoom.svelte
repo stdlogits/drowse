@@ -39,24 +39,28 @@
   import { steerRack } from "../../lib/stores/steering.svelte";
   import { pushUnit, silenceUnit } from "../../lib/steerActions";
   import { formatUnitTerm } from "../../lib/expression";
-  import type { UnitTerm } from "../../lib/unitTerms";
+  import { canPush, isPoled, isTapped, type UnitTerm } from "../../lib/unitTerms";
   import {
     decileCuts,
     decodeFloat16,
     FIRES_AT,
     labelText,
     lensText,
+    isPoledRead,
     orderedHalves,
     parseQuery,
     parseUnit,
     peakIndex,
     peakPole,
     poleOf,
+    primaryPlace,
+    readLabel,
     scaleText,
     signedValue as signed,
     strongestColumns,
     unitTitle,
     type AtlasBar,
+    type UnitKind,
   } from "../../lib/units";
   import type { ActivityPeak, UnitActivityJSON, UnitLabelJSON } from "../../lib/types";
 
@@ -191,7 +195,7 @@
 
   // ---------- the rows
   /** A unit as a row; ``pole`` is the side the row is about (a peak's sign, a writer's pole). */
-  interface Row { id: string; layer: number; kind: Kind; value: number | null; label: string | null; pole: "+" | "-" }
+  interface Row { id: string; layer: number; kind: UnitKind; value: number | null; label: string | null; pole: "+" | "-" }
   const labelOf = (id: string, pole: "+" | "-", label?: UnitLabelJSON | null) => labelText(label) ?? unitLabelFor(id, pole);
   const activeRows = $derived<Row[]>([...peaks].sort((a, b) => Math.abs(b.peak) - Math.abs(a.peak)).map(t => {
     const pole = t.kind === "neuron" && t.peak < 0 ? "-" : "+";
@@ -249,7 +253,7 @@
     if (row.id !== selected) picks += 1;
     sel = row.id;
     layer = row.layer;
-    kind = row.kind;
+    if (row.kind === "neuron" || row.kind === "head") kind = row.kind;
     if (phone.current) {
       void tick().then(() => detail?.scrollIntoView({
         block: "start",
@@ -266,7 +270,7 @@
   // A search by ID chooses its unit, as choosing its row does.
   $effect(() => {
     const ref = q.mode === "id" ? q.ref : null;
-    if (ref) untrack(() => { if (ref.id !== selected) picks += 1; sel = ref.id; layer = ref.layer; kind = ref.kind; });
+    if (ref) untrack(() => { if (ref.id !== selected) picks += 1; sel = ref.id; layer = ref.layer; if (ref.kind === "neuron" || ref.kind === "head") kind = ref.kind; });
   });
   const atLayer = $derived(layer ?? selRef?.layer ?? 0);
 
@@ -344,17 +348,17 @@
    *  word, the side that writes it. Its writes, label and link all come from that side. */
   const selRow = $derived(selected ? rows.find(r => r.id === selected) ?? null : null);
   const selPole = $derived.by((): "+" | "-" => {
-    if (selRef?.kind !== "neuron") return "+";
+    if (!selRef || !isPoled(selRef.kind)) return "+";
     if (word && q.mode !== "id" && selRow) return selRow.pole;
     if (trace && peakAt >= 0) return peakPole(trace);
     return selRow?.pole ?? "+";
   });
-  const selSide = $derived(selRead?.kind === "neuron" ? poleOf(selRead, selPole) : null);
-  const selLabel = $derived(selRead ? labelText(selRead.kind === "neuron" ? selSide?.label : selRead.label) : selected ? unitLabelFor(selected, selPole) : null);
-  const selLink = $derived(selRead ? (selRead.kind === "neuron" ? selSide?.label?.url ?? (selRead.catalog.bound ? selRead.catalog.url : null) : selRead.label?.url ?? null) : null);
+  const selSide = $derived(selRead && isPoledRead(selRead) ? poleOf(selRead, selPole) : null);
+  const selLabel = $derived(selRead ? labelText(readLabel(selRead, selPole)) : selected ? unitLabelFor(selected, selPole) : null);
+  const selLink = $derived(selRead ? (isPoledRead(selRead) ? selSide?.label?.url ?? (selRead.catalog.bound ? selRead.catalog.url : null) : selRead.label?.url ?? null) : null);
   const writes = $derived.by(() => {
     if (!selRead) return null;
-    const place = selRead.kind === "neuron" ? selSide?.writes : selRead.copies;
+    const place = primaryPlace(selRead, selPole);
     if (!place) return null;
     const { primary } = orderedHalves(place);
     return { lens: lensText(primary), family: primary.family, absent: primary.absent, tokens: primary.tokens };
@@ -362,14 +366,14 @@
   const isHit = (t: string) => word !== null && t.trim().toLowerCase() === word.shown.trim().toLowerCase();
   const selFact = $derived.by((): { b: string; pre: string; post: string } | null => {
     if (!selRead) return null;
-    if (selRead.kind === "head") {
+    if (selRead.kind === "head" || selRead.kind === "expert") {
       const v = selRead.firing.scale?.top;
       const post = selRead.firing.scale?.source === "neutral" ? " on the neutral text" : "";
-      return typeof v === "number" ? { pre: "typical write ", b: formatValue(v), post } : null;
+      return typeof v === "number" ? { pre: selRead.kind === "head" ? "typical write " : "typical output ", b: formatValue(v), post } : null;
     }
     const rate = selSide?.firing.rate;
     if (typeof rate === "number") return { pre: "fires on ", b: `${(rate * 100).toFixed(rate >= 0.1 ? 0 : 1)}%`, post: " of tokens" };
-    return { pre: "write norm ", b: formatValue(selRead.scalars.w_norm), post: "" };
+    return selRead.kind === "query" ? null : { pre: "write norm ", b: formatValue(selRead.scalars.w_norm), post: "" };
   });
   const tint = $derived(selRef && nLayers > 1 ? depthTint(selRef.layer / (nLayers - 1)) : null);
 
@@ -377,9 +381,11 @@
   const selTerm = $derived(selected ? unitTerm(selected) : null);
   const selEntry = $derived(selected ? steerRack.entries.get(selected) : undefined);
   const selExpression = $derived(selected && selTerm && selEntry?.mode === "unit" ? formatUnitTerm(selected, selEntry) : null);
-  const selActions = $derived<{ term: UnitTerm; label: string }[]>(selRef?.kind === "head"
-    ? [{ term: "silence", label: "Silence" }]
-    : [{ term: "plus", label: "Push +" }, { term: "minus", label: "Push −" }, { term: "silence", label: "Silence" }]);
+  const selActions = $derived<{ term: UnitTerm; label: string }[]>(!selRef || !isTapped(selRef.kind)
+    ? []
+    : canPush(selRef.kind)
+      ? [{ term: "plus", label: "Push +" }, { term: "minus", label: "Push −" }, { term: "silence", label: "Silence" }]
+      : [{ term: "silence", label: "Silence" }]);
   function act(term: UnitTerm): void {
     if (!selected) return;
     if (term === "silence") silenceUnit(selected);

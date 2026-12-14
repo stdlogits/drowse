@@ -54,8 +54,7 @@ import type {
   TemplateSummary,
   TranscriptLoadResponseJSON,
   UnitActivityJSON,
-  HeadReadJSON,
-  NeuronReadJSON,
+  UnitReadJSON,
   UnitCatalogJSON,
   UnitFindJSON,
   UnitLabelsJSON,
@@ -860,13 +859,14 @@ export const apiInstruments = {
     );
   },
 
-  /** One unit from its weights (the unit view): ``neuron/L8n344`` or
-   *  ``head/L20h17``; ``hideHubs`` ranks by the layer-contrastive z. */
+  /** One unit from its weights (the unit view): ``neuron/L8n344``,
+   *  ``head/L20h17``, ``attn/L3a165``, ``query/L7q440`` or ``expert/L5e12``;
+   *  ``hideHubs`` ranks by the layer-contrastive z. */
   unitRead(
     unit: string,
     options: { k?: number; hideHubs?: boolean } = {},
     id: string = SESSION,
-  ): Promise<NeuronReadJSON | HeadReadJSON> {
+  ): Promise<UnitReadJSON> {
     const params = new URLSearchParams({ unit });
     if (options.k !== undefined) params.set("k", String(options.k));
     if (options.hideHubs) params.set("hide_hubs", "true");

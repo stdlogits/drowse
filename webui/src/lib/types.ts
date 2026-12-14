@@ -18,16 +18,21 @@
 export * from "./types.gen";
 
 import type {
+  AttnReadJSON,
   CastMemberJSON,
+  ExpertReadJSON,
   GeometryProbeInfo,
   GeometryLiveState,
+  HeadReadJSON,
   LensAggregateTokenJSON,
   LensLiveState,
   LensProbeInfo,
   LensReadoutLayerJSON,
   LoomNodeJSON,
   MeasurementsEnvelopeJSON,
+  NeuronReadJSON,
   ProbeReadingJSON,
+  QueryReadJSON,
   SaeFeatureJSON,
   SaeLiveState,
   SaeProbeInfo,
@@ -435,6 +440,9 @@ export interface ExtractRequest {
  *  read-side collection under ``/probes`` (the pre-4.0 split of vector vs
  *  manifold probes collapsed onto one route). */
 export type ProbeInfo = GeometryProbeInfo | LensProbeInfo | SaeProbeInfo | UnitsProbeInfo;
+
+/** One unit read from its weights (``units/read``), by its ``kind``. */
+export type UnitReadJSON = NeuronReadJSON | HeadReadJSON | AttnReadJSON | QueryReadJSON | ExpertReadJSON;
 
 /** Body for ``POST /drowse/v1/sessions/{id}/probes`` — attach any probe
  *  shape by selector (the same ``[ns/]name[:variant]`` the ``%`` steering

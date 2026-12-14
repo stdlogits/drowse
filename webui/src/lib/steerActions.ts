@@ -24,21 +24,21 @@ import {
 import type { LensNamespace } from "./stores/instruments.svelte";
 import type { Variant } from "./types";
 import { parseUnit } from "./units";
-import { UNIT_ABLATE_ALPHA, UNIT_PUSH_ALPHA } from "./unitTerms";
+import { UNIT_ABLATE_ALPHA, UNIT_PUSH_ALPHA, canPush, isTapped } from "./unitTerms";
 
 /** Open a racked term's chip for its strength, keeping the selection the Inspector shows. */
 export function openTerm(name: string): void {
   openTermEditor(name);
 }
 
-/** Push a neuron along its write, on ``pole`` (``-``: its − pole, a negative strength). A neuron
- *  already pushed keeps its strength and takes the pole; one silenced is pushed at the default.
- *  Behind a running reply the choice is made when the queued edit lands, against the rack as the
- *  edits before it left it, so the last click wins. A head has no push: nothing changes and the
- *  answer is null. Else the answer is the rack key. */
+/** Push a neuron or an attention neuron along its write, on ``pole`` (``-``: its − pole, a negative
+ *  strength). One already pushed keeps its strength and takes the pole; one silenced is pushed at
+ *  the default. Behind a running reply the choice is made when the queued edit lands, against the
+ *  rack as the edits before it left it, so the last click wins. A head, an expert or a query neuron
+ *  has no push: nothing changes and the answer is null. Else the answer is the rack key. */
 export function pushUnit(id: string, pole: "+" | "-" = "+"): string | null {
   const ref = parseUnit(id);
-  if (ref?.kind !== "neuron") return null;
+  if (!ref || !canPush(ref.kind)) return null;
   const name = setUnitTerm(ref.id, (held) => {
     const strength = held !== null && !held.ablate && held.alpha !== 0 ? Math.abs(held.alpha) : UNIT_PUSH_ALPHA;
     return { ablate: false, alpha: pole === "-" ? -strength : strength };
@@ -47,11 +47,12 @@ export function pushUnit(id: string, pole: "+" | "-" = "+"): string | null {
   return name;
 }
 
-/** Silence a neuron or a head: hold it at its neutral mean (exact mean-ablation). One already
- *  silenced keeps its strength (decided when the edit lands, as for a push). */
+/** Silence a unit: hold it at its neutral mean (exact mean-ablation). One already silenced keeps
+ *  its strength (decided when the edit lands, as for a push). A query neuron is not tapped: the
+ *  answer is null. */
 export function silenceUnit(id: string): string | null {
   const ref = parseUnit(id);
-  if (!ref) return null;
+  if (!ref || !isTapped(ref.kind)) return null;
   const name = setUnitTerm(ref.id, (held) => (held?.ablate ? held : { ablate: true, alpha: UNIT_ABLATE_ALPHA }));
   if (name !== null) openTerm(name);
   return name;

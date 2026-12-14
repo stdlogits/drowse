@@ -35,6 +35,7 @@
   import { openTermEditor, select } from "../../lib/stores/selection.svelte";
   import { setUnitOperation, unitTermLabel, unitsAvailable } from "../../lib/stores/units.svelte";
   import { UnitLabels } from "../../drawers/token/labels.svelte";
+  import { isPoled, unitKindOf } from "../../lib/unitTerms";
   import { formatTerm } from "../../lib/expression";
   import { layerClause, layerRunsText, layerTint, peakLayer } from "../../lib/steering/layers";
   import { placeOf } from "../../lib/steering/termLayers.svelte";
@@ -82,9 +83,9 @@
   });
   const unitLabel = $derived.by(() => {
     if (entry.mode !== "unit") return null;
-    const head = name.startsWith("head/");
-    const pole = head || entry.ablate || entry.alpha >= 0 ? "+" : "-";
-    return catalogLabels.label(name, head ? "head" : "neuron", pole)?.text ?? unitTermLabel(name, entry);
+    const unitKind = unitKindOf(name) ?? "neuron";
+    const pole = !isPoled(unitKind) || entry.ablate || entry.alpha >= 0 ? "+" : "-";
+    return catalogLabels.label(name, unitKind, pole)?.text ?? unitTermLabel(name, entry);
   });
 
   const facts = $derived.by(() => {

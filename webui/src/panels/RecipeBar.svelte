@@ -28,6 +28,7 @@
   import { rackEditQueued } from "../lib/stores/pending.svelte";
   import { steerPicker } from "../lib/stores/workbench.svelte";
   import { UnitLabels } from "../drawers/token/labels.svelte";
+  import { isPoled, unitKindOf } from "../lib/unitTerms";
   import { depthSpan, layerRunsText } from "../lib/steering/layers";
   import { placeOf } from "../lib/steering/termLayers.svelte";
   import { chipStrength, termSource, termTitle, triggerWord, unitLayer, wrapPieces } from "../lib/steering/terms";
@@ -45,9 +46,9 @@
   });
   function unitChipLabel(name: string, entry: SteerEntry): string | null {
     if (entry.mode !== "unit") return null;
-    const head = name.startsWith("head/");
-    const pole = head || entry.ablate || entry.alpha >= 0 ? "+" : "-";
-    return unitLabels.label(name, head ? "head" : "neuron", pole)?.text ?? unitTermLabel(name, entry);
+    const unitKind = unitKindOf(name) ?? "neuron";
+    const pole = !isPoled(unitKind) || entry.ablate || entry.alpha >= 0 ? "+" : "-";
+    return unitLabels.label(name, unitKind, pole)?.text ?? unitTermLabel(name, entry);
   }
 
   const model = $derived(sessionState.info?.model_id);

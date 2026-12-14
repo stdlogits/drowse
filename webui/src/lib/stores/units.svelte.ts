@@ -13,9 +13,8 @@ import { runtimeClient } from "../runtime/client";
 import { unitReadsAvailable } from "../runtime/contracts";
 import { userFacingError } from "../runtime/userFacingError";
 import type {
-  HeadReadJSON,
-  NeuronReadJSON,
   TokenScore,
+  UnitReadJSON,
   UnitActivityJSON,
   UnitCatalogJSON,
   UnitTopJSON,
@@ -25,10 +24,10 @@ import { sessionState } from "./session.svelte";
 import { attachProbe, detachProbe, probeRack } from "./probes.svelte";
 import { patchSteerEntry, steerRack } from "./steering.svelte";
 import { pushToast } from "./toasts.svelte";
-import { labelText } from "../units";
+import { isPoledRead, labelText } from "../units";
 import { type UnitTerm, UNIT_ABLATE_ALPHA, UNIT_PUSH_ALPHA } from "../unitTerms";
 
-export type UnitRead = NeuronReadJSON | HeadReadJSON;
+export type UnitRead = UnitReadJSON;
 
 export interface Loaded<T> {
   status: "loading" | "ready" | "error";
@@ -119,7 +118,7 @@ export function requestUnitRead(id: string, hideHubs: boolean): void {
   const read = runtimeClient.instruments.unitRead;
   if (!read) return;
   load(reads, readKey(id, hideHubs), () => read(id, { k: 10, hideHubs }), (value) => {
-    if (value.kind === "head") {
+    if (!isPoledRead(value)) {
       const label = labelText(value.label);
       if (label) labels.set(labelKey(id, "+"), label);
       return;

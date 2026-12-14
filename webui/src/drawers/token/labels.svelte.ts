@@ -7,6 +7,7 @@ import { SvelteMap } from "svelte/reactivity";
 import { apiInstruments } from "../../lib/runtime/services";
 import type { UnitLabelJSON } from "../../lib/types";
 import { labelText } from "./anatomy";
+import { isPoled, type UnitKind } from "../../lib/unitTerms";
 
 const RETRY_UNBOUND_MS = 30_000;
 const MAX_PER_REQUEST = 128;
@@ -20,10 +21,11 @@ export class UnitLabels {
   #asked = new Set<string>();
   #unboundAt = -Infinity;
 
-  /** The label a row shows: a neuron's by its pole (none when the pole is unknown), a head's. */
-  label(unit: string, kind: "neuron" | "head", pole: "+" | "-" | null): { text: string; tip: string } | null {
-    if (kind === "neuron" && pole === null) return null;
-    return labelText(this.#rows.get(keyOf(unit, kind === "head" ? null : pole)), kind);
+  /** The label a row shows: a poled unit's by its pole (none when the pole is unknown), a head's or
+   *  an expert's. */
+  label(unit: string, kind: UnitKind, pole: "+" | "-" | null): { text: string; tip: string } | null {
+    if (isPoled(kind) && pole === null) return null;
+    return labelText(this.#rows.get(keyOf(unit, isPoled(kind) ? pole : null)), kind);
   }
 
   /** Ask for the units not asked yet (one request). */

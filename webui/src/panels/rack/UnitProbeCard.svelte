@@ -17,6 +17,7 @@
   import { unitLabelFor } from "../../lib/stores/units.svelte";
   import { parseProbeTarget } from "../../lib/tokens";
   import { scaleText, unitTitle } from "../../lib/units";
+  import { isPoled } from "../../lib/unitTerms";
   import InstrumentRow from "./InstrumentRow.svelte";
   import { replyTrace } from "./probeTrace";
 
@@ -50,11 +51,11 @@
     {#if trace.length > 1}
       <Trace values={trace} limit={20} scale={1} label={`${unitTitle(info.unit)} by token`} />
     {:else if reading !== null}
-      <Bar value={reading} max={1} width={140} height={4} bipolar={info.kind === "neuron"} title={`${unitTitle(info.unit)} ${readingText(reading, { signed: true })}`} />
+      <Bar value={reading} max={1} width={140} height={4} bipolar={isPoled(info.kind)} title={`${unitTitle(info.unit)} ${readingText(reading, { signed: true })}`} />
     {/if}
   {/snippet}
   {#snippet value()}
-    {#if reading !== null}<span data-tip={scaleTip}><MorphText text={readingText(reading, { signed: info.kind === "neuron" })} /></span>{:else}–{/if}
+    {#if reading !== null}<span data-tip={scaleTip}><MorphText text={readingText(reading, { signed: isPoled(info.kind) })} /></span>{:else}–{/if}
   {/snippet}
 </InstrumentRow>
 

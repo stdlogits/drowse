@@ -5,7 +5,7 @@
 import type { GateOp, ManifoldInfo, ProbeInfo, SteerEntry, SteerGate, SteerTiming, Trigger } from "../types";
 import { formatCoeff } from "../expression";
 import { parseUnit, unitTitle } from "../units";
-import { UNIT_PUSH_ALPHA, UNIT_PUSH_MAX, unitTermProblem } from "../unitTerms";
+import { UNIT_NOUNS, UNIT_PUSH_ALPHA, UNIT_PUSH_MAX, unitKindOf, unitTermProblem } from "../unitTerms";
 
 /** The When choices: the preset windows and ``TOKENS``, a counted window (``FIRST_N`` or
  *  ``AFTER_N``, its count on the term). */
@@ -145,7 +145,7 @@ export function termSource(name: string, entry: SteerEntry): string {
     case "jlens": return lensTokenId(name) === null ? "lens token, as said" : `lens token #${lensTokenId(name)}, as said`;
     case "slens": return lensTokenId(name) === null ? "lens token, as read" : `lens token #${lensTokenId(name)}, as read`;
     case "sae": return "SAE feature";
-    case "unit": return name.startsWith("head/") ? "attention head" : "MLP neuron";
+    case "unit": return UNIT_NOUNS[unitKindOf(name) ?? "neuron"];
   }
 }
 
@@ -240,7 +240,7 @@ export function wrapPieces(text: string): string[] {
  *  token, an SAE feature, a neuron. A curved term and a head cannot be both. */
 export function canRemove(name: string, entry: SteerEntry, info: ManifoldInfo | null): boolean {
   if (entry.mode === "jlens" || entry.mode === "slens" || entry.mode === "sae") return true;
-  // A unit switches both ways when the one rule lets it push (a neuron, not a head).
+  // A unit switches both ways when the one rule lets it push (a neuron or an attention neuron).
   if (entry.mode === "unit") return unitTermProblem(name, { ablate: false, alpha: UNIT_PUSH_ALPHA }) === null;
   if (entry.mode === "subspace") return info?.node_count === 1 || info?.node_count === 2;
   return false;
