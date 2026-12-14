@@ -31,6 +31,21 @@ pub enum ErrorKind {
     Merge,
     /// A host callback failed (the binding re-raises the host's own error).
     Host,
+    /// Fit or metric input the math cannot take: wrong shapes, non-finite
+    /// values, a size past a ceiling (`ValueError`).
+    Value,
+    /// A manifold spec the fit rejects (`ManifoldSpecError`, 400).
+    ManifoldSpec,
+    /// RBF nodes that are not affinely poised (`PoisednessError`, 400).
+    Poisedness,
+    /// A neutral whitener that cannot be fitted or applied (`WhitenerError`).
+    Whitener,
+    /// A cross-model alignment that cannot be fitted (`AlignmentError`, 422).
+    Alignment,
+    /// A profile operation on incompatible operands (`ProfileError`).
+    Profile,
+    /// A numerical step that failed to converge or decide (`RuntimeError`).
+    Runtime,
 }
 
 /// A typed core error: its kind, its text and, for parse errors, the

@@ -17,6 +17,7 @@
 
 pub mod bake;
 pub mod error;
+pub mod fit;
 pub mod grammar;
 pub mod ir;
 pub mod layers;

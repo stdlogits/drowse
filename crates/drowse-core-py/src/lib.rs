@@ -19,7 +19,7 @@ use drowse_core::naming::{self, UnitKind, UnitRef};
 use drowse_core::selectors::{self, Atoms, BareAtom, ManifoldEntry};
 use drowse_core::{CoreError, ErrorKind};
 use pyo3::IntoPyObjectExt;
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyString, PyTuple};
 
@@ -36,7 +36,13 @@ fn to_py_err(py: Python<'_>, error: CoreError) -> PyErr {
         ErrorKind::Selector => ("drowse.store.selectors", "SelectorError"),
         ErrorKind::AmbiguousSelector => ("drowse.store.selectors", "AmbiguousSelectorError"),
         ErrorKind::Merge => ("drowse.errors", "MergeError"),
-        ErrorKind::Host => return PyValueError::new_err(error.message),
+        ErrorKind::ManifoldSpec => ("drowse.errors", "ManifoldSpecError"),
+        ErrorKind::Poisedness => ("drowse.errors", "PoisednessError"),
+        ErrorKind::Whitener => ("drowse.errors", "WhitenerError"),
+        ErrorKind::Profile => ("drowse.errors", "ProfileError"),
+        ErrorKind::Alignment => ("drowse.geometry.procrustes", "AlignmentError"),
+        ErrorKind::Host | ErrorKind::Value => return PyValueError::new_err(error.message),
+        ErrorKind::Runtime => return PyRuntimeError::new_err(error.message),
     };
     let build = || -> PyResult<PyErr> {
         let cls = py.import(module)?.getattr(class)?;

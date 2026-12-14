@@ -95,6 +95,13 @@ fn class_name(kind: ErrorKind) -> &'static str {
         ErrorKind::AmbiguousSelector => "AmbiguousSelectorError",
         ErrorKind::Merge => "MergeError",
         ErrorKind::Host => "Error",
+        ErrorKind::Value => "ValueError",
+        ErrorKind::ManifoldSpec => "ManifoldSpecError",
+        ErrorKind::Poisedness => "PoisednessError",
+        ErrorKind::Whitener => "WhitenerError",
+        ErrorKind::Alignment => "AlignmentError",
+        ErrorKind::Profile => "ProfileError",
+        ErrorKind::Runtime => "RuntimeError",
     }
 }
 
@@ -108,6 +115,13 @@ fn kind_name(kind: ErrorKind) -> &'static str {
         ErrorKind::AmbiguousSelector => "ambiguous_selector",
         ErrorKind::Merge => "merge",
         ErrorKind::Host => "host",
+        ErrorKind::Value => "value",
+        ErrorKind::ManifoldSpec => "manifold_spec",
+        ErrorKind::Poisedness => "poisedness",
+        ErrorKind::Whitener => "whitener",
+        ErrorKind::Alignment => "alignment",
+        ErrorKind::Profile => "profile",
+        ErrorKind::Runtime => "runtime",
     }
 }
 

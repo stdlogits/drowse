@@ -25,6 +25,9 @@ serde_json = "1"
 wasm-bindgen = "=0.2.130"
 js-sys = "0.3"
 serde-wasm-bindgen = "0.6"
+# The fit math's transcendentals (crates/drowse-core/src/fit/math.rs): one
+# pure-Rust implementation on every target, without per-architecture paths.
+libm = { version = "0.2.16", default-features = false }
 
 [profile.release]
 lto = true
