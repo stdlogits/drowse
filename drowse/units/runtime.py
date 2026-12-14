@@ -33,7 +33,7 @@ from drowse.base.exclusive import ExclusiveGuard
 from drowse.errors import DrowseError
 from drowse.model.blocks import BlockSpec, ModelSpec, model_spec
 from drowse.model.units import UnitIndexError, neuron_write
-from drowse.naming import HeadRef, NeuronRef, UnitRef, parse_unit_ref
+from drowse.naming import UNIT_NAMESPACES, HeadRef, NeuronRef, UnitRef, parse_unit_ref
 from drowse.units.catalog import UnitCatalog, UnitCatalogError
 from drowse.units.stats import UnitScales, UnitStats
 
@@ -168,8 +168,13 @@ class UnitsRuntime:
         block = self.block(ref.layer)
         if isinstance(ref, NeuronRef):
             count, kind = block.d_ff, "neuron"
-        else:
+        elif isinstance(ref, HeadRef):
             count, kind = block.n_heads, "head"
+        else:
+            raise UnitsUnavailableError(
+                f"{ref.qualified}: block {ref.layer} has no {ref.namespace}/ units "
+                "(a dense block has neurons and heads)"
+            )
         if not 0 <= ref.index < count:
             raise UnitIndexError(
                 f"{kind} {ref.index} is outside block {ref.layer} "
@@ -216,10 +221,11 @@ class UnitsRuntime:
 
 
 def unit_ref(selector: str) -> UnitRef | None:
-    """``selector``'s unit reference when it names one (``neuron/…`` /
-    ``head/…``), else ``None``; a malformed unit name raises (400)."""
+    """``selector``'s unit reference when it names one (a unit namespace:
+    :data:`~drowse.naming.UNIT_NAMESPACES`), else ``None``; a malformed unit
+    name raises (400)."""
     namespace, sep, name = selector.partition("/")
-    if not sep or namespace not in (NeuronRef.namespace, HeadRef.namespace):
+    if not sep or namespace not in UNIT_NAMESPACES:
         return None
     return parse_unit_ref(namespace, name)
 

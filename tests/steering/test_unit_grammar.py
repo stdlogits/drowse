@@ -1,4 +1,5 @@
-"""Unit atoms in the grammar: ``neuron/…`` pushes, ``!neuron/…``/``!head/…`` ablations, unit probes."""
+"""Unit atoms in the grammar: ``neuron/…`` and ``attn/…`` pushes, ``!<unit>``
+ablations of every kind, unit probes."""
 
 from __future__ import annotations
 
@@ -7,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from drowse.naming import HeadRef, NeuronRef
+from drowse.naming import AttnNeuronRef, ExpertRef, HeadRef, NeuronRef, QueryNeuronRef
 from drowse.steering.grammar import (
     AblationTerm,
     SteeringExprError,
@@ -32,12 +33,21 @@ def test_a_neuron_push_is_a_plain_term_under_its_canonical_key() -> None:
     ("!head/l20H17", HeadRef(20, 17), 1.0),
     ("0.5 !head/L20h17", HeadRef(20, 17), 0.5),
     ("-!neuron/L1n2", NeuronRef(1, 2), -1.0),
+    ("!attn/L3A165", AttnNeuronRef(3, 165), 1.0),
+    ("0.5 !query/l7q440", QueryNeuronRef(7, 440), 0.5),
+    ("!expert/L5e12", ExpertRef(5, 12), 1.0),
 ])
 def test_unit_ablation_is_its_own_term(text: str, unit: Any, coeff: float) -> None:
     (key, term), = parse_expr(text).alphas.items()
     assert key == f"!{unit.qualified}"
     assert term == UnitAblationTerm(unit=unit, coeff=coeff, trigger=Trigger.BOTH)
     assert not isinstance(term, AblationTerm)
+
+
+def test_an_attention_neuron_push_is_a_plain_term_under_its_canonical_key() -> None:
+    steering = parse_expr("0.2 attn/l3A165")
+    assert dict(steering.alphas) == {"attn/L3a165": 0.2}
+    assert format_expr(steering) == "0.2 attn/L3a165"
 
 
 def test_repeated_unit_ablations_merge_and_conflicting_triggers_raise() -> None:
@@ -59,6 +69,8 @@ def test_repeated_unit_ablations_merge_and_conflicting_triggers_raise() -> None:
     "x@when:head/L20h17<=-0.5",
     "0.2 neuron/L8n344@response&when:head/L2h1>0",
     "!neuron/L8n344@when:neuron/L8n344>1",
+    "0.2 attn/L3a165@when:query/L7q440>1",
+    "!expert/L5e12@response&when:attn/L3a165<0",
 ])
 def test_unit_expressions_round_trip(text: str) -> None:
     steering = parse_expr(text)
@@ -72,6 +84,14 @@ def test_unit_probes_are_canonical_probe_names() -> None:
     (entry,) = parse_expr("x@when:head/L20H17<0").alphas.values()
     assert isinstance(entry, tuple) and entry[1].gate is not None
     assert entry[1].gate.probe == "head/L20h17"
+    for text, probe in [
+        ("x@when:attn/l3a165 > 2", "attn/L3a165"),
+        ("x@when:query/L7Q440 > 2", "query/L7q440"),
+        ("x@when:expert/L5e12 > 2", "expert/L5e12"),
+    ]:
+        (entry,) = parse_expr(text).alphas.values()
+        assert isinstance(entry, tuple) and entry[1].gate is not None
+        assert entry[1].gate.probe == probe
 
 
 def test_referenced_selectors_carry_canonical_unit_names() -> None:
@@ -83,8 +103,13 @@ def test_referenced_selectors_carry_canonical_unit_names() -> None:
 @pytest.mark.parametrize("text,fragment,col", [
     ("0.5 head/L20h17", "a head has no single write direction; silence it with !head/L20h17", 4),
     ("head/L3h1@response", "silence it with !head/L3h1", 0),
-    ("0.2 neuron/L8h344", "not a neuron reference", 11),
-    ("!head/L3n1", "not a head reference", 6),
+    ("0.5 expert/L5e12", "an expert has no single write direction; silence it with !expert/L5e12", 4),
+    ("0.5 query/L7q440", "writes its layer's recurrent state, not the residual", 4),
+    ("0.2 neuron/L8h344", "not a well-formed neuron/ name", 11),
+    ("!head/L3n1", "not a well-formed head/ name", 6),
+    ("!attn/L3q1", "not a well-formed attn/ name", 6),
+    ("attn/L1a2~honest", "does not compose", 9),
+    ("!query/L7q440{7}", "take no layer clause", 13),
     ("0.2 neuron/8", "'neuron/' takes a unit", 11),
     ("neuron/#3", "'neuron/' takes a unit", 7),
     ("neuron/L8n344.x", "takes no '.'", 13),
@@ -94,7 +119,7 @@ def test_referenced_selectors_carry_canonical_unit_names() -> None:
     ("neuron/L1n2%x", "does not compose", 11),
     ("0.2 neuron/L8n344{8}", "take no layer clause", 17),
     ("!head/L3h1{3}", "take no layer clause", 10),
-    ("x@when:neuron/L8x3>0", "not a neuron reference", 14),
+    ("x@when:neuron/L8x3>0", "not a well-formed neuron/ name", 14),
     ("x@when:head/L8h3.y>0", "takes no '.'", 16),
     ("0.5 honest@when:neuron/L8n344~x > 0.5", "takes no channel suffix ('~')", 29),
     ("x@when:head/L3h1~foo > 0.5", "takes no channel suffix ('~')", 16),

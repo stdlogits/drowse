@@ -112,7 +112,7 @@ public facade.
 
 | Layer | Package | Owns |
 |---|---|---|
-| 0 | `errors.py`, `naming.py`, `events.py` | the error family; canonical names, `RESERVED_NAMESPACES` (`jlens`, `slens`, `sae`, `neuron`, `head`), unit references (`L8n344` / `L20h17`); the synchronous `EventBus` |
+| 0 | `errors.py`, `naming.py`, `events.py` | the error family; canonical names, `RESERVED_NAMESPACES` (`jlens`, `slens`, `sae` and the unit namespaces `neuron`, `head`, `attn`, `query`, `expert`), unit references (`L8n344`, `L20h17`, `L3a165`, `L7q440`, `L5e12`); the synchronous `EventBus` |
 | 1 | `base/` | torch-free primitives: paths and `$DROWSE_HOME`, atomic writes and artifact locks, shards, staging, Hub access, `SourceFamily`, `ExclusiveGuard`, LRU |
 | 2 | `geometry/` | pure tensor math: frames, domains, RBF, the kernel, whitener, topology, fold/`Profile`, transfer |
 | 3 | `model/` | loading, fingerprints, layer discovery, logits path, layer selectors, chat traits, roles, scene grammar, compile/StaticCache |

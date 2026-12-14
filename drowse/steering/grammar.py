@@ -45,27 +45,31 @@ Grammar::
                  | "role" | "role-" ID | "from" | "from-" ID
 
 Reserved instrument namespaces (:data:`RESERVED_NAMESPACES`: ``jlens``,
-``slens``, ``sae``, ``neuron``, ``head``) name instrument units, not fitted
-concepts: the name after the ``/`` is kept verbatim (case-preserving, so
+``slens``, ``sae`` and the unit namespaces ``neuron``, ``head``, ``attn``,
+``query``, ``expert``) name instrument units, not fitted concepts: the name after the ``/`` is kept verbatim (case-preserving, so
 ``jlens/Paris`` and ``@when:jlens/Paris`` agree and differ from
 ``jlens/paris``), takes no ``:variant``, and never routes through the
 manifold tiers.
 
-Unit atoms ``neuron/L8n344`` and ``head/L20h17`` name one MLP neuron or one
-attention head (:func:`~drowse.naming.parse_unit_ref`: case-insensitive input,
-canonical ``L8n344``).  ``α neuron/…`` is a plain term keyed ``neuron/L8n344``
-(a push along the neuron's write; the sign of ``α`` picks the pole).  A head
-has no single write direction, so ``α head/…`` is a parse error;
-``!neuron/…`` and ``!head/…`` are :class:`UnitAblationTerm` s (the unit's
-activation replaced by its neutral mean, not a residual direction ablation).
+Unit atoms name one unit of the kinds neuron-lens catalogs
+(:func:`~drowse.naming.parse_unit_ref`: case-insensitive input, canonical
+text): ``neuron/L8n344`` an MLP neuron, ``head/L20h17`` a head,
+``attn/L3a165`` an attention neuron, ``query/L7q440`` a query neuron,
+``expert/L5e12`` an expert.  ``α neuron/…`` and ``α attn/…`` are plain terms
+keyed by the atom (a push along the unit's write column; the sign of ``α``
+picks the pole).  A head and an expert have no single write direction and a
+query neuron writes the layer's recurrent state, not the residual, so ``α``
+on those is a parse error; ``!<unit>`` is a :class:`UnitAblationTerm` (the
+unit's activation replaced by its neutral mean, not a residual direction
+ablation).
 Unit atoms do not compose with ``~``, ``|`` or ``%`` and take no layer clause.
 
 A ``{…}`` layer clause scopes the term to exact layers (``0.5 deceptive{12-20}``,
 ``!jlens/Paris{24-30}@response``, ``0.4 personas%hacker{workspace}``).  It
 follows the whole selector, precedes ``@``, and is part of the term's
 identity: the ``Steering.alphas`` key carries the canonical clause, so the
-same selector under two clauses is two terms.  ``neuron/`` and ``head/``
-atoms carry their own layer and take no clause.
+same selector under two clauses is two terms.  Unit atoms carry their own
+layer and take no clause.
 
 ``!`` mean-ablates the selector (``h' = h − α(h·d̂ − μ·d̂)d̂``; bare
 ``!x`` is α=1.0); it does not compose with ``~`` / ``|`` / ``%``.  The
@@ -150,7 +154,9 @@ from drowse.model.layers import (
     format_layer_indices,
     parse_layer_selector,
 )
-from drowse.naming import RESERVED_NAMESPACES, UNIT_NAMESPACES, UnitRef, parse_unit_ref
+from drowse.naming import (
+    RESERVED_NAMESPACES, UNIT_NAMESPACES, UNIT_TYPES, UnitRef, parse_unit_ref,
+)
 from drowse.steering.triggers import ProbeGate, Trigger
 
 if TYPE_CHECKING:
@@ -181,9 +187,17 @@ _MANIFOLD_COMPOSE_MSG = (
 
 
 _UNIT_COMPOSE_MSG = (
-    "a unit atom ('neuron/…', 'head/…') does not compose with projection "
-    "('~'/'|') or a manifold position ('%')"
+    "a unit atom ('neuron/…', 'head/…', 'attn/…', 'query/…', 'expert/…') does "
+    "not compose with projection ('~'/'|') or a manifold position ('%')"
 )
+
+#: Unit namespaces a plain ``α`` term cannot push along, and why: the unit
+#: has no single residual write direction.
+_UNPUSHABLE_UNITS = {
+    "head": "a head has no single write direction",
+    "expert": "an expert has no single write direction",
+    "query": "a query neuron writes its layer's recurrent state, not the residual",
+}
 
 
 # Default coefficient for ablation terms.  Bare ``!x`` means "fully
@@ -272,10 +286,12 @@ class AblationTerm:
 
 @dataclass(frozen=True)
 class UnitAblationTerm:
-    """Unit mean-ablation entry in ``Steering.alphas``: ``!neuron/…`` / ``!head/…``.
+    """Unit mean-ablation entry in ``Steering.alphas``: ``!neuron/…``, ``!head/…``,
+    ``!attn/…``, ``!query/…``, ``!expert/…``.
 
-    Silences one unit: its activation (a neuron's ``act``, a head's ``z_h``)
-    is replaced by its neutral mean, blended by ``coeff`` (bare ``!`` is 1.0).
+    Silences one unit: its activation (a neuron's ``act``, a head's ``z_h``,
+    an attention neuron's gated coordinate, an expert's output) is replaced
+    by its neutral mean, blended by ``coeff`` (bare ``!`` is 1.0).
     Lowered as a unit hook, never as a residual direction ablation, so it is
     not an :class:`AblationTerm`.  Keyed ``"!neuron/L8n344"``; a unit carries
     its layer, so there is no layer clause.
@@ -607,10 +623,11 @@ class _Parser:
                 coeff = float(sign) * DEFAULT_ABLATION_COEFF
                 coeffs = (coeff,)
         selector = self._selector()
-        if selector.base.namespace == "head" and not ablation:
+        why = _UNPUSHABLE_UNITS.get(selector.base.namespace or "")
+        if why is not None and not ablation:
             raise SteeringExprError(
-                "a head has no single write direction; silence it with "
-                f"!head/{selector.base.concept}",
+                f"{why}; silence it with "
+                f"!{selector.base.namespace}/{selector.base.concept}",
                 col=selector.base.col,
             )
         layers: tuple[int, ...] | Literal["all", "workspace"] | None = None
@@ -637,8 +654,8 @@ class _Parser:
         """Parse a ``{…}`` layer clause through the one layer-selector parser.
 
         Returns ``"all"``, ``"workspace"`` or the sorted index tuple.  An empty
-        clause, ``sample``, any selector error, a clause on a ``neuron/`` or
-        ``head/`` atom, a second clause, or a selector operator after the
+        clause, ``sample``, any selector error, a clause on a unit atom, a
+        second clause, or a selector operator after the
         clause raises with the failing column.
         """
         tok = self._consume()
@@ -985,7 +1002,7 @@ class _Parser:
         """Consume the name after ``<namespace>/`` (the ``/`` already consumed).
 
         ``sae/<int>`` takes a feature id and ``jlens``/``slens`` also take an
-        exact vocab id ``#<int>``; ``neuron``/``head`` take a unit
+        exact vocab id ``#<int>``; the unit namespaces take a unit
         (``L8n344``), returned canonical; everything else is an identifier.
         """
         if namespace in UNIT_NAMESPACES:
@@ -1005,7 +1022,7 @@ class _Parser:
         """Consume a unit name (``L8n344``) and return its canonical text."""
         tok = self._peek()
         if tok.kind != "IDENT":
-            example = "L8n344" if namespace == "neuron" else "L20h17"
+            example = UNIT_TYPES[namespace].example
             raise SteeringExprError(
                 f"'{namespace}/' takes a unit, e.g. '{namespace}/{example}'",
                 col=tok.col,

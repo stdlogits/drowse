@@ -172,15 +172,17 @@ across Python, YAML, OpenAI, Ollama, or the native API.
 | `@when:<probe><op><value>` | Apply a term only while a live probe gate is true |
 | `jlens/<word>`, `jlens/#<id>`, `sae/<id>` | Steer toward saying a token (the whitener-raised vector of its R-lens read) or along an SAE decoder row |
 | `slens/<word>`, `slens/#<id>` | Steer toward having read a token: its S-lens footprint at each layer, raised to a vector |
-| `neuron/L8n344`, `head/L20h17` | A unit: push along a neuron's write, or mean-ablate a neuron or head (`!head/L20h17`) |
+| `neuron/L8n344`, `head/L20h17`, `attn/L3a165`, `query/L7q440`, `expert/L5e12` | A unit (an MLP neuron, a head, an attention neuron, a query neuron, an expert): push along a neuron's or attention neuron's write, or mean-ablate any unit (`!head/L20h17`) |
 
 A bare pole or node label such as `formal` or `pirate` resolves to its concept
 or manifold; an ambiguous name raises instead of guessing. The operands of `~`,
 `|` and `!` must reduce to one direction: a whole two-pole concept
 (`sycophantic.blunt`, not `sycophantic`), a one-pole concept (`deceptive`), an
 extracted vector, or a
-`jlens/`/`slens/`/`sae/` atom (`!` also takes a unit). A head has no push
-direction, so `head/` takes only `!`. `@response` covers every generated token, thinking
+`jlens/`/`slens/`/`sae/` atom (`!` also takes a unit). A head or an expert
+has no single write direction and a query neuron writes its layer's recurrent
+state rather than the residual, so `head/`, `expert/` and `query/` take only
+`!`. `@response` covers every generated token, thinking
 included; `@after` applies only after the thinking block closes. A gate names
 an attached probe, so `confident.uncertain` above reads the bundled probe. The
 larger sets (`personas`, `emotions`, `months`) steer once they are fitted for
@@ -191,7 +193,7 @@ names layers (`{12-20}`, `{8,10,12}`), the model's 40–90% depth band
 (`{workspace}`, intersected with the fitted layers) or `{all}`; naming a layer
 the term is not fitted at is an error. The coefficient keeps its meaning under
 a clause: a one-layer selection steers about as hard per layer as the whole
-fit. `neuron/` and `head/` atoms carry their own layer and take no clause.
+fit. Unit atoms carry their own layer and take no clause.
 
 Manifold coefficients use two coordinates: `along` and `onto`. `along` controls
 movement within the manifold toward the target; `onto` reduces the off-surface

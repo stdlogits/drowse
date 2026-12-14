@@ -73,6 +73,9 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "UnitAblationTerm": ("drowse.steering.grammar", "UnitAblationTerm"),
     "NeuronRef": ("drowse.naming", "NeuronRef"),
     "HeadRef": ("drowse.naming", "HeadRef"),
+    "AttnNeuronRef": ("drowse.naming", "AttnNeuronRef"),
+    "QueryNeuronRef": ("drowse.naming", "QueryNeuronRef"),
+    "ExpertRef": ("drowse.naming", "ExpertRef"),
     "UnsupportedBlockError": ("drowse.errors", "UnsupportedBlockError"),
     "SelectorError": ("drowse.store.selectors", "SelectorError"),
     "AmbiguousSelectorError": ("drowse.store.selectors", "AmbiguousSelectorError"),
@@ -167,6 +170,9 @@ __all__ = [
     "UnitAblationTerm",
     "NeuronRef",
     "HeadRef",
+    "AttnNeuronRef",
+    "QueryNeuronRef",
+    "ExpertRef",
     "UnsupportedBlockError",
     "SelectorError",
     "AmbiguousSelectorError",
@@ -287,7 +293,13 @@ if TYPE_CHECKING:
         format_expr as format_expr,
         parse_expr as parse_expr,
     )
-    from drowse.naming import HeadRef as HeadRef, NeuronRef as NeuronRef
+    from drowse.naming import (
+        AttnNeuronRef as AttnNeuronRef,
+        ExpertRef as ExpertRef,
+        HeadRef as HeadRef,
+        NeuronRef as NeuronRef,
+        QueryNeuronRef as QueryNeuronRef,
+    )
     from drowse.errors import UnsupportedBlockError as UnsupportedBlockError
     from drowse.store.selectors import (
         AmbiguousSelectorError as AmbiguousSelectorError,

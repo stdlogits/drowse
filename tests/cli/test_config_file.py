@@ -259,6 +259,9 @@ def test_reserved_readout_atoms_are_never_hf_coordinates(
         "sae": "0.3 sae/123",
         "neuron": "0.3 neuron/L1n2",
         "head": "!head/L1h2",  # a head has no push, only an ablation
+        "attn": "0.3 attn/L1a2",
+        "query": "!query/L1q2",
+        "expert": "!expert/L1e2",
     }.get(namespace, f"0.3 {namespace}/orange")
     assert cfg.ensure_vectors_installed(term, strict=True) == []
 

@@ -77,14 +77,17 @@ named twice (`4-8,6`), an unterminated `{`, a second clause, a `~`/`|`/`%`
 after the clause, a clause after `@` (gate probes take none), and a clause on
 a selector with a unit atom (units carry their own layer).
 
-**Unit atoms.** `neuron/L8n344` and `head/L20h17` name one MLP neuron or one
-attention head. The name lexes as one `IDENT` and goes through
-`naming.parse_unit_ref` (any letter case, leading zeros dropped), so keys,
-`format_expr` and `referenced_selectors` carry the canonical `L8n344`; the
+**Unit atoms.** One per kind neuron-lens catalogs, the letter its site's
+(`neuron-lens.com/<model>/L3/a165`): `neuron/L8n344` an MLP neuron,
+`head/L20h17` a head, `attn/L3a165` an attention neuron, `query/L7q440` a
+query neuron, `expert/L5e12` an expert. The name lexes as one `IDENT` and goes
+through `naming.parse_unit_ref` (any letter case, leading zeros dropped), so
+keys, `format_expr` and `referenced_selectors` carry the canonical text; the
 letter must match the namespace. Errors: a malformed unit (`neuron/L8h344`,
 `neuron/8`), a `.` after a unit, a `:variant`, a unit as an operand of `~`,
-`|` or `%`, a layer clause, and a head without `!` (a head has no single write
-direction). Gate probes take units too (`@when:neuron/L8n344 > 2`); a unit
+`|` or `%`, a layer clause, and `α` on a head, an expert or a query neuron
+(`_UNPUSHABLE_UNITS`: the first two have no single write direction, the
+third writes the recurrent state, not the residual); those take only `!`. Gate probes take units too (`@when:neuron/L8n344 > 2`); a unit
 probe is one scalar, so a channel suffix after it is a parse error.
 
 | Form | IR value (`Steering.alphas` key) | Lowered as |
