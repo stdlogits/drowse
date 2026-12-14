@@ -21,6 +21,7 @@ from drowse.model.units import (
     neuron_writes,
 )
 from tests.support.blocks import tiny_dense_model
+from tests.support.anatomy import lay
 
 pytestmark = pytest.mark.filterwarnings("ignore::UserWarning")
 
@@ -42,10 +43,10 @@ def test_neuron_write_by_hand(family: str) -> None:
         expected = (
             float(layer.layer_scalar) * _f32(layer.post_feedforward_layernorm.weight) * expected
         )
-    write = neuron_write(spec, n)
+    write = neuron_write(lay(spec), n)
     assert write.dtype == torch.float32 and write.device.type == "cpu"
     torch.testing.assert_close(write, expected, rtol=1e-5, atol=1e-6)
-    torch.testing.assert_close(neuron_writes(spec)[:, n], write)
+    torch.testing.assert_close(neuron_writes(lay(spec))[:, n], write)
 
 
 def test_llama_neuron_write_is_the_residual_change_per_unit_activation() -> None:
@@ -75,7 +76,7 @@ def test_llama_neuron_write_is_the_residual_change_per_unit_activation() -> None
         handle.remove()
         capture.remove()
     torch.testing.assert_close(
-        (outs[1] - outs[0]).float(), 0.25 * neuron_write(spec, 7), rtol=1e-5, atol=1e-6,
+        (outs[1] - outs[0]).float(), 0.25 * neuron_write(lay(spec), 7), rtol=1e-5, atol=1e-6,
     )
 
 
@@ -89,12 +90,12 @@ def test_neuron_read_by_hand(family: str) -> None:
     n = 11
     a = F.normalize(_f32(layer.mlp.gate_proj.weight[n]) * gamma, dim=0)
     b = F.normalize(_f32(layer.mlp.up_proj.weight[n]) * gamma, dim=0)
-    torch.testing.assert_close(neuron_read(spec, n, "+"), a + b, rtol=1e-5, atol=1e-6)
-    torch.testing.assert_close(neuron_read(spec, n, "-"), a - b, rtol=1e-5, atol=1e-6)
-    rows_a, rows_b = neuron_read_rows(spec)
+    torch.testing.assert_close(neuron_read(lay(spec), n, "+"), a + b, rtol=1e-5, atol=1e-6)
+    torch.testing.assert_close(neuron_read(lay(spec), n, "-"), a - b, rtol=1e-5, atol=1e-6)
+    rows_a, rows_b = neuron_read_rows(lay(spec))
     torch.testing.assert_close(rows_a[n], a, rtol=1e-5, atol=1e-6)
     torch.testing.assert_close(rows_b[n], b, rtol=1e-5, atol=1e-6)
-    torch.testing.assert_close(neuron_reads(spec, "-")[n], a - b, rtol=1e-5, atol=1e-6)
+    torch.testing.assert_close(neuron_reads(lay(spec), "-")[n], a - b, rtol=1e-5, atol=1e-6)
 
 
 @pytest.mark.parametrize("family", ["qwen2", "gemma2", "gemma4_text"])
@@ -112,7 +113,7 @@ def test_head_write_and_reads_by_hand(family: str) -> None:
         write = (1.0 + _f32(layer.post_attention_layernorm.weight))[:, None] * write
     if family == "gemma4_text":  # the scalar applies at the block output, not at mid
         write = _f32(layer.post_attention_layernorm.weight)[:, None] * write
-    torch.testing.assert_close(head_write_matrix(spec, h), write, rtol=1e-5, atol=1e-6)
+    torch.testing.assert_close(head_write_matrix(lay(spec), h), write, rtol=1e-5, atol=1e-6)
 
     gamma = _f32(layer.input_layernorm.weight) + (1.0 if family == "gemma2" else 0.0)
     reads = head_read_rows(spec, h)
@@ -147,7 +148,7 @@ def test_head_write_reproduces_the_attention_update() -> None:
         post.remove()
     hd = spec.attn.head_dim
     total = sum(
-        head_write_matrix(spec, h) @ seen["z"][h * hd:(h + 1) * hd].float()
+        head_write_matrix(lay(spec), h) @ seen["z"][h * hd:(h + 1) * hd].float()
         for h in range(spec.attn.n_heads)
     )
     torch.testing.assert_close(total, seen["o"].float(), rtol=1e-5, atol=1e-6)
@@ -156,13 +157,13 @@ def test_head_write_reproduces_the_attention_update() -> None:
 def test_indices_and_poles_are_checked() -> None:
     spec = model_spec(tiny_dense_model("llama")).blocks[2]
     with pytest.raises(UnitIndexError, match="neuron 48 is outside block 2"):
-        neuron_write(spec, 48)
+        neuron_write(lay(spec), 48)
     with pytest.raises(UnitIndexError, match="neuron -1"):
-        neuron_read(spec, -1, "+")
+        neuron_read(lay(spec), -1, "+")
     with pytest.raises(UnitIndexError, match="head 4 is outside block 2"):
-        head_write_matrix(spec, 4)
+        head_write_matrix(lay(spec), 4)
     with pytest.raises(UnitIndexError):
         head_read_rows(spec, 4)
     with pytest.raises(ValueError, match="pole"):
-        neuron_read(spec, 0, "x")  # type: ignore[arg-type]
+        neuron_read(lay(spec), 0, "x")  # type: ignore[arg-type]
     assert UnitIndexError("x").user_message()[0] == 400

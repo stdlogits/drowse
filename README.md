@@ -269,16 +269,25 @@ and `lens show` and `lens top` say so.
 
 ### Neurons and heads
 
-Every MLP neuron (`neuron/L8n344`) and attention head (`head/L20h17`) is an
-object Drowse reads, probes, gates on and steers. `drowse unit read` says what
-one is about from its weights alone, through the same depth rule as the lens
-reads: a neuron per pole (its activation takes both signs) *writes* (its
-output direction, read where it lands, at the block output) and *fires on*
-(its input direction, read at the MLP input); a head *copies* or
-*suppresses* tokens (its OV circuit) and has a query, key and value that pick
-up tokens at the layer below. Hub tokens that top many reads at once from the
-lens's geometry can be hidden (`--hide-hubs`), which ranks each token against
-the rest of the layer. `drowse unit top owl --by writes` finds the neurons that
+Every unit neuron-lens catalogs is an object Drowse reads, probes, gates on and
+steers: MLP neurons (`neuron/L8n344`; a mixture-of-experts layer's neurons are
+its experts' side by side, then its shared expert's), attention heads
+(`head/L20h17`), attention neurons (`attn/L3a165`: one channel of a gated
+attention or Gated DeltaNet output, as in Qwen3.5 and OLMo Hybrid), query
+neurons (`query/L7q440`: one key channel of a Gated DeltaNet, which writes and
+reads one slot of its memory) and experts (`expert/L5e12`). `drowse unit read`
+says what one is about from its weights alone, through the same depth rule as
+the lens reads: a neuron per pole (its activation takes both signs) *writes*
+(its output direction, read where it lands, at the block output) and *fires
+on* (its input direction, read at the MLP input); an attention neuron writes,
+carries its value row and opens on its gate row; a query neuron keys and
+queries on its two rows; a head *copies* or *suppresses* tokens (its OV
+circuit) and has a query, key and value that pick up tokens at the layer below
+(on dense models; a hybrid's heads show their firing and label). Hub tokens
+that top many reads at once from the lens's geometry can be hidden
+(`--hide-hubs`), which ranks each token against the rest of the layer. A query
+neuron's activation lives inside its DeltaNet's recurrence, so it is read from
+its weights and the catalog but not probed, gated on or ablated. `drowse unit top owl --by writes` finds the neurons that
 write a token most specifically, and `drowse unit find deceptive` the neurons a
 steering direction is made of.
 
@@ -404,7 +413,7 @@ batch work.
 | `template` | Create and score restricted-choice completion templates |
 | `lens` | Fit, fetch, select, read, decompose, or remove Jacobian lenses |
 | `sae` | Train, fetch, select, inspect, or remove SAE sources |
-| `unit` | Read neurons and heads from their weights, find the neurons behind a token or a direction, and fetch, list, or remove the neuron-lens catalog |
+| `unit` | Read any unit from its weights (neurons, heads, attention and query neurons, experts), find the neurons behind a token or a direction, and fetch, list, or remove the neuron-lens catalog |
 
 Representative commands:
 
@@ -455,6 +464,7 @@ drowse lens decompose deceptive -m Qwen/Qwen3-8B --dictionary tokens-in
 drowse unit fetch Qwen/Qwen3-8B                      # the neuron-lens catalog (any model it catalogs)
 drowse unit read neuron/L8n344 -m Qwen/Qwen3-8B --hide-hubs
 drowse unit read head/L20h17 -m Qwen/Qwen3-8B
+drowse unit read attn/L3a300 -m Qwen/Qwen3.5-0.8B    # an attention neuron: writes, carries, opens on
 drowse unit top owl -m Qwen/Qwen3-8B --by fires --layers 0-12
 drowse unit find deceptive -m Qwen/Qwen3-8B
 
@@ -586,7 +596,8 @@ scores = session.score_choices(
 The four read families are available as `session.geometry`, `session.lens`,
 `session.sae` and `session.units`; `session.add_probe` attaches a concept, a
 `jlens/<word>` or `slens/<word>` token probe, an `sae/<id>` feature or a
-`neuron/L8n344` / `head/L20h17` unit to the right one.
+unit (`neuron/L8n344`, `head/L20h17`, `attn/L3a165`, `expert/L5e12`) to the
+right one.
 `session.lens.read(vector, layer, site, of="residual" | "direction")` reads any
 vector through both lens families at once.
 
@@ -624,7 +635,8 @@ CUDA and Apple Silicon MPS both have real-model smoke coverage. Model-specific
 features still depend on the checkpoint: role-augmented extraction and persona
 regeneration need a chat template with a substitutable assistant label (Mistral's
 does not have one), published SAE and lens sources cover only some models, lens
-fits and unit reads refuse mixture-of-experts and hybrid stacks, and
+fits refuse mixture-of-experts and hybrid stacks (their published lenses load
+and read, and their units read, probe and ablate), and
 FlashAttention depends on the model's Transformers attention implementation.
 
 ## State and distribution

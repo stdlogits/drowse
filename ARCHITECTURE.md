@@ -212,7 +212,8 @@ Python, YAML `vectors:`, HTTP, CLI and recipes parse through
 `steering/grammar.py::parse_expr`, and `format_expr` round-trips it, so every
 stamped `str(steering)` replays. Terms are pushes, Mahalanobis projections
 (`a~b`, `a|b`), LEACE ablations (`!a`), manifold positions (`M%label`),
-instrument atoms (`jlens/`, `slens/`, `sae/`) and units (`neuron/`, `!head/`),
+instrument atoms (`jlens/`, `slens/`, `sae/`) and units (`neuron/`, `attn/`,
+`!head/`, `!expert/`),
 each with an optional layer clause and trigger. The authoritative grammar is
 in `drowse/steering/AGENTS.md`.
 
@@ -237,7 +238,9 @@ stays its own term; two curved spans may share a layer only when
 Mahalanobis-orthogonal (`OverlappingManifoldError` otherwise), and the affine
 span is orthogonalized against them. The one term that is not a residual
 injection is unit ablation: a `UnitOp` pre-hook blends a unit's activation
-toward its neutral mean.
+toward its neutral mean (a sparse layer's neurons and experts: a
+`SparseUnitOp` forward hook adds the change times the unit's write to its
+experts' output).
 
 ### 6.3 The kernel
 
@@ -483,8 +486,14 @@ the GPU suite is one smoke test plus the throughput gates (`tests/AGENTS.md`).
 ## 16. Known boundaries
 
 - `BlockSpec` describes dense decoders only (no MoE, fused projections,
-  linear attention, attention sinks or KV sharing); lens transport and unit
-  reads refuse other models (`UnsupportedBlockError`, 422).
+  linear attention, attention sinks or KV sharing); lens transport, local lens
+  fits, a head's OV and input reads, token anatomy and unit activity refuse
+  other models (`UnsupportedBlockError`, 422). Units, residual capture and
+  lens reads run on `model/anatomy.py`, which describes every family
+  neuron-lens catalogs (MoE, gated attention, Gated DeltaNet, GPT-NeoX).
+- A query neuron's activation lives inside its DeltaNet's recurrence: it is
+  read from its weights and the catalog, and is not tapped, gated on or
+  ablated.
 - Unit ablations and taps are hooks the compiled graph was not traced with,
   so they run eager. Without a bound catalog, unit scales are relative to the
   neutral corpus.

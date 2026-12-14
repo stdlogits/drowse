@@ -99,13 +99,34 @@ import torch
 
 from drowse.base.atomic import artifact_lock, write_bytes_atomic
 from drowse.base.paths import ensure_within, model_dir
-from drowse.errors import RequestError, WhitenerError
+from drowse.errors import RequestError, UnsupportedBlockError, WhitenerError
 from drowse.lens.depth import kind_weights, layer_depth
 from drowse.lens.jlens import LensNotFittedError
 from drowse.lens.read import LOGIT_LENS, FamilyRead, TokenScore, output_transport
 from drowse.model.blocks import BlockSpec, NormSpec
-from drowse.model.units import head_read_rows, head_write_matrix, neuron_read_rows, neuron_writes
-from drowse.naming import HeadRef, NeuronRef, UnitRef, parse_unit_ref
+from drowse.model.anatomy import LayerAnatomy, SparseMLP
+from drowse.model.units import (
+    attn_neuron_rows,
+    attn_neuron_write,
+    head_read_rows,
+    head_write_matrix,
+    neuron_read,
+    neuron_reads,
+    neuron_write,
+    neuron_writes,
+    query_neuron_rows,
+)
+from drowse.naming import (
+    POLED_NAMESPACES,
+    UNIT_NAMESPACES,
+    AttnNeuronRef,
+    ExpertRef,
+    HeadRef,
+    NeuronRef,
+    QueryNeuronRef,
+    UnitRef,
+    parse_unit_ref,
+)
 from drowse.units.catalog import LABEL_CREDIT
 from drowse.units.runtime import UnitsRuntime, UnitsUnavailableError
 
@@ -343,7 +364,145 @@ class HeadRead:
         }
 
 
-UnitDetail = NeuronRead | HeadRead
+@dataclass(frozen=True)
+class AttnPoleRead:
+    """One pole of an attention neuron: its write read at ``mid``, the value
+    row it reads where its head attends (at ``L − 1`` out), how it fires and
+    its catalog label."""
+
+    pole: Pole
+    writes: PlaceRead
+    value: PlaceRead
+    firing: Firing
+    label: dict[str, Any] | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "pole": self.pole,
+            "writes": self.writes.to_dict(),
+            "value": self.value.to_dict(),
+            "firing": self.firing.to_dict(),
+            "label": self.label,
+        }
+
+
+@dataclass(frozen=True)
+class AttnRead:
+    """An attention neuron from its weights: its head and channel, its write
+    norm, its gate row's read (the head's shared gate direction projected
+    out; ``gate_shared`` the full row's cosine with it) and both poles."""
+
+    ref: AttnNeuronRef
+    depth: float
+    head: int
+    channel: int
+    w_norm: float
+    gate_shared: float
+    mean_act: float | None
+    gate: PlaceRead
+    poles: tuple[AttnPoleRead, AttnPoleRead]
+    catalog: dict[str, Any]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "unit": self.ref.qualified,
+            "kind": "attn",
+            "layer": self.ref.layer,
+            "index": self.ref.index,
+            "head": self.head,
+            "channel": self.channel,
+            "depth": round(self.depth, 6),
+            "scalars": {
+                "w_norm": round(self.w_norm, 6),
+                "gate_shared": round(self.gate_shared, 6),
+                "mean_act": None if self.mean_act is None else round(self.mean_act, 6),
+            },
+            "gate": self.gate.to_dict(),
+            "poles": [pole.to_dict() for pole in self.poles],
+            "catalog": self.catalog,
+        }
+
+
+@dataclass(frozen=True)
+class QueryPoleRead:
+    """One pole of a query neuron: its key row (where it writes its slot) and
+    query row (where it reads it back), read at ``L − 1`` out, how each side
+    fires (the catalog's ``k_*`` / ``q_*`` columns) and its label."""
+
+    pole: Pole
+    key: PlaceRead
+    query: PlaceRead
+    firing: Firing
+    label: dict[str, Any] | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "pole": self.pole,
+            "key": self.key.to_dict(),
+            "query": self.query.to_dict(),
+            "firing": self.firing.to_dict(),
+            "label": self.label,
+        }
+
+
+@dataclass(frozen=True)
+class QueryRead:
+    """A query neuron from its weights: its key head and channel and both
+    poles.  It writes its layer's recurrent memory, not the residual: no
+    write read."""
+
+    ref: QueryNeuronRef
+    depth: float
+    head: int
+    channel: int
+    poles: tuple[QueryPoleRead, QueryPoleRead]
+    catalog: dict[str, Any]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "unit": self.ref.qualified,
+            "kind": "query",
+            "layer": self.ref.layer,
+            "index": self.ref.index,
+            "head": self.head,
+            "channel": self.channel,
+            "depth": round(self.depth, 6),
+            "poles": [pole.to_dict() for pole in self.poles],
+            "catalog": self.catalog,
+        }
+
+
+@dataclass(frozen=True)
+class ExpertRead:
+    """An expert of a sparse layer: its neurons (``first`` to ``first +
+    width``), how it fires (its weighted output's norm) and its label.  It
+    writes the sum of its neurons' writes, no single direction: its
+    neurons carry the lens reads."""
+
+    ref: ExpertRef
+    depth: float
+    width: int
+    first: int
+    firing: Firing
+    label: dict[str, Any] | None
+    catalog: dict[str, Any]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "unit": self.ref.qualified,
+            "kind": "expert",
+            "layer": self.ref.layer,
+            "index": self.ref.index,
+            "depth": round(self.depth, 6),
+            "width": self.width,
+            "first_neuron": self.first,
+            "firing": self.firing.to_dict(),
+            "label": self.label,
+            "catalog": self.catalog,
+        }
+
+
+UnitDetail = NeuronRead | HeadRead | AttnRead | QueryRead | ExpertRead
 
 
 @dataclass(frozen=True)
@@ -682,7 +841,7 @@ class UnitReader:
         return self.lens.token_embeddings()
 
     def _final_gain(self) -> torch.Tensor:
-        return self.runtime.spec().final_norm.gain(device=self.device)
+        return self.runtime.anatomy().final_norm.gain(device=self.device)
 
     def _decode(self, token_id: int) -> str:
         return self.lens.runtime.decode_id(int(token_id))
@@ -832,17 +991,19 @@ class UnitReader:
             _drain(self.device)
         return out
 
-    def _neuron_populations(self, block: BlockSpec) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    def _neuron_populations(self, lay: LayerAnatomy) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """``(writes [f, d], reads+ [f, d], reads− [f, d])`` on the device."""
-        writes = neuron_writes(block).T.to(self.device)
-        a, b = neuron_read_rows(block)
-        a, b = a.to(self.device), b.to(self.device)
-        return writes, a + b, a - b
+        writes = neuron_writes(lay).T.to(self.device)
+        return (
+            writes,
+            neuron_reads(lay, "+").to(self.device),
+            neuron_reads(lay, "-").to(self.device),
+        )
 
     def _neuron_contrast(self, lenses: _Lenses, layer: int, family: Family, place: str) -> ContrastStats | None:
         """The layer's neuron statistics for ``family`` at ``place``
         (``writes`` at out, ``fires`` at mid), or ``None`` without the lens."""
-        block = self.runtime.block(layer)
+        block = self.runtime.layer(layer)
         if family == "R":
             site = "out" if place == "writes" else "mid"
             matrix, label = self._r_matrix(lenses, layer, site)
@@ -992,14 +1153,15 @@ class UnitReader:
         self.runtime.check(ref)
         with self._section("unit read"), torch.inference_mode():
             lenses = self._lenses()
-            block = self.runtime.block(ref.layer)
-            from drowse.model.units import neuron_read, neuron_write
-
-            w = neuron_write(block, ref.index).to(self.device)
-            plus = neuron_read(block, ref.index, "+").to(self.device)
-            minus = neuron_read(block, ref.index, "-").to(self.device)
-            # ‖â + b̂‖² − ‖â − b̂‖² = 4 â·b̂
-            cos_ab = (plus.pow(2).sum() - minus.pow(2).sum()) / 4
+            lay = self.runtime.layer(ref.layer)
+            w = neuron_write(lay, ref.index).to(self.device)
+            plus = neuron_read(lay, ref.index, "+").to(self.device)
+            minus = neuron_read(lay, ref.index, "-").to(self.device)
+            # ‖â + b̂‖² − ‖â − b̂‖² = 4 â·b̂ (an ungated neuron's is 0: no b)
+            cos_ab = (
+                (plus.pow(2).sum() - minus.pow(2).sum()) / 4 if lay.mlp.poles == 2
+                else torch.zeros((), device=self.device)
+            )
             writes_rows = torch.stack([w, -w])
             fires_rows = torch.stack([plus, minus])
             writes = self._place(writes_rows, ref.layer, "out", k=k, lenses=lenses)
@@ -1312,7 +1474,8 @@ class UnitReader:
         token in the heads' writes at ``mid`` (R: ``γ_f ⊙ W_U[u]`` times
         ``J^{mid}_L W_O^h``; S: ``ẽ_u`` times ``K^{mid⊤}_L W_O^h``), or
         ``None`` without that lens's ``mid`` matrix."""
-        write = torch.cat([head_write_matrix(block, h) for h in heads], dim=1).to(self.device)
+        lay = self.runtime.layer(block.layer)
+        write = torch.cat([head_write_matrix(lay, h) for h in heads], dim=1).to(self.device)
         if family == "R":
             j_mid = self._matrix(lenses.r, block.layer, "mid")
             if j_mid is None:
@@ -1422,6 +1585,8 @@ class UnitReader:
         layer, head = ref.layer, ref.index
         hubs: Literal["shown", "hidden"] = "hidden" if hide_hubs else "shown"
         depth = layer_depth(layer, self.n_layers)
+        if self._dense_block(layer) is None:
+            return self._head_unread(ref)
         with self._section("unit read"), torch.inference_mode():
             lenses = self._lenses()
             block = self.runtime.block(layer)
@@ -1599,17 +1764,279 @@ class UnitReader:
             scale,
         )
 
-    def _head_label(self, ref: HeadRef) -> dict[str, Any] | None:
+    def _head_label(self, ref: HeadRef | ExpertRef) -> dict[str, Any] | None:
         catalog = self.catalog.get()
         return None if catalog is None else catalog.label(ref)
+
+
+    # ------------------------------------------------- non-dense layers
+
+    def _dense_block(self, layer: int) -> BlockSpec | None:
+        """Block ``layer``'s dense description, or ``None`` when the model's
+        blocks are not dense (a head's OV and input reads need one)."""
+        try:
+            return self.runtime.block(layer)
+        except UnsupportedBlockError:
+            return None
+
+    def _absent_place(self, layer: int, site: str, unit: HalfUnit, why: str) -> PlaceRead:
+        w_s, w_r = self._weights(layer)
+        return PlaceRead(
+            layer, site, layer_depth(layer, self.n_layers),
+            UnitHalf("S", w_s, unit, absent=why), UnitHalf("R", w_r, unit, absent=why),
+        )
+
+    def _head_unread(self, ref: HeadRef) -> HeadRead:
+        """A head of a model whose blocks are not dense: how it fires and its
+        label, its OV and inputs absent with why."""
+        lay = self.runtime.layer(ref.layer)
+        mixer = lay.mixer
+        why = (
+            "a Gated DeltaNet value head's write is filled from its recurrent memory: "
+            "it has no OV map to read" if mixer.deltanet else
+            "a head's OV and input reads model a dense attention block; this model's "
+            "blocks are not all dense"
+        )
+        mid = self._absent_place(ref.layer, "mid", "own_token_z", why)
+        inputs = self._absent_place(max(ref.layer - 1, 0), "out", "energy_z", why)
+        return HeadRead(
+            ref=ref,
+            depth=layer_depth(ref.layer, self.n_layers),
+            kv_head=int(mixer.kv_head(ref.index)),
+            copies=mid, suppresses=mid,
+            inputs={role: inputs for role in _HEAD_ROLES},
+            copy_score={"R": None, "S": None},
+            firing=self._head_firing(ref),
+            label=self._head_label(ref),
+            catalog=self._catalog_block(ref),
+        )
+
+    def _input_places(self, rows: torch.Tensor, layer: int, *, k: int, lenses: _Lenses) -> list[PlaceRead]:
+        """Read directions ``rows`` ``[n, d]`` a mixer reads at its input:
+        ``L − 1``'s output through the lenses; at L0, where the mixer reads
+        the token embedding, the S half ranks tokens by the z of ``r̂ · ẽ_v``
+        over the token mask and the R half is absent."""
+        if layer > 0:
+            return self._place(rows, layer - 1, "out", k=k, lenses=lenses)
+        emb = self._embeddings()
+        ids = self._kept()
+        unit = rows / rows.norm(dim=-1, keepdim=True).clamp_min(1e-12)
+        parts = [emb.centred(chunk) @ unit.T for chunk in self._chunks(ids, emb.d_emb)]
+        scores = torch.cat(parts).T
+        z = (scores - scores.mean(-1, keepdim=True)) / scores.std(-1, correction=0, keepdim=True).clamp_min(1e-12)
+        ids_host = ids.cpu().tolist()
+        lists = self._top_tokens(z, k)
+        w_s, w_r = self._weights(0)
+        depth = layer_depth(0, self.n_layers)
+        why = "the embedding has no R read (a mixer at L0 reads the token embeddings)"
+        return [
+            PlaceRead(
+                0, "out", depth,
+                UnitHalf("S", w_s, "footprint_z", "embedding", self._remap(tokens, ids_host)),
+                UnitHalf("R", w_r, "footprint_z", None, absent=why),
+            )
+            for tokens in lists
+        ]
+
+    def _poled_firing(self, ref: UnitRef, neutral_rows: Callable[[Any, int], dict[str, float] | None],
+                      tops: Callable[[Any, int], tuple[torch.Tensor, torch.Tensor] | None]) -> tuple[Firing, Firing]:
+        """Both poles' firing for a poled unit: ``neutral_rows(stats, row)``
+        its neutral statistics (``None``: none), ``tops(scales, row)`` its
+        reading scale's ``(top, value)``."""
+        stats, reason = self._stats()
+        scales = self._scales(stats)
+        catalog, status = self.catalog.view()
+        out: list[Firing] = []
+        for row, pole in enumerate((1, -1)):
+            neutral = scale = None
+            if stats is not None:
+                neutral = neutral_rows(stats, row)
+                pair = tops(scales, row)
+                if pair is not None:
+                    scale = self._scale_block(scales, *pair)
+            cat_row: dict[str, Any] | None = None
+            absent = status["reason"]
+            if catalog is not None:
+                cat_row = catalog.acts(ref, pole)
+                if cat_row is None:
+                    absent = "the catalog has no activation table for this unit"
+            out.append(Firing(neutral, reason, cat_row, absent, scale))
+        return out[0], out[1]
+
+    def _pole_labels(self, ref: UnitRef) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        catalog = self.catalog.get()
+        if catalog is None:
+            return None, None
+        return catalog.label(ref, 1), catalog.label(ref, -1)
+
+    # ------------------------------------------------ attention neurons
+
+    def attn(self, ref: AttnNeuronRef, *, k: int = 8) -> AttnRead:
+        """Read one attention neuron from its weights: per pole its write at
+        ``mid`` and its value row at ``L − 1`` out, and its gate row there
+        (the head's shared gate direction projected out)."""
+        k = self._check_k(k)
+        self.runtime.check(ref)
+        lay = self.runtime.layer(ref.layer)
+        mixer = lay.mixer
+        head, channel = divmod(ref.index, mixer.head_dim)
+        with self._section("unit read"), torch.inference_mode():
+            lenses = self._lenses()
+            w = attn_neuron_write(lay, ref.index).to(self.device)
+            rows = attn_neuron_rows(lay)
+            value = rows.value[ref.index].to(self.device)
+            span = slice(head * mixer.head_dim, (head + 1) * mixer.head_dim)
+            gates = rows.gate[span].to(self.device)
+            unit_gates = gates / gates.norm(dim=-1, keepdim=True).clamp_min(1e-12)
+            shared = unit_gates.mean(0)
+            shared = shared / shared.norm().clamp_min(1e-12)
+            gate = gates[channel]
+            gate_shared = (gate @ shared) / gate.norm().clamp_min(1e-12)
+            own = gate - (gate @ shared) * shared
+            writes = self._place(torch.stack([w, -w]), ref.layer, "mid", k=k, lenses=lenses)
+            reads = self._input_places(torch.stack([value, -value, own]), ref.layer, k=k, lenses=lenses)
+            scalars = torch.stack([w.norm(), gate_shared]).cpu().tolist()
+            _drain(self.device)
+        w_norm, gate_shared_v = (float(x) for x in scalars)
+        stats, _ = self._stats()
+        firing = self._attn_firing(ref)
+        labels = self._pole_labels(ref)
+        poles = tuple(
+            AttnPoleRead(pole, writes[i], reads[i], firing[i], labels[i])
+            for i, pole in enumerate(("+", "-"))
+        )
+        return AttnRead(
+            ref=ref,
+            depth=layer_depth(ref.layer, self.n_layers),
+            head=head, channel=channel,
+            w_norm=w_norm, gate_shared=gate_shared_v,
+            mean_act=None if stats is None else float(stats.layer(ref.layer).attn_mean[ref.index]),
+            gate=reads[2],
+            poles=(poles[0], poles[1]),
+            catalog=self._catalog_block(ref),
+        )
+
+    def _attn_firing(self, ref: AttnNeuronRef) -> tuple[Firing, Firing]:
+        def neutral(stats: Any, row: int) -> dict[str, float] | None:
+            layer = stats.layer(ref.layer)
+            if int(layer.attn_scale.shape[-1]) <= ref.index:
+                return None
+            return {
+                "act_top": round(float(layer.attn_scale[row, ref.index]), 6),
+                "mean": round(float(layer.attn_mean[ref.index]), 6),
+                "documents": float(stats.n_documents),
+            }
+
+        def tops(scales: Any, row: int) -> tuple[torch.Tensor, torch.Tensor] | None:
+            at = scales.layer(ref.layer)
+            if int(at.attn.shape[-1]) <= ref.index:
+                return None
+            return at.attn_top[row, ref.index], at.attn[row, ref.index]
+
+        return self._poled_firing(ref, neutral, tops)
+
+    # ---------------------------------------------------- query neurons
+
+    def query(self, ref: QueryNeuronRef, *, k: int = 8) -> QueryRead:
+        """Read one query neuron from its weights: per pole its key row (where
+        it writes its slot) and its query row (where it reads it back), at
+        ``L − 1`` out; how each side fires from the catalog."""
+        k = self._check_k(k)
+        self.runtime.check(ref)
+        lay = self.runtime.layer(ref.layer)
+        head, channel = divmod(ref.index, lay.mixer.key_dim)
+        with self._section("unit read"), torch.inference_mode():
+            lenses = self._lenses()
+            rows = query_neuron_rows(lay)
+            key = rows.key[ref.index].to(self.device)
+            query = rows.query[ref.index].to(self.device)
+            reads = self._input_places(torch.stack([key, -key, query, -query]), ref.layer, k=k, lenses=lenses)
+            _drain(self.device)
+        firing = self._query_firing(ref)
+        labels = self._pole_labels(ref)
+        poles = tuple(
+            QueryPoleRead(pole, reads[i], reads[2 + i], firing[i], labels[i])
+            for i, pole in enumerate(("+", "-"))
+        )
+        return QueryRead(
+            ref=ref,
+            depth=layer_depth(ref.layer, self.n_layers),
+            head=head, channel=channel,
+            poles=(poles[0], poles[1]),
+            catalog=self._catalog_block(ref),
+        )
+
+    def _query_firing(self, ref: QueryNeuronRef) -> tuple[Firing, Firing]:
+        why = (
+            "a query neuron's activation lives inside its DeltaNet's recurrence: drowse "
+            "measures no neutral statistics for it"
+        )
+        catalog, status = self.catalog.view()
+        firing: list[Firing] = []
+        for pole in (1, -1):
+            row = None if catalog is None else catalog.acts(ref, pole)
+            absent = status["reason"] if catalog is None else (
+                None if row is not None else "the catalog has no activation table for this unit"
+            )
+            firing.append(Firing(None, why, row, absent, None))
+        return firing[0], firing[1]
+
+    # ----------------------------------------------------------- experts
+
+    def expert(self, ref: ExpertRef) -> ExpertRead:
+        """An expert: its neurons, how it fires and its label (no lens read:
+        an expert has no single write direction)."""
+        self.runtime.check(ref)
+        mlp = self.runtime.layer(ref.layer).mlp
+        assert isinstance(mlp, SparseMLP)
+        return ExpertRead(
+            ref=ref,
+            depth=layer_depth(ref.layer, self.n_layers),
+            width=mlp.expert_dim,
+            first=ref.index * mlp.expert_dim,
+            firing=self._expert_firing(ref),
+            label=self._head_label(ref),
+            catalog=self._catalog_block(ref),
+        )
+
+    def _expert_firing(self, ref: ExpertRef) -> Firing:
+        stats, reason = self._stats()
+        scales = self._scales(stats)
+        neutral = scale = None
+        if stats is not None:
+            layer = stats.layer(ref.layer)
+            neutral = {
+                "out_top": round(float(layer.expert_scale[ref.index]), 6),
+                "mean_out_norm": round(float(layer.expert_mean[ref.index].norm()), 6),
+                "documents": float(stats.n_documents),
+            }
+            at = scales.layer(ref.layer)
+            scale = self._scale_block(scales, at.expert_top[ref.index], at.expert[ref.index])
+        catalog, status = self.catalog.view()
+        if catalog is None:
+            return Firing(neutral, reason, None, status["reason"], scale)
+        row = catalog.acts(ref)
+        return Firing(
+            neutral, reason, row,
+            None if row is not None else "the catalog has no activation table for this unit",
+            scale,
+        )
 
     # ------------------------------------------------------------------ read
 
     def read(self, unit: str | UnitRef, *, k: int = 8, hide_hubs: bool = False) -> UnitDetail:
-        """``neuron/L8n344`` or ``head/L20h17`` (or a parsed reference)."""
+        """``neuron/L8n344``, ``head/L20h17``, ``attn/L3a165``,
+        ``query/L7q440`` or ``expert/L5e12`` (or a parsed reference);
+        ``hide_hubs`` re-ranks a neuron's or a head's reads."""
         ref = self._parse(unit)
         if isinstance(ref, NeuronRef):
             return self.neuron(ref, k=k, hide_hubs=hide_hubs)
+        if isinstance(ref, AttnNeuronRef):
+            return self.attn(ref, k=k)
+        if isinstance(ref, QueryNeuronRef):
+            return self.query(ref, k=k)
+        if isinstance(ref, ExpertRef):
+            return self.expert(ref)
         assert isinstance(ref, HeadRef)
         return self.head(ref, k=k, hide_hubs=hide_hubs)
 
@@ -1624,7 +2051,7 @@ class UnitReader:
         rows: list[dict[str, Any]] = []
         if catalog is not None:
             for ref in refs:
-                if isinstance(ref, NeuronRef):
+                if ref.namespace in POLED_NAMESPACES:
                     rows.extend(
                         {"unit": ref.qualified, "pole": pole,
                          "label": catalog.label(ref, sign)}
@@ -1644,11 +2071,15 @@ class UnitReader:
         }
 
     def _parse(self, unit: str | UnitRef) -> UnitRef:
-        if isinstance(unit, (NeuronRef, HeadRef)):
+        if not isinstance(unit, str):
             return self.runtime.check(unit)
         namespace, sep, name = str(unit).partition("/")
-        if not sep or namespace not in (NeuronRef.namespace, HeadRef.namespace):
-            raise RequestError(f"a unit is neuron/L<layer>n<index> or head/L<layer>h<index>, got {unit!r}")
+        if not sep or namespace not in UNIT_NAMESPACES:
+            raise RequestError(
+                "a unit is neuron/L<layer>n<index>, head/L<layer>h<index>, "
+                "attn/L<layer>a<index>, query/L<layer>q<index> or "
+                f"expert/L<layer>e<index>, got {unit!r}"
+            )
         return self.runtime.check(parse_unit_ref(namespace, name))
 
     def stats(self, unit: str | UnitRef) -> dict[str, Any]:
@@ -1666,10 +2097,21 @@ class UnitReader:
                 ],
                 "catalog": self._catalog_block(ref),
             }
-        assert isinstance(ref, HeadRef)
+        if isinstance(ref, (AttnNeuronRef, QueryNeuronRef)):
+            firing = self._attn_firing(ref) if isinstance(ref, AttnNeuronRef) else self._query_firing(ref)
+            labels = self._pole_labels(ref)
+            return {
+                "unit": ref.qualified, "kind": ref.namespace, "layer": ref.layer, "index": ref.index,
+                "poles": [
+                    {"pole": pole, "firing": firing[i].to_dict(), "label": labels[i]}
+                    for i, pole in enumerate(("+", "-"))
+                ],
+                "catalog": self._catalog_block(ref),
+            }
+        firing = self._expert_firing(ref) if isinstance(ref, ExpertRef) else self._head_firing(ref)
         return {
-            "unit": ref.qualified, "kind": "head", "layer": ref.layer, "index": ref.index,
-            "firing": self._head_firing(ref).to_dict(),
+            "unit": ref.qualified, "kind": ref.namespace, "layer": ref.layer, "index": ref.index,
+            "firing": firing.to_dict(),
             "label": self._head_label(ref),
             "catalog": self._catalog_block(ref),
         }
@@ -1743,8 +2185,7 @@ class UnitReader:
         """One layer's pole scores for token ``ids[0]``: ``k`` best rows of
         each layer would bias across layers, so every pole of the layer is
         scored and the best few kept (one host transfer)."""
-        block = self.runtime.block(layer)
-        writes, plus, minus = self._neuron_populations(block)
+        writes, plus, minus = self._neuron_populations(self.runtime.layer(layer))
         f = int(writes.shape[0])
         w_s, w_r = self._weights(layer)
         r_z = r_p = s_z = s_fz = None
@@ -1870,7 +2311,7 @@ class UnitReader:
                 directions = {int(layer): target}
             else:
                 directions = {int(key): value for key, value in target.items()}
-            width = self.runtime.spec().d_model
+            width = self.runtime.anatomy().d_model
             for value in directions.values():
                 if value.ndim != 1 or int(value.shape[0]) != width:
                     raise RequestError(
@@ -1928,10 +2369,10 @@ class UnitReader:
         out: dict[str, torch.Tensor] = {}
         with self._section("unit artifacts"), torch.inference_mode():
             lenses = self._lenses()
-            block = self.runtime.block(layer)
+            lay = self.runtime.layer(layer)
             emb = self._embeddings()
-            eps = float(self.runtime.spec().final_norm.eps)
-            writes, plus, minus = self._neuron_populations(block)
+            eps = float(self.runtime.anatomy().final_norm.eps)
+            writes, plus, minus = self._neuron_populations(lay)
             places: tuple[tuple[str, str, dict[str, torch.Tensor]], ...] = (
                 ("writes", "out", {"writes": writes}),
                 ("fires", "mid", {"fires+": plus, "fires-": minus}),
@@ -1955,12 +2396,13 @@ class UnitReader:
                         out[f"S.{name}.footprint_std"] = emb.variance(u).clamp_min(1e-30).sqrt()
                     for part in ("mean", "std"):
                         out[f"S.{place}.{part}"] = stats.get(f"{place}.{part}")
-            norms = self._head_norms(block)
+            block = self._dense_block(layer)
+            norms = {} if block is None else self._head_norms(block)
             for role, value in norms.items():
                 if value is not None:
                     out[f"heads.norm_derivative.{role}"] = value
-            heads = range(block.n_heads)
-            if self._b_factor(lenses, block, heads, norms) is not None:
+            heads = range(0 if block is None else block.n_heads)
+            if block is not None and self._b_factor(lenses, block, heads, norms) is not None:
                 for family in ("R", "S"):
                     if self._a_factor(lenses, block, heads, family) is not None:
                         mean, std = self._head_contrast(lenses, block, family, norms).mean_std("ov")
@@ -1968,7 +2410,7 @@ class UnitReader:
                         out[f"{family}.heads.ov.std"] = std
             whitener = None if self._whitener is None else self._whitener()
             if whitener is not None and layer in whitener:
-                out["neurons.write_norms"] = NeuronWrites(neuron_writes(block), whitener, layer).norms()
+                out["neurons.write_norms"] = NeuronWrites(neuron_writes(lay), whitener, layer).norms()
             _drain(self.device)
             return {name: value.detach().to("cpu", torch.float32).contiguous() for name, value in out.items()}
 
@@ -1984,7 +2426,7 @@ class UnitReader:
         rest on.  Returns which halves it covered."""
         with self._section("unit contrast"), torch.inference_mode():
             lenses = self._lenses()
-            self.runtime.block(layer)
+            self.runtime.layer(layer)
             covered = {
                 f"{family}:{place}": self._neuron_contrast(lenses, layer, family, place) is not None
                 for family in ("R", "S") for place in ("writes", "fires")

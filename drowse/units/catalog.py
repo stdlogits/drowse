@@ -232,6 +232,18 @@ def catalog_dir(model_id: str) -> Path:
     return model_dir(model_id) / "units" / "catalog"
 
 
+def _pole_split(poles: list[Any], where: str) -> tuple[int, int]:
+    """``(+ rows, − rows)`` of a per-layer table's ``pole`` column, which
+    lists its ``+`` poles first; anything else is a
+    :class:`UnitCatalogError`."""
+    plus = 0
+    while plus < len(poles) and int(poles[plus]) > 0:
+        plus += 1
+    if any(int(p) >= 0 for p in poles[plus:]):
+        raise UnitCatalogError(f"the bound catalog's {where} is not + poles then − poles")
+    return plus, len(poles) - plus
+
+
 def unit_url(slug: str, ref: UnitRef) -> str:
     """The unit's neuron-lens.com page, ``/<slug>/L<L>/<letter><index>``
     (``n344``, ``h17``, ``a165``, ``q440``, ``e12``)."""
@@ -486,6 +498,7 @@ class UnitCatalog:
         self._resident = int(resident)
         self._tables: dict[str, Any] = {}
         self._keyed: dict[str, dict[tuple[int, int], int]] = {}
+        self._poles: dict[str, tuple[int, int]] = {}
         self._lock = threading.Lock()
 
     @classmethod
@@ -538,6 +551,19 @@ class UnitCatalog:
             self._keyed[local] = index
         return index
 
+    def _pole_split(self, local: str, data: Any) -> tuple[int, int]:
+        """A per-layer table's ``(+ rows, − rows)``: its ``+`` poles come
+        first, then its ``−`` poles (none for an ungated MLP's one pole,
+        GPT-NeoX's)."""
+        with self._lock:
+            hit = self._poles.get(local)
+        if hit is not None:
+            return hit
+        split = _pole_split(data.column("pole").to_pylist(), local)
+        with self._lock:
+            self._poles[local] = split
+        return split
+
     def _row(
         self, kind: str, table: str, layer: int, index: int, pole: int | None,
     ) -> dict[str, Any] | None:
@@ -546,10 +572,11 @@ class UnitCatalog:
         if data is None:
             return None
         if KINDS[kind].per_layer:
-            f = int(data.num_rows) // 2
-            if pole is None or not 0 <= int(index) < f:
+            plus, minus = self._pole_split(local, data)
+            count = plus if pole is not None and pole > 0 else minus
+            if pole is None or not 0 <= int(index) < count:
                 return None
-            row = int(index) if pole > 0 else f + int(index)
+            row = int(index) if pole > 0 else plus + int(index)
         else:
             found = self._row_index(kind, local, data).get((int(layer), int(index)))
             if found is None:
@@ -621,8 +648,8 @@ class UnitCatalog:
     def pole_tops(self, kind: str, layer: int, column: str = "act_top") -> "torch.Tensor | None":
         """A per-layer kind's ``column`` (``act_top``; a query neuron's
         ``k_act_top`` / ``q_act_top``) at ``layer`` as ``[2, width]`` (``+``
-        poles, then ``−``), ``≥ 0``; ``None`` where the layer has no table
-        (a query neuron's attention layer)."""
+        poles, then ``−``; a one-pole MLP's ``−`` row 0), ``≥ 0``; ``None``
+        where the layer has no table (a query neuron's attention layer)."""
         import torch
 
         _pa, pq = _arrow()
@@ -633,17 +660,19 @@ class UnitCatalog:
         if not path.is_file():
             return None
         table = pq.read_table(str(path), columns=["pole", column]).to_pydict()
-        rows = len(table[column])
-        f = rows // 2
-        if rows % 2 or (f and (table["pole"][0] <= 0 or table["pole"][f] >= 0)):
+        plus, minus = _pole_split(table["pole"], f"{tables.folder}/acts/{path.name}")
+        if minus not in (0, plus):
             raise UnitCatalogError(
-                f"the bound catalog's {tables.folder}/acts/{path.name} is not + poles then − poles"
+                f"the bound catalog's {tables.folder}/acts/{path.name} has {plus} + poles "
+                f"and {minus} − poles"
             )
         values = torch.tensor(
             [float("nan") if v is None else float(v) for v in table[column]],
             dtype=torch.float32,
-        )
-        return values.nan_to_num(0.0).clamp_min(0.0).reshape(2, f)
+        ).nan_to_num(0.0).clamp_min(0.0)
+        if minus == 0:
+            values = torch.cat([values, torch.zeros_like(values)])
+        return values.reshape(2, plus)
 
     def expert_tops(self) -> dict[int, "torch.Tensor"]:
         """Every MoE layer's experts' ``out_top`` (``[n_experts]``, ``≥ 0``);
@@ -654,9 +683,10 @@ class UnitCatalog:
 
     @functools.cached_property
     def reading_scales(self) -> "UnitScales":
-        """The ``"catalog"`` reading scales: every pole's ``act_top`` and every
-        head's ``out_top`` (:func:`~drowse.units.stats.reading_scales`), a
-        layer's heads as many as it has.  Disk only; read once per opened
+        """The ``"catalog"`` reading scales: every neuron and attention
+        neuron pole's ``act_top`` and every head's and expert's ``out_top``
+        (:func:`~drowse.units.stats.reading_scales`), a layer's heads as many
+        as it has.  Disk only; read once per opened
         binding.  A table missing or of the wrong shape is a
         :class:`UnitCatalogError`."""
         from drowse.units.stats import reading_scales
@@ -671,10 +701,16 @@ class UnitCatalog:
             if top is None:
                 raise UnitCatalogError(f"the bound catalog has no neurons/acts/L{layer:02d}.parquet")
             neuron_top[layer] = top
+        attn_top = {
+            layer: top for layer in range(n_layers)
+            if (top := self.pole_tops("attn", layer)) is not None
+        }
         return reading_scales(
             neuron_top, head_top,
             source="catalog",
             detail=f"neuron-lens catalog {self.identity}",
+            attn_top=attn_top,
+            expert_top=self.expert_tops(),
         )
 
     @functools.cached_property

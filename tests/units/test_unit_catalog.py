@@ -100,18 +100,22 @@ def _head_table(table: str) -> Any:
     return pa.table({**keys, **extra})
 
 
-def _parquet_paths() -> list[str]:
+def _parquet_paths(dense: bool = False) -> list[str]:
+    """The dataset's tables: a hybrid sparse model's (attention and query
+    neurons, experts), or with ``dense`` a dense model's (neurons and heads:
+    what the tiny session's Llama has)."""
+    kinds = (("neurons", range(N_LAYERS)),) if dense else (
+        ("neurons", range(N_LAYERS)), ("attn_neurons", range(N_LAYERS)),
+        ("query_neurons", QUERY_LAYERS),
+    )
     paths = [
         f"{SLUG}/{folder}/{table}/L{layer:02d}.parquet"
-        for folder, layers in (
-            ("neurons", range(N_LAYERS)), ("attn_neurons", range(N_LAYERS)),
-            ("query_neurons", QUERY_LAYERS),
-        )
+        for folder, layers in kinds
         for table in ("labels", "acts") for layer in layers
     ]
-    return paths + [f"{SLUG}/heads/{table}.parquet" for table in ("labels", "acts")] + [
-        f"{SLUG}/experts/acts.parquet",
-    ]
+    return paths + [f"{SLUG}/heads/{table}.parquet" for table in ("labels", "acts")] + (
+        [] if dense else [f"{SLUG}/experts/acts.parquet"]
+    )
 
 
 def _remote_table(path: str) -> Any:
@@ -140,8 +144,8 @@ def _fake_counts() -> Any:
     return counts
 
 
-def _remote_paths() -> list[str]:
-    return [*_parquet_paths(), COUNTS_PATH]
+def _remote_paths(dense: bool = False) -> list[str]:
+    return [*_parquet_paths(dense), COUNTS_PATH]
 
 
 #: Files the dataset holds that a binding never copies: the bulk tables, the
@@ -178,7 +182,7 @@ def hub(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]:
 
     import huggingface_hub
 
-    calls: dict[str, Any] = {"listings": 0, "reads": [], "downloads": []}
+    calls: dict[str, Any] = {"listings": 0, "reads": [], "downloads": [], "dense": False}
 
     class FakeApi:
         def dataset_info(self, repo_id: str, *, revision: str) -> Any:
@@ -186,7 +190,7 @@ def hub(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]:
             calls["listings"] += 1
             siblings = [
                 SimpleNamespace(rfilename=path)
-                for path in sorted([*_remote_paths(), *_SKIPPED_PATHS])
+                for path in sorted([*_remote_paths(calls["dense"]), *_SKIPPED_PATHS])
             ]
             return SimpleNamespace(siblings=siblings)
 
@@ -212,6 +216,13 @@ def hub(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]:
     monkeypatch.setattr(cat, "_read_remote_table", read_remote)
     monkeypatch.setattr(cat, "_download_remote", download)
     return calls
+
+
+@pytest.fixture
+def dense_hub(hub: dict[str, Any]) -> dict[str, Any]:
+    """The fake Hub listing a dense model's tables (the tiny session's)."""
+    hub["dense"] = True
+    return hub
 
 
 REPO = f"stdlogits/neuron-lens-{FAMILY}"
@@ -413,7 +424,7 @@ def test_missing_pyarrow_is_a_503(monkeypatch: pytest.MonkeyPatch, catalogued: s
 
 
 def test_session_unit_views_carry_the_catalog(
-    hub: dict[str, Any], monkeypatch: pytest.MonkeyPatch, make_tiny_session: Any,
+    dense_hub: dict[str, Any], monkeypatch: pytest.MonkeyPatch, make_tiny_session: Any,
 ) -> None:
     session = make_tiny_session()
     monkeypatch.setattr(cat, "CATALOG_MODELS", {
@@ -442,7 +453,7 @@ def test_session_unit_views_carry_the_catalog(
 
 
 def test_a_catalog_bound_by_another_process_reaches_a_running_session(
-    hub: dict[str, Any], monkeypatch: pytest.MonkeyPatch, make_tiny_session: Any,
+    dense_hub: dict[str, Any], monkeypatch: pytest.MonkeyPatch, make_tiny_session: Any,
 ) -> None:
     """Regression: the session's binding cached its first open, a "no
     catalog" included, so a ``drowse unit fetch`` from another terminal never
@@ -494,7 +505,7 @@ def test_a_binding_view_never_contradicts_itself(
 
 
 def test_unit_activity_peaks_carry_the_label_of_the_pole_that_peaked(
-    hub: dict[str, Any], monkeypatch: pytest.MonkeyPatch, make_tiny_session: Any,
+    dense_hub: dict[str, Any], monkeypatch: pytest.MonkeyPatch, make_tiny_session: Any,
 ) -> None:
     """The Units room lists a conversation's most active units with their
     labels and filters to the labelled ones, so each activity peak carries
@@ -531,7 +542,7 @@ def test_unit_activity_peaks_carry_the_label_of_the_pole_that_peaked(
 
 
 def test_labels_read_every_pole_from_the_catalog(
-    hub: dict[str, Any], monkeypatch: pytest.MonkeyPatch, make_tiny_session: Any,
+    dense_hub: dict[str, Any], monkeypatch: pytest.MonkeyPatch, make_tiny_session: Any,
 ) -> None:
     """``units.labels`` (the token anatomy's rows): both poles of a neuron,
     a head once, each unit once in the order asked; unbound, no rows and the
@@ -558,7 +569,7 @@ def test_labels_read_every_pole_from_the_catalog(
 
 
 def test_a_bound_catalog_sets_the_reading_scale_and_the_token_mask(
-    hub: dict[str, Any], monkeypatch: pytest.MonkeyPatch, make_tiny_session: Any,
+    dense_hub: dict[str, Any], monkeypatch: pytest.MonkeyPatch, make_tiny_session: Any,
 ) -> None:
     """Decision 1 and 2 (Qwen3-8B: the neutral act_top sat a median 12x below
     the catalog's, and tokens neuron-lens saw under 5 times in 88M topped the
@@ -631,7 +642,7 @@ def test_a_bound_catalog_sets_the_reading_scale_and_the_token_mask(
 
 
 def test_a_unit_probe_digest_follows_a_catalog_bound_after_attach(
-    hub: dict[str, Any], monkeypatch: pytest.MonkeyPatch, make_tiny_session: Any,
+    dense_hub: dict[str, Any], monkeypatch: pytest.MonkeyPatch, make_tiny_session: Any,
 ) -> None:
     """Regression: the digest kept the reading scale from attach while every
     run's tap read the scales current at bind, so after a catalog was bound

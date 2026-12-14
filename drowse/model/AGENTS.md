@@ -19,7 +19,7 @@ package supplies the mechanisms.
 | `readout.py` | final residual to logits (`LogitReadout`, `get_unembedding`, `get_final_norm`) |
 | `blocks.py` | `BlockSpec`/`ModelSpec`: dense decoder blocks described for transport and unit reads; `model_spec`, `block_specs`, `verify_model_spec`, reference `block_forward` |
 | `anatomy.py` | `Anatomy`/`LayerAnatomy`: every decoder layer's parts for units and residual capture (norm layout, mixer and its output projection, dense or sparse MLP, the mid point), for every family neuron-lens catalogs; `model_anatomy` |
-| `units.py` | neuron writes and pole reads, head write and read rows, from a `BlockSpec` (fp32, CPU) |
+| `units.py` | every unit kind's directions from a `LayerAnatomy` (neuron writes and pole reads, head writes, attention neuron writes and value/gate rows, query neuron key/query rows), and a dense head's read rows from a `BlockSpec` (fp32, CPU) |
 | `layers.py` | the one layer-selector parser, formatter and resolvers |
 | `tokens.py` | `special_token_ids`, `last_content_index` |
 | `chat.py` | `ChatTraits`: per-session chat facts and render cache |
@@ -222,19 +222,28 @@ means and the units hang off it. A layer with no known mixer, MLP or output
 projection raises `UnsupportedBlockError`.
 
 Unit directions (`units.py`) are fp32 CPU tensors with neuron-lens's
-definitions. Neuron `n` is coordinate `n` of the down projection's input.
-`neuron_write(spec, n)` is `s * gamma_out (.) W_down[:, n]` (`gamma_out` the MLP
-output norm's gain, `s` the layer scalar), the `+` pole's write as it lands at
-`out`; the `-` pole writes its negation. `neuron_read(spec, n, pole)` is `a^ +- b^`
-for the unit rows `a = gamma_in (.) W_gate[n]`, `b = gamma_in (.) W_up[n]`, not
-renormalized. `neuron_writes`/`neuron_reads`/`neuron_read_rows` are the
-whole-layer matrices. `head_write_matrix(spec, h)` is
-`gamma_attn_out (.) W_O[:, h*hd:(h+1)*hd]` (`[d, head_dim]`), landing at `mid`
-before the scalar; `head_read_rows(spec, h)` gives the query rows and the KV
-head's key and value rows (keys as values when `v` is absent), each times the
-attention input norm's gain. An index outside the block raises `UnitIndexError`
-(400); whether a `NeuronRef`/`HeadRef` names a block of the model is the
-caller's check.
+definitions, functions of a layer's `LayerAnatomy` (`layer_anatomy(block,
+index, d_model)` for a caller holding only a layer). Neuron `n` is coordinate
+`n` of the down projection's input (a sparse layer's: expert `n // I`'s
+neuron `n % I`, then the shared expert's). `neuron_write(lay, n)` is
+`s * gamma_out (.) W_down[:, n]` (`gamma_out` the MLP output norm's gain, `s`
+the layer scalar), the `+` pole's write as it lands at `out`; the `-` pole
+writes its negation. `neuron_read(lay, n, pole)` is `a^ +- b^` for the unit rows
+`a = gamma_in (.) W_gate[n]`, `b = gamma_in (.) W_up[n]`, not renormalized (an
+ungated MLP's `+-a^`). `neuron_writes`/`neuron_reads`/`neuron_read_rows` are the
+whole-layer matrices. `head_write_matrix(lay, h)` is
+`gamma_mix_out (.) W_O[:, h*hd:(h+1)*hd]` (`[d, head_dim]`), landing at `mid`
+before the scalar; `attn_neuron_write(lay, n)` is its column `n`;
+`attn_neuron_rows(lay)` the value rows (the KV head's `W_V` row; a DeltaNet's
+own, its convolution's taps summed) and gate rows (`q_proj`'s gate half; a
+DeltaNet's `z`), and `query_neuron_rows(lay)` a DeltaNet's key and query rows
+(taps summed), each times the mixer input norm's gain. Under LayerNorms
+(GPT-NeoX) writes and read rows are centred, as neuron-lens's `centre`.
+`head_read_rows(spec, h)` gives a dense block's query rows and the KV head's key
+and value rows (keys as values when `v` is absent), each times the attention
+input norm's gain. An index outside the layer, or a kind the layer lacks,
+raises `UnitIndexError` (400); whether a reference names a layer of the model
+is the caller's check.
 
 ## Layer selectors and token spans
 

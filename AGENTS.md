@@ -18,11 +18,13 @@ concept the 1-node case; `personas` is a 107-node flat fan, `emotions` a
 term (vectors, poles, `~`/`|` projections, `!` ablations, `%` manifold
 positions, lens, SAE and neuron atoms) lowers at generation time to one
 per-layer injection whose semantics are `geometry/inject.py::subspace_inject`;
-the one exception is a unit mean-ablation (`!neuron/…`, `!head/…`), which
-rewrites a projection's input (`UnitOp`) instead of the residual.
+the one exception is a unit mean-ablation (`!neuron/…`, `!head/…`, `!attn/…`,
+`!expert/…`), which rewrites a projection's input (`UnitOp`), or adds to a
+sparse layer's experts' output (`SparseUnitOp`), instead of the residual.
 Coefficients are per call; the model is never mutated. Four read families
 measure the same forward: geometry probes (the whitened `Monitor`), the
-Jacobian lens, SAEs and units (MLP neurons and attention heads).
+Jacobian lens, SAEs and units (MLP neurons, attention heads, attention and
+query neurons, experts: every kind neuron-lens catalogs).
 
 `ARCHITECTURE.md` is the cross-cutting design; each package has an `AGENTS.md`
 reference; `README.md` is the user guide (it ships to PyPI).
@@ -78,7 +80,7 @@ drowse sae train MODEL NAME [--corpus FILE] [--layer L] [--tokens N] [...trainin
 drowse sae fetch MODEL saelens:RELEASE [--layer L] [--revision REV]
 drowse sae ls MODEL | show MODEL [SRC] | use MODEL SRC | rm MODEL [SRC] [-y]
 drowse config show [-c PATH...] [--no-default] [-m MODEL] | validate FILE
-drowse unit read UNIT -m MODEL [-k K] [--hide-hubs] | stats UNIT -m MODEL      # neuron/L8n344, head/L20h17
+drowse unit read UNIT -m MODEL [-k K] [--hide-hubs] | stats UNIT -m MODEL      # neuron/L8n344, head/L20h17, attn/L3a165, query/L7q440, expert/L5e12
 drowse unit top TOKEN -m MODEL [--by writes|fires] [--layers L] [-k K] | find SELECTOR -m MODEL [-k K] [--layers L]
 drowse unit fetch MODEL [-f] | ls [MODEL] | rm MODEL -y        # neuron-lens catalog: every model it releases
 

@@ -32,8 +32,11 @@ from pydantic import Field
 
 from drowse.model.layers import parse_layer_selector
 from drowse.server.response_models import (
+    AttnReadJSON,
+    ExpertReadJSON,
     HeadReadJSON,
     NeuronReadJSON,
+    QueryReadJSON,
     UnitCatalogJSON,
     UnitFindJSON,
     UnitLabelsJSON,
@@ -77,7 +80,7 @@ def register_unit_routes(app: FastAPI) -> None:
     @router.get("/instruments/units/read")
     async def unit_read(
         unit: str, k: int = 8, hide_hubs: bool = False,
-    ) -> NeuronReadJSON | HeadReadJSON:
+    ) -> NeuronReadJSON | HeadReadJSON | AttnReadJSON | QueryReadJSON | ExpertReadJSON:
         """One unit from its weights (the unit view)."""
         async with session_lock(app):
             read = await run_in_thread(session.units.read, unit, k=k, hide_hubs=hide_hubs)
@@ -125,10 +128,11 @@ def register_unit_routes(app: FastAPI) -> None:
     @router.get("/instruments/units/labels")
     def unit_labels(units: str) -> UnitLabelsJSON:
         """The catalog's labels for up to ``MAX_LABEL_UNITS`` comma-separated
-        units, per neuron pole and per head (disk only, no lock)."""
+        units, per pole of a poled kind (neuron, attention and query neuron)
+        and per head or expert (disk only, no lock)."""
         names = [name.strip() for name in units.split(",") if name.strip()]
         if not names:
-            raise HTTPException(400, "units names at least one neuron/… or head/… unit")
+            raise HTTPException(400, "units names at least one unit (neuron/…, head/…, attn/…, query/…, expert/…)")
         if len(names) > MAX_LABEL_UNITS:
             raise HTTPException(400, f"units names at most {MAX_LABEL_UNITS} units")
         return session.units.labels(names)  # type: ignore[return-value]

@@ -17,6 +17,7 @@ from drowse.model.units import UnitIndexError, neuron_write
 from drowse.steering.triggers import Trigger
 from tests.support.sessions import forward_logits, register_vectors
 from tests.support.units import patched_forward_logits
+from tests.support.anatomy import lay
 
 TEXT = "a probe sentence for the units"
 
@@ -254,7 +255,7 @@ def test_an_ablated_generation_runs_its_ops_and_leaves_no_hook(
 
 def test_a_neuron_push_is_the_kernel_on_its_write_direction(tiny_session: Any) -> None:
     block = _blocks(tiny_session)[2]
-    write = neuron_write(block, 11)
+    write = neuron_write(lay(block), 11)
     tiny_session.registry.put_profile("local/w", {2: write.clone()})
     for alpha in ("0.7", "-0.7"):
         with tiny_session.steering(f"{alpha} neuron/L2n11"):
@@ -315,7 +316,7 @@ def test_units_on_an_undescribed_model_are_a_422(
     def refuse(_model: Any) -> Any:
         raise UnsupportedBlockError("fused gate-up projection ('gate_up_proj')", layer=0)
 
-    monkeypatch.setattr(runtime_mod, "model_spec", refuse)
+    monkeypatch.setattr(runtime_mod, "model_anatomy", refuse)
     session = make_tiny_session()
     for call in (
         lambda: session.steering("!neuron/L1n3"),

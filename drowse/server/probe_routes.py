@@ -5,7 +5,7 @@ probe shape.  A Monitor probe is a :class:`~drowse.geometry.manifold.Manifold` �
 2-node concept axis is the rank-1 case, a discover / curved fit the rank-R case
 — attached via ``add_probe`` / ``remove_probe``; a ``jlens/<word>`` or
 ``sae/<id>`` selector lands on the session's readout-channel registries, and a
-``neuron/…`` or ``head/…`` unit on the units family, each listed alongside.
+unit (``neuron/…``, ``head/…``, ``attn/…``, ``expert/…``) on the units family, each listed alongside.
 
 Live per-token scoring during generation rides the WS ``measurements`` envelope
 and the OpenAI / Ollama reading extensions, not a route here.

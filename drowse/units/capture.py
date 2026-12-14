@@ -1,18 +1,31 @@
 """The unit tap: the probed units' activations at the last position, per forward.
 
-One forward hook per touched module (a down projection for neurons, an output
-projection for heads), installed only while a probe or gate reads it.  Each
-hook does device work only: one ``index_select`` of its units' coordinates at
-the last position into a preallocated ring row (``out=``, nothing allocated),
-plus, for a sandwich block's head, the output row's norm (the per-position
-scale of Gemma's post-attention norm).  Forward hooks run after every forward
-pre-hook, so a probe reads the activation the model actually used, after any
-unit ablation.  The ring is :data:`~drowse.readout.types.AGG_TAIL_DEPTH`
+One forward hook per touched module, installed only while a probe or gate
+reads it:
+
+- a dense neuron's down projection, a gated mixer's output projection for
+  its attention neurons: one ``index_select`` of the units' coordinates at
+  the last position into a preallocated ring row (``out=``);
+- a mixer's output projection for its heads: their ``head_dim`` slices, plus
+  the output row's norm where a norm follows the mixer (its per-position
+  scale, the LN rule);
+- a sparse layer's experts module for its neurons and experts: their
+  activations recomputed at the last row from the experts' input and the
+  model's own routing (a routed neuron's ``ρ · act(g) · u``, a shared one's
+  ``σ(s) · act(g) · u``, an expert's ``‖ρ W_down^e (act(g) ⊙ u)‖``), a few
+  small matrix-vector products into the ring.
+
+Device work only: no allocation in a dense hook, no host sync in any.
+Forward hooks run after every forward pre-hook, so a probe on a dense site
+reads the activation the model actually used, after any unit ablation (a
+sparse unit reads its routed activation, before an ablation's correction of
+the experts' output).  The ring is :data:`~drowse.readout.types.AGG_TAIL_DEPTH`
 forwards deep; the module that runs last in a forward advances the count.
 
-Values are computed after the forward (:meth:`UnitTap.values_at`): a neuron's
-``act`` over its pole's scale, a head's ``‖W_O^h z_h‖`` (times the sandwich
-scale) over its scale, as one fp32 vector the caller moves to the host once.
+Values are computed after the forward (:meth:`UnitTap.values_at`): a
+neuron's or an attention neuron's activation over its pole's scale, a
+head's write norm or an expert's output norm over its scale, as one fp32
+vector the caller moves to the host once.
 """
 
 from __future__ import annotations
@@ -24,7 +37,7 @@ from typing import Any
 import torch
 import torch.nn as nn
 
-from drowse.model.blocks import BlockSpec
+from drowse.model.anatomy import LayerAnatomy, SparseMLP, experts_call
 from drowse.model.units import head_write_matrix
 from drowse.units.runtime import UnitSite
 from drowse.units.stats import ScaleSource
@@ -37,32 +50,55 @@ SCALE_FLOOR = 1e-6
 
 @dataclass(frozen=True, eq=False)
 class TapUnit:
-    """One unit the tap reads: its site, block and reading scale (a neuron's
-    ``[+, −]`` pole pair, a head's single scale)."""
+    """One unit the tap reads: its site and reading scale (a neuron's or an
+    attention neuron's ``[+, −]`` pole pair, a head's or an expert's single
+    scale)."""
 
     name: str
     site: UnitSite
-    block: BlockSpec
     scale: torch.Tensor
+
+    @property
+    def anatomy(self) -> LayerAnatomy:
+        lay = self.site.anatomy
+        if lay is None:
+            raise ValueError(f"{self.name}: its site carries no layer anatomy")
+        return lay
 
 
 @dataclass
 class _Module:
     module: nn.Module
-    kind: str
+    kind: str          # "coordinate" | "head" | "sparse"
     order: tuple[int, int]
     index: torch.Tensor
     start: int
     stop: int
     rows: int
     norm_col: int | None
+    sparse: "_Sparse | None" = None
+
+
+@dataclass(frozen=True, eq=False)
+class _Sparse:
+    """A sparse layer's tapped units: its neurons' gate and up rows ``[k, d]``,
+    their experts (``-1`` for the shared expert's), and the experts read
+    whole."""
+
+    mlp: SparseMLP
+    gate: torch.Tensor
+    up: torch.Tensor
+    expert_of: torch.Tensor
+    neuron_cols: torch.Tensor
+    experts: tuple[int, ...]
+    expert_cols: tuple[int, ...]
 
 
 @dataclass(frozen=True, eq=False)
 class _HeadGroup:
     """The heads of one ``head_dim`` in a tap: their positions in
     :attr:`UnitTap.names`, ring columns ``[k, head_dim]``, write grams
-    ``[k, head_dim, head_dim]``, scales, and sandwich-norm columns (``-1``
+    ``[k, head_dim, head_dim]``, scales, and output-norm columns (``-1``
     for a head without one)."""
 
     pos: torch.Tensor
@@ -72,6 +108,11 @@ class _HeadGroup:
     norm_col: torch.Tensor
     norm_dim: torch.Tensor
     norm_eps: torch.Tensor
+
+
+def _signed(unit: TapUnit) -> bool:
+    """Whether the unit's activation is signed with a scale per pole."""
+    return unit.site.kind in ("neuron", "attn")
 
 
 class UnitTap:
@@ -95,27 +136,24 @@ class UnitTap:
         self._device = device
         self._handles: list[Any] = []
         self._fwd = 0
-        # Group units by module: one hook and one index tensor each.
-        groups: dict[int, list[int]] = {}
+        # Group units by module and kind: one hook and one index tensor each.
+        groups: dict[tuple[int, str], list[int]] = {}
         for i, unit in enumerate(units):
-            groups.setdefault(id(unit.site.module), []).append(i)
+            site = unit.site
+            kind = "sparse" if site.sparse else ("head" if site.kind == "head" else "coordinate")
+            groups.setdefault((id(site.module), kind), []).append(i)
         modules: list[_Module] = []
         act_cols = 0
         norm_cols = 0
-        # ring columns of each unit's activation (neurons: 1, heads: head_dim)
+        # ring columns of each unit's activation (heads: head_dim, others: 1)
         unit_cols: dict[int, tuple[int, int]] = {}
         unit_norm: dict[int, int | None] = {}
-        for members in groups.values():
+        for (_key, kind), members in groups.items():
             first = units[members[0]]
             site = first.site
-            if site.kind == "neuron":
-                index = [units[i].site.ref.index for i in members]
-                width = 1
-            else:
-                index = [units[i].site.ref.index for i in members]
-                width = site.stop - site.start
+            width = site.stop - site.start if kind == "head" else 1
             norm_col = None
-            if site.kind == "head" and first.block.attn_out_norm is not None:
+            if kind == "head" and first.anatomy.mixer_out_norm is not None:
                 norm_col = norm_cols
                 norm_cols += 1
             start = act_cols
@@ -123,23 +161,72 @@ class UnitTap:
                 unit_cols[i] = (start + slot * width, start + (slot + 1) * width)
                 unit_norm[i] = norm_col
             act_cols += width * len(members)
+            sparse = self._sparse(units, members, unit_cols) if kind == "sparse" else None
             modules.append(_Module(
                 module=site.module,
-                kind=site.kind,
-                order=(site.layer, 1 if site.kind == "neuron" else 0),
-                index=torch.tensor(index, dtype=torch.long, device=device),
+                kind=kind,
+                order=(site.layer, 0 if site.module is first.anatomy.mixer.out else 1),
+                index=torch.tensor([units[i].site.ref.index for i in members], dtype=torch.long, device=device),
                 start=start,
                 stop=act_cols,
                 rows=len(members),
                 norm_col=norm_col,
+                sparse=sparse,
             ))
         self._modules = modules
-        self._terminal = max(modules, key=lambda m: m.order).module
+        # The hook that runs last in a forward advances the count: the
+        # latest module's, and of two hooks on it (a mixer's heads and its
+        # attention neurons) the later registered.
+        self._terminal = max(enumerate(modules), key=lambda pair: (pair[1].order, pair[0]))[1]
         self.acts = torch.zeros(self.depth, act_cols, dtype=dtype, device=device)
         self.norms = torch.zeros(
             self.depth, max(norm_cols, 1), dtype=torch.float32, device=device,
         )
         self._build_readout(units, unit_cols, unit_norm)
+
+    def _sparse(
+        self, units: Sequence[TapUnit], members: list[int], unit_cols: dict[int, tuple[int, int]],
+    ) -> _Sparse:
+        """The rows a sparse layer's hook recomputes its units from."""
+        mlp = units[members[0]].anatomy.mlp
+        assert isinstance(mlp, SparseMLP)
+        device = self._device
+        routed = mlp.n_experts * mlp.expert_dim
+        gate_rows, up_rows, expert_of, neuron_cols = [], [], [], []
+        experts, expert_cols = [], []
+        gate_up = mlp.gate_up.detach()
+        for i in members:
+            site = units[i].site
+            if site.kind == "expert":
+                experts.append(site.ref.index)
+                expert_cols.append(unit_cols[i][0])
+                continue
+            n = site.ref.index
+            if n < routed:
+                e, j = divmod(n, mlp.expert_dim)
+                gate_rows.append(gate_up[e, j])
+                up_rows.append(gate_up[e, mlp.expert_dim + j])
+                expert_of.append(e)
+            else:
+                assert mlp.shared is not None and mlp.shared.up is not None
+                j = n - routed
+                gate_rows.append(mlp.shared.gate.weight.detach()[j])
+                up_rows.append(mlp.shared.up.weight.detach()[j])
+                expert_of.append(-1)
+            neuron_cols.append(unit_cols[i][0])
+        d = int(gate_up.shape[2])
+
+        def stack(rows: list[torch.Tensor]) -> torch.Tensor:
+            if not rows:
+                return torch.zeros(0, d, dtype=gate_up.dtype, device=gate_up.device)
+            return torch.stack(rows).to(device=gate_up.device)
+
+        return _Sparse(
+            mlp=mlp, gate=stack(gate_rows), up=stack(up_rows),
+            expert_of=torch.tensor(expert_of, dtype=torch.long, device=gate_up.device),
+            neuron_cols=torch.tensor(neuron_cols, dtype=torch.long, device=device),
+            experts=tuple(experts), expert_cols=tuple(expert_cols),
+        )
 
     def _build_readout(
         self,
@@ -148,17 +235,25 @@ class UnitTap:
         unit_norm: dict[int, int | None],
     ) -> None:
         device = self._device
-        neurons = [i for i, u in enumerate(units) if u.site.kind == "neuron"]
+        signed = [i for i, u in enumerate(units) if _signed(u)]
+        single = [i for i, u in enumerate(units) if u.site.kind == "expert"]
         heads = [i for i, u in enumerate(units) if u.site.kind == "head"]
-        self._neuron_pos = torch.tensor(neurons, dtype=torch.long, device=device)
         self._n_units = len(units)
-        self._neuron_cols = torch.tensor(
-            [unit_cols[i][0] for i in neurons], dtype=torch.long, device=device,
+        self._signed_pos = torch.tensor(signed, dtype=torch.long, device=device)
+        self._signed_cols = torch.tensor(
+            [unit_cols[i][0] for i in signed], dtype=torch.long, device=device,
         )
-        scales = [units[i].scale.clamp_min(SCALE_FLOOR) for i in neurons]
+        scales = [units[i].scale.clamp_min(SCALE_FLOOR) for i in signed]
         pair = torch.stack(scales) if scales else torch.zeros(0, 2)
-        self._neuron_plus = pair[:, 0].to(device=device, dtype=torch.float32)
-        self._neuron_minus = pair[:, 1].to(device=device, dtype=torch.float32)
+        self._signed_plus = pair[:, 0].to(device=device, dtype=torch.float32)
+        self._signed_minus = pair[:, 1].to(device=device, dtype=torch.float32)
+        self._single_pos = torch.tensor(single, dtype=torch.long, device=device)
+        self._single_cols = torch.tensor(
+            [unit_cols[i][0] for i in single], dtype=torch.long, device=device,
+        )
+        self._single_scale = torch.stack([
+            units[i].scale.reshape(()).clamp_min(SCALE_FLOOR) for i in single
+        ]).to(device=device, dtype=torch.float32) if single else torch.zeros(0, device=device)
         # Heads read in one group per head width: a model may mix sizes
         # (Gemma 4's sliding and global layers), and each group's write norm
         # is one batched quadratic form ``zᵀ G z`` over its own ``head_dim``.
@@ -180,16 +275,16 @@ class UnitTap:
         device = self._device
         grams = []
         for i in members:
-            m = head_write_matrix(units[i].block, units[i].site.ref.index)
+            m = head_write_matrix(units[i].anatomy, units[i].site.ref.index)
             grams.append(m.T @ m)
         norm_index: list[int] = []
         norm_dim: list[float] = []
         norm_eps: list[float] = []
         for i in members:
             col = unit_norm[i]
-            out_norm = units[i].block.attn_out_norm
+            out_norm = units[i].anatomy.mixer_out_norm
             norm_index.append(-1 if col is None else int(col))
-            norm_dim.append(float(units[i].block.d_model))
+            norm_dim.append(float(units[i].anatomy.mixer.out.out_features))
             norm_eps.append(0.0 if out_norm is None else float(out_norm.eps))
         return _HeadGroup(
             pos=torch.tensor(members, dtype=torch.long, device=device),
@@ -223,8 +318,13 @@ class UnitTap:
         self._fwd = 0
         try:
             for entry in self._modules:
+                if entry.kind == "sparse":
+                    self._handles.append(entry.module.register_forward_hook(
+                        self._sparse_hook(entry), with_kwargs=True,
+                    ))
+                    continue
                 hook = (
-                    self._neuron_hook(entry) if entry.kind == "neuron"
+                    self._coordinate_hook(entry) if entry.kind == "coordinate"
                     else self._head_hook(entry)
                 )
                 self._handles.append(entry.module.register_forward_hook(hook))
@@ -237,11 +337,11 @@ class UnitTap:
             handle.remove()
         self._handles = []
 
-    def _advance(self, module: nn.Module) -> None:
-        if module is self._terminal:
+    def _advance(self, entry: _Module) -> None:
+        if entry is self._terminal:
             self._fwd += 1
 
-    def _neuron_hook(self, entry: _Module) -> Any:
+    def _coordinate_hook(self, entry: _Module) -> Any:
         acts = self.acts
         index = entry.index
 
@@ -252,7 +352,37 @@ class UnitTap:
                 last = last.to(acts.dtype)
             slot = self._fwd % self.depth
             torch.index_select(last, 0, index, out=acts[slot, entry.start:entry.stop])
-            self._advance(module)
+            self._advance(entry)
+
+        return hook
+
+    def _sparse_hook(self, entry: _Module) -> Any:
+        acts = self.acts
+        sparse = entry.sparse
+        assert sparse is not None
+        mlp = sparse.mlp
+
+        def hook(
+            module: nn.Module, args: tuple[Any, ...], kwargs: dict[str, Any], _output: Any,
+        ) -> None:
+            x, idx, weight = experts_call(args, kwargs)
+            x, idx, weight = x[-1], idx[-1], weight[-1].float()
+            slot = self._fwd % self.depth
+            if sparse.expert_of.numel():
+                act = mlp.act(torch.mv(sparse.gate, x).float()) * torch.mv(sparse.up, x).float()
+                rho = (weight[None, :] * (idx[None, :] == sparse.expert_of[:, None])).sum(-1)
+                if mlp.shared_gate is not None:
+                    shared = torch.sigmoid(mlp.shared_gate(x[None]).float()).reshape(())
+                else:
+                    shared = torch.ones((), dtype=torch.float32, device=x.device)
+                factor = torch.where(sparse.expert_of >= 0, rho, shared)
+                acts[slot].index_copy_(0, sparse.neuron_cols, (act * factor).to(acts.dtype))
+            for e, col in zip(sparse.experts, sparse.expert_cols, strict=True):
+                gate, up = torch.mv(mlp.gate_up[e], x).float().chunk(2)
+                out = torch.mv(mlp.down[e], (mlp.act(gate) * up).to(x.dtype)).float()
+                rho_e = (weight * (idx == e)).sum()
+                acts[slot, col] = (out.norm() * rho_e).to(acts.dtype)
+            self._advance(entry)
 
         return hook
 
@@ -278,7 +408,7 @@ class UnitTap:
                 torch.linalg.vector_norm(
                     row, dtype=torch.float32, out=norms[slot, entry.norm_col],
                 )
-            self._advance(module)
+            self._advance(entry)
 
         return hook
 
@@ -291,19 +421,24 @@ class UnitTap:
     def values_at(self, fwd: int) -> tuple[torch.Tensor, torch.Tensor] | None:
         """``(values, raw)`` for forward ``fwd``, fp32 on the device, one entry
         per unit in :attr:`names` order: the probe value and the raw firing
-        (a neuron's ``act``, a head's write norm).  ``None`` once the forward
-        has left the ring (or before it ran)."""
+        (a neuron's or attention neuron's activation, a head's write norm, an
+        expert's output norm).  ``None`` once the forward has left the ring
+        (or before it ran)."""
         if not self.has(fwd):
             return None
         slot = fwd % self.depth
         row = self.acts[slot].float()
         values = torch.zeros(self._n_units, dtype=torch.float32, device=row.device)
         raw = torch.zeros_like(values)
-        if self._neuron_pos.numel():
-            act = row.index_select(0, self._neuron_cols)
-            scale = torch.where(act >= 0, self._neuron_plus, self._neuron_minus)
-            values.index_copy_(0, self._neuron_pos, act / scale)
-            raw.index_copy_(0, self._neuron_pos, act)
+        if self._signed_pos.numel():
+            act = row.index_select(0, self._signed_cols)
+            scale = torch.where(act >= 0, self._signed_plus, self._signed_minus)
+            values.index_copy_(0, self._signed_pos, act / scale)
+            raw.index_copy_(0, self._signed_pos, act)
+        if self._single_pos.numel():
+            norm = row.index_select(0, self._single_cols)
+            values.index_copy_(0, self._single_pos, norm / self._single_scale)
+            raw.index_copy_(0, self._single_pos, norm)
         for group in self._head_groups:
             z = row[group.cols]
             norm = torch.einsum(

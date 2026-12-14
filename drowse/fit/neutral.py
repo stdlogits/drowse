@@ -134,9 +134,8 @@ def _units_well_formed(units: NeutralUnits) -> bool:
 
 
 def _failed_on_a_described_model(cache: NeutralCache, model: Any) -> bool:
-    """Whether ``cache`` records its mid means as unavailable for a model
-    whose anatomy is described, or its unit statistics for one the block
-    description accepts.
+    """Whether ``cache`` records its mid means or unit statistics as
+    unavailable for a model whose anatomy is described.
 
     Only a refusal (discovery raises: the layers are outside the
     description) is a lasting property of the model.  Anything else that
@@ -147,20 +146,15 @@ def _failed_on_a_described_model(cache: NeutralCache, model: Any) -> bool:
     cache (memoized per live model; the caller holds the section a cache
     miss would need).
     """
+    if cache.units.tensors is not None and cache.mid.means is not None:
+        return False
     from drowse.model.anatomy import model_anatomy
-    from drowse.model.blocks import model_spec
 
-    def described(discover: Callable[[Any], Any]) -> bool:
-        try:
-            discover(model)
-        except Exception:  # noqa: BLE001 — refused (or not describable now): the record stands
-            return False
-        return True
-
-    return (
-        (cache.mid.means is None and described(model_anatomy))
-        or (cache.units.tensors is None and described(model_spec))
-    )
+    try:
+        model_anatomy(model)
+    except Exception:  # noqa: BLE001 — refused (or not describable now): the record stands
+        return False
+    return True
 
 
 def _load_or_compute_neutral_cache_locked(
@@ -436,12 +430,12 @@ def _unit_accumulator(
     Block discovery runs small forwards (the caller holds the exclusive
     section).  Any failure here is a reason, never an error.
     """
-    from drowse.model.blocks import model_spec
+    from drowse.model.anatomy import model_anatomy
 
     try:
-        spec = model_spec(model)
+        anatomy = model_anatomy(model)
         device = next(model.parameters()).device
-        return UnitStatsAccumulator(spec, device=device), None
+        return UnitStatsAccumulator(anatomy, device=device), None
     except Exception as exc:  # noqa: BLE001 — units never fail the neutral pass
         reason = f"{type(exc).__name__}: {exc}"
         log.info("Unit statistics unavailable for this model: %s", reason)

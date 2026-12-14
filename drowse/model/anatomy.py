@@ -44,7 +44,7 @@ from __future__ import annotations
 
 import threading
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
@@ -230,12 +230,13 @@ class LayerAnatomy:
 
 @dataclass(frozen=True, eq=False)
 class Anatomy:
-    """The model's layers and the residual's first term."""
+    """The model's layers, the residual's first term and the final norm."""
 
     embed: nn.Embedding
     embed_scale: float
     d_model: int
     layers: tuple[LayerAnatomy, ...]
+    final_norm: Norm
 
     @property
     def n_layers(self) -> int:
@@ -275,6 +276,7 @@ def model_anatomy(model: Any) -> Anatomy:
 
 def _discover(model: Any) -> Anatomy:
     from drowse.model.blocks import _embed_scale
+    from drowse.model.readout import get_final_norm
 
     embed = model.get_input_embeddings()
     if not isinstance(embed, nn.Embedding):
@@ -285,9 +287,29 @@ def _discover(model: Any) -> Anatomy:
     layers = tuple(
         _layer(index, block, d_model) for index, block in enumerate(get_layers(model))
     )
+    final = _norm(get_final_norm(model), d_model, "final norm", None)
+    if final is None:  # pragma: no cover - get_final_norm raises first
+        raise UnsupportedBlockError("the model has no final norm")
     return Anatomy(
         embed=embed, embed_scale=_embed_scale(embed), d_model=d_model, layers=layers,
+        final_norm=final,
     )
+
+
+_LAYERS: weakref.WeakKeyDictionary[nn.Module, LayerAnatomy] = weakref.WeakKeyDictionary()
+
+
+def layer_anatomy(block: nn.Module, index: int, d_model: int) -> LayerAnatomy:
+    """One decoder layer's anatomy from its module alone (memoized per
+    module), for a caller holding a layer but not its model."""
+    with _LOCK:
+        hit = _LAYERS.get(block)
+    if hit is not None and hit.layer == index:
+        return hit
+    found = _layer(index, block, d_model)
+    with _LOCK:
+        _LAYERS[block] = found
+    return found
 
 
 def _child(module: nn.Module, path: str) -> Any:
@@ -298,7 +320,7 @@ def _child(module: nn.Module, path: str) -> Any:
     return module
 
 
-def _norm(module: Any, dim: int, where: str, layer: int) -> Norm | None:
+def _norm(module: Any, dim: int, where: str, layer: int | None) -> Norm | None:
     if module is None:
         return None
     if isinstance(module, nn.LayerNorm):
@@ -357,6 +379,14 @@ def _layer(index: int, block: nn.Module, d_model: int) -> LayerAnatomy:
 def _linear(module: Any, what: str, layer: int) -> nn.Linear:
     if not isinstance(module, nn.Linear):
         raise UnsupportedBlockError(f"{what} is missing or not an nn.Linear", layer=layer)
+    if not module.weight.is_floating_point():
+        # bitsandbytes' Linear4bit / Linear8bitLt subclass nn.Linear but hold
+        # packed integer weights: reading their rows would read bytes.
+        raise UnsupportedBlockError(
+            f"{what} holds quantized weights ({type(module).__name__}, "
+            f"{module.weight.dtype}); the anatomy reads real weights",
+            layer=layer,
+        )
     return module
 
 
@@ -467,6 +497,18 @@ def _dense(index: int, mlp: nn.Module, d_model: int) -> DenseMLP:
     )
 
 
+def experts_call(
+    args: tuple[Any, ...], kwargs: Mapping[str, Any],
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """A sparse layer's experts call as ``(x [N, d], top-k index [N, k],
+    top-k weights [N, k])``, passed by position or by name."""
+    names = ("hidden_states", "top_k_index", "top_k_weights")
+    values = (*args, *(kwargs[name] for name in names[len(args):]))
+    x, idx, weight = values[:3]
+    x = x.reshape(-1, x.shape[-1])
+    return x, idx.reshape(x.shape[0], -1), weight.reshape(x.shape[0], -1)
+
+
 __all__ = [
     "MLP",
     "Anatomy",
@@ -476,5 +518,7 @@ __all__ = [
     "MixerKind",
     "Norm",
     "SparseMLP",
+    "experts_call",
+    "layer_anatomy",
     "model_anatomy",
 ]

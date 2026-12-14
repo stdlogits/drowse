@@ -34,6 +34,7 @@ from drowse.errors import (
     SteeringCompositionError,
 )
 from drowse.geometry.domains import BoxDomain, ManifoldDomain
+from drowse.model.anatomy import SparseMLP, experts_call
 from drowse.geometry.subspace import LayerSubspace
 from drowse.geometry.manifold import Manifold
 from drowse.geometry.inject import SynthesizedSubspace, _ortho_frame, subspace_inject
@@ -457,10 +458,14 @@ class UnitTerm:
     """One unit mean-ablation: coordinates ``[start, stop)`` of ``module``'s
     input (``width`` wide) become ``(1 − coeff)·x + coeff·mean``.
 
-    A neuron is one coordinate of a down projection's input, a head its
-    ``head_dim`` slice of an output projection's input; ``coeff`` 1 is exact
-    mean-ablation, any other value blends (``> 1`` overshoots past the mean,
-    ``< 0`` amplifies the deviation from it).
+    A dense neuron is one coordinate of a down projection's input, a head its
+    ``head_dim`` slice of an output projection's input, an attention neuron
+    one coordinate of it; ``coeff`` 1 is exact mean-ablation, any other value
+    blends (``> 1`` overshoots past the mean, ``< 0`` amplifies the deviation
+    from it).  A ``sparse`` term's module is a sparse layer's experts and
+    ``start`` its neuron (``kind="neuron"``) or expert (``"expert"``, its
+    mean the expert's mean output ``[d]``): the activation's change is added
+    to the experts' output (:class:`SparseUnitOp`).
     """
 
     name: str
@@ -471,6 +476,8 @@ class UnitTerm:
     mean: torch.Tensor
     coeff: float
     trigger: Trigger
+    sparse: SparseMLP | None = None
+    kind: str = "neuron"
 
 
 class UnitOp:
@@ -508,6 +515,154 @@ class UnitGroup:
 
     trigger: Trigger
     op: UnitOp
+
+
+class SparseUnitOp:
+    """A sparse layer's unit ablations as one correction to its experts' output.
+
+    Recomputes, at every row of the experts' input, each ablated unit's
+    activation ``a`` from the model's own routing (a routed neuron's ``ρ ·
+    act(g) · u``, a shared one's ``σ(s) · act(g) · u``, an expert's weighted
+    output ``ρ_e W_down^e (act(g) ⊙ u)``) and adds ``((keep − 1)·a + bias)``
+    times its write to the output: the output the MLP would have made had the
+    activation been ``keep·a + bias``.  Gathered rows and columns are built
+    once in the model's dtype; a forward is a few small products, no host
+    sync.
+    """
+
+    def __init__(
+        self,
+        mlp: SparseMLP,
+        neurons: "list[tuple[int, float, float]]",
+        experts: "list[tuple[int, float, torch.Tensor]]",
+        *,
+        device: torch.device,
+        dtype: torch.dtype,
+    ) -> None:
+        self.mlp = mlp
+        routed, width = mlp.n_experts * mlp.expert_dim, mlp.expert_dim
+        gate_up, down = mlp.gate_up.detach(), mlp.down.detach()
+        gate, up, write, owner = [], [], [], []
+        for n, _keep, _bias in neurons:
+            if n < routed:
+                e, i = divmod(n, width)
+                gate.append(gate_up[e, i])
+                up.append(gate_up[e, width + i])
+                write.append(down[e, :, i])
+                owner.append(e)
+            else:
+                assert mlp.shared is not None and mlp.shared.up is not None
+                j = n - routed
+                gate.append(mlp.shared.gate.weight.detach()[j])
+                up.append(mlp.shared.up.weight.detach()[j])
+                write.append(mlp.shared.down.weight.detach()[:, j])
+                owner.append(-1)
+
+        def stacked(rows: list[torch.Tensor]) -> torch.Tensor:
+            return torch.stack(rows).to(device=device, dtype=dtype)
+
+        self.n_neurons = len(neurons)
+        if neurons:
+            self.gate, self.up, self.write = stacked(gate), stacked(up), stacked(write)
+        self.owner = torch.tensor(owner, dtype=torch.long, device=device)
+        self.has_shared = any(o < 0 for o in owner)
+        self.keep_m1 = torch.tensor([k - 1.0 for _n, k, _b in neurons], dtype=torch.float32, device=device)
+        self.bias = torch.tensor([b for _n, _k, b in neurons], dtype=torch.float32, device=device)
+        self.experts = [
+            (e, k - 1.0, b.to(device=device, dtype=torch.float32)) for e, k, b in experts
+        ]
+
+    def correction(self, x: torch.Tensor, idx: torch.Tensor, w: torch.Tensor) -> torch.Tensor | None:
+        """``[N, d]`` fp32: what the ablations add to the experts' output at
+        rows ``x`` ``[N, d]`` routed to ``idx`` with weights ``w`` ``[N, k]``."""
+        mlp = self.mlp
+        corr: torch.Tensor | None = None
+        if self.n_neurons:
+            xs = x.to(self.gate.dtype)
+            act = mlp.act(xs @ self.gate.T) * (xs @ self.up.T)
+            factor = (w.float()[:, :, None] * (idx[:, :, None] == self.owner)).sum(1)
+            if self.has_shared:
+                gate = mlp.shared_gate
+                shared = (
+                    torch.sigmoid(gate(x).float()) if gate is not None
+                    else torch.ones(x.shape[0], 1, dtype=torch.float32, device=x.device)
+                )
+                factor = torch.where(self.owner >= 0, factor, shared)
+            delta = act.float() * factor * self.keep_m1 + self.bias
+            corr = (delta.to(self.write.dtype) @ self.write).float()
+        for e, keep_m1, bias in self.experts:
+            g, u = torch.nn.functional.linear(x, mlp.gate_up[e]).chunk(2, dim=-1)
+            out = torch.nn.functional.linear(mlp.act(g) * u, mlp.down[e]).float()
+            out = out * (w.float() * (idx == e)).sum(-1, keepdim=True)
+            part = out * keep_m1 + bias
+            corr = part if corr is None else corr + part
+        return corr
+
+
+@dataclass(frozen=True)
+class SparseUnitGroup:
+    """One sparse layer's unit ablations under one trigger."""
+
+    trigger: Trigger
+    op: SparseUnitOp
+
+
+class SparseUnitHook:
+    """A sparse layer's experts carrying unit ablations: a forward hook adding
+    its groups' corrections to the experts' output (computed on the
+    activations the model made: groups under different triggers do not see
+    each other's ablations), the attention sink's row excepted (the MLP
+    block's input, recorded by a pre-hook, gives the rows' sequence length).
+    """
+
+    def __init__(self, module: torch.nn.Module, block: torch.nn.Module) -> None:
+        self.module = module
+        self.block = block
+        self.groups: tuple[SparseUnitGroup, ...] = ()
+        self._ctx: TriggerContext | None = None
+        self._handles: list[Any] = []
+        self._seq = 1
+
+    @property
+    def is_static(self) -> bool:
+        return len(self.groups) == 1 and self.groups[0].trigger is Trigger.BOTH
+
+    def recompose(self, groups: "tuple[SparseUnitGroup, ...]", ctx: TriggerContext) -> None:
+        self.groups = tuple(groups)
+        self._ctx = ctx
+
+    def _record(self, _module: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
+        x = args[0] if args else kwargs["hidden_states"]
+        self._seq = int(x.shape[-2]) if x.dim() >= 3 else 1
+
+    def hook_fn(self, _module: Any, args: tuple[Any, ...], kwargs: dict[str, Any], out: Any) -> Any:
+        ctx = self._ctx
+        if ctx is None:
+            return None
+        x, idx, w = experts_call(args, kwargs)
+        corr: torch.Tensor | None = None
+        for group in self.groups:
+            if group.trigger is Trigger.BOTH or _trigger_active(group.trigger, ctx):
+                part = group.op.correction(x, idx, w)
+                if part is not None:
+                    corr = part if corr is None else corr + part
+        if corr is None:
+            return None
+        sink, seq = ctx.sink_column, self._seq
+        if sink is not None and seq > sink and corr.shape[0] % seq == 0:
+            corr.view(-1, seq, corr.shape[-1])[:, sink] = 0.0
+        return out + corr.reshape(out.shape).to(out.dtype)
+
+    def attach(self) -> None:
+        self._handles = [
+            self.block.register_forward_pre_hook(self._record, with_kwargs=True),
+            self.module.register_forward_hook(self.hook_fn, with_kwargs=True),
+        ]
+
+    def detach(self) -> None:
+        for handle in self._handles:
+            handle.remove()
+        self._handles = []
 
 
 class UnitHook:
@@ -573,10 +728,40 @@ class UnitHook:
             self._handle = None
 
 
+LoweredUnits = dict[int, "tuple[torch.nn.Module, tuple[UnitGroup, ...] | tuple[SparseUnitGroup, ...]]"]
+
+
+def _lower_sparse(
+    members: "list[UnitTerm]", *, device: torch.device, dtype: torch.dtype,
+) -> SparseUnitOp:
+    """One sparse layer's terms under one trigger as one :class:`SparseUnitOp`
+    (a unit's terms composed in registration order, as the dense spans)."""
+    mlp = members[0].sparse
+    assert mlp is not None
+    neurons: dict[int, list[float]] = {}
+    experts: dict[int, tuple[float, torch.Tensor]] = {}
+    for term in members:
+        c = float(term.coeff)
+        mean = term.mean.to(torch.float32).reshape(-1)
+        if term.kind == "expert":
+            keep, bias = experts.get(term.start, (1.0, torch.zeros_like(mean)))
+            experts[term.start] = (keep * (1.0 - c), bias * (1.0 - c) + c * mean)
+        else:
+            keep_b = neurons.setdefault(term.start, [1.0, 0.0])
+            keep_b[0], keep_b[1] = keep_b[0] * (1.0 - c), keep_b[1] * (1.0 - c) + c * float(mean[0])
+    return SparseUnitOp(
+        mlp,
+        [(n, kb[0], kb[1]) for n, kb in neurons.items()],
+        [(e, kb[0], kb[1]) for e, kb in experts.items()],
+        device=device, dtype=dtype,
+    )
+
+
 def _lower_unit_terms(
     terms: "list[UnitTerm]", *, device: torch.device, dtype: torch.dtype,
-) -> "dict[int, tuple[torch.nn.Module, tuple[UnitGroup, ...]]]":
-    """Group unit terms by module and trigger into one :class:`UnitOp` each.
+) -> LoweredUnits:
+    """Group unit terms by module and trigger into one :class:`UnitOp` each
+    (a sparse layer's: one :class:`SparseUnitOp`).
 
     Keyed by ``id(module)``.  Terms of one group compose in registration
     order on their spans (``keep ← keep·(1−c)``, ``bias ← bias·(1−c) + c·mean``),
@@ -586,8 +771,14 @@ def _lower_unit_terms(
     for term in terms:
         _module, by_trigger = by_module.setdefault(id(term.module), (term.module, {}))
         by_trigger.setdefault(term.trigger, []).append(term)
-    out: dict[int, tuple[torch.nn.Module, tuple[UnitGroup, ...]]] = {}
+    out: LoweredUnits = {}
     for key, (module, by_trigger) in by_module.items():
+        if next(iter(by_trigger.values()))[0].sparse is not None:
+            out[key] = (module, tuple(
+                SparseUnitGroup(trigger=trigger, op=_lower_sparse(members, device=device, dtype=dtype))
+                for trigger, members in by_trigger.items()
+            ))
+            continue
         groups: list[UnitGroup] = []
         for trigger, members in by_trigger.items():
             width = members[0].width
@@ -626,10 +817,7 @@ class SteeringPlan:
         self._lowered: dict[
             tuple[torch.device, torch.dtype], dict[int, tuple[Group, ...]]
         ] = {}
-        self._lowered_units: dict[
-            tuple[torch.device, torch.dtype],
-            dict[int, tuple[torch.nn.Module, tuple[UnitGroup, ...]]],
-        ] = {}
+        self._lowered_units: dict[tuple[torch.device, torch.dtype], LoweredUnits] = {}
         self._offsets: "dict[int, torch.Tensor] | None | bool" = False
 
     def __bool__(self) -> bool:
@@ -651,11 +839,13 @@ class SteeringPlan:
         mean: torch.Tensor,
         coeff: float,
         trigger: Trigger = Trigger.BOTH,
+        sparse: SparseMLP | None = None,
+        kind: str = "neuron",
     ) -> None:
         """Register a unit mean-ablation (see :class:`UnitTerm`)."""
         if not 0 <= start < stop <= width:
             raise ValueError(f"unit span [{start}, {stop}) is outside width {width}")
-        if int(mean.numel()) != stop - start:
+        if kind != "expert" and int(mean.numel()) != stop - start:
             raise ValueError("unit mean does not cover its span")
         if not math.isfinite(float(coeff)):
             raise SteeringCompositionError(
@@ -664,13 +854,11 @@ class SteeringPlan:
         self.units.append(UnitTerm(
             name=name, module=module, start=int(start), stop=int(stop),
             width=int(width), mean=mean.detach().to("cpu", torch.float32).reshape(-1),
-            coeff=float(coeff), trigger=_canonical_trigger(trigger),
+            coeff=float(coeff), trigger=_canonical_trigger(trigger), sparse=sparse, kind=kind,
         ))
         self._invalidate()
 
-    def lower_units(
-        self, device: torch.device, dtype: torch.dtype,
-    ) -> "dict[int, tuple[torch.nn.Module, tuple[UnitGroup, ...]]]":
+    def lower_units(self, device: torch.device, dtype: torch.dtype) -> LoweredUnits:
         """Per-module unit-ablation groups for ``device``/``dtype`` (memoized),
         keyed by ``id(module)``."""
         memo_key = (device, dtype)
@@ -980,8 +1168,8 @@ class SteeringManager:
 
     def __init__(self) -> None:
         self.hooks: dict[int, SteeringHook] = {}
-        #: Unit-ablation pre-hooks, keyed by ``id`` of the module they sit on.
-        self.unit_hooks: dict[int, UnitHook] = {}
+        #: Unit-ablation hooks, keyed by ``id`` of the module they sit on.
+        self.unit_hooks: dict[int, UnitHook | SparseUnitHook] = {}
         self.plan: SteeringPlan | None = None
         self.ctx: TriggerContext = TriggerContext()
         # True iff the installed plan rides the persistent offset buffers
@@ -1034,10 +1222,14 @@ class SteeringManager:
             for key, (module, unit_groups) in lowered_units.items():
                 unit_hook = self.unit_hooks.get(key)
                 if unit_hook is None:
-                    unit_hook = UnitHook(module)
+                    first = unit_groups[0]
+                    unit_hook = (
+                        SparseUnitHook(module, first.op.mlp.module)
+                        if isinstance(first, SparseUnitGroup) else UnitHook(module)
+                    )
                     unit_hook.attach()
                     self.unit_hooks[key] = unit_hook
-                unit_hook.recompose(unit_groups, self.ctx)
+                unit_hook.recompose(unit_groups, self.ctx)  # type: ignore[arg-type]
         self.plan = plan
 
     def clear_all(self) -> None:

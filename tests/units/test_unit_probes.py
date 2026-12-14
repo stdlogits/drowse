@@ -27,6 +27,7 @@ from tests.support.blocks import tiny_dense_model
 from tests.support.sessions import TinyCheckpoint, TinySessionFactory, register_vectors
 from tests.support.tiny_models import tiny_model, write_tiny_checkpoint
 from tests.support.units import GEMMA4_MIXED_HEADS, random_unit_stats
+from tests.support.anatomy import lay
 
 
 def _site(spec: Any, ref: Any, stats: Any) -> UnitSite:
@@ -36,13 +37,13 @@ def _site(spec: Any, ref: Any, stats: Any) -> UnitSite:
         return UnitSite(
             ref=ref, kind="neuron", layer=ref.layer, module=block.mlp.down,
             start=ref.index, stop=ref.index + 1, width=block.d_ff,
-            mean=layer.neuron_mean[ref.index : ref.index + 1],
+            mean=layer.neuron_mean[ref.index : ref.index + 1], anatomy=lay(block),
         )
     hd = block.attn.head_dim
     return UnitSite(
         ref=ref, kind="head", layer=ref.layer, module=block.attn.o,
         start=ref.index * hd, stop=(ref.index + 1) * hd,
-        width=block.attn.n_heads * hd, mean=layer.head_mean[ref.index],
+        width=block.attn.n_heads * hd, mean=layer.head_mean[ref.index], anatomy=lay(block),
     )
 
 
@@ -71,10 +72,7 @@ def test_the_tap_reads_activation_over_scale(family: str, refs: list[Any]) -> No
             layer.neuron_scale[:, ref.index] if isinstance(ref, NeuronRef)
             else layer.head_scale[ref.index]
         )
-        units.append(TapUnit(
-            name=ref.qualified, site=_site(spec, ref, stats),
-            block=spec.blocks[ref.layer], scale=scale,
-        ))
+        units.append(TapUnit(name=ref.qualified, site=_site(spec, ref, stats), scale=scale))
     tap = UnitTap(
         units, device=torch.device("cpu"), dtype=torch.float32, depth=4, scale_source="neutral",
     )
@@ -113,7 +111,7 @@ def test_the_tap_reads_activation_over_scale(family: str, refs: list[Any]) -> No
             z, o = captured[("z", ref.layer)]
             hd = block.attn.head_dim
             expected_raw = (
-                head_write_matrix(block, ref.index) @ z[ref.index * hd : (ref.index + 1) * hd]
+                head_write_matrix(lay(block), ref.index) @ z[ref.index * hd : (ref.index + 1) * hd]
             ).norm()
             if block.attn_out_norm is not None:
                 expected_raw = expected_raw * torch.rsqrt(o.pow(2).mean() + block.attn_out_norm.eps)

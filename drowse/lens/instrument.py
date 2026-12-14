@@ -1273,7 +1273,7 @@ class LensInstrument:
         """
         from drowse.lens.decompose import NeuronWrites, sparse_decompose
         from drowse.lens.runtime import require_decompose_whitener
-        from drowse.model.blocks import model_spec
+        from drowse.model.anatomy import model_anatomy
         from drowse.model.layers import resolve_layer_selector
         from drowse.model.units import neuron_writes
 
@@ -1296,10 +1296,10 @@ class LensInstrument:
             phase_msg="session.lens.decompose called while a generation is in flight",
         ), torch.inference_mode():
             base = getattr(self.runtime.model, "_orig_mod", self.runtime.model)
-            spec = model_spec(base)
+            anatomy = model_anatomy(base)
             out: dict[int, tuple[float, list[tuple[str, float]]]] = {}
             for layer in req:
-                atoms = NeuronWrites(neuron_writes(spec.blocks[layer]), metric, layer)
+                atoms = NeuronWrites(neuron_writes(anatomy.layers[layer]), metric, layer)
                 dec = sparse_decompose(directions[layer], atoms, layer=layer, k=k)
                 out[layer] = (
                     dec.share,

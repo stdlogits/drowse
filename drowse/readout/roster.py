@@ -2,8 +2,9 @@
 
 A selector routes by namespace: ``jlens/<word>`` and ``slens/<word>`` to the
 lens instrument (a readout-channel probe, never a whitened coordinate),
-``sae/<id>`` to the SAE instrument, ``neuron/<unit>`` and ``head/<unit>`` to
-the units instrument, and everything else to the geometry instrument (a
+``sae/<id>`` to the SAE instrument, a unit (``neuron/``, ``head/``, ``attn/``,
+``query/``, ``expert/``: :data:`~drowse.naming.UNIT_NAMESPACES`) to the units
+instrument, and everything else to the geometry instrument (a
 manifold probe on the unified Monitor).  The roster also owns the transcript
 probe-hash caches, one per family, and the single place a roster change is
 reported:
@@ -16,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Protocol
 
+from drowse.naming import UNIT_NAMESPACES
 from drowse.readout.types import InstrumentFamily
 
 
@@ -85,8 +87,8 @@ class ProbeRoster:
     ) -> str:
         """Attach a probe of any shape and return its name.
 
-        ``jlens/``, ``slens/``, ``sae/``, ``neuron/`` and ``head/`` selectors
-        read their family's readout channel (the lens family takes both lens
+        ``jlens/``, ``slens/``, ``sae/`` and unit selectors read their
+        family's readout channel (the lens family takes both lens
         namespaces); everything else resolves to a manifold probe (``top_n``
         is the nearest-node list length, geometry only).
         """
@@ -94,7 +96,7 @@ class ProbeRoster:
             name = self._lens.attach(selector, as_name=as_name)
         elif selector.startswith("sae/"):
             name = self._sae.attach(selector, as_name=as_name)
-        elif selector.startswith(("neuron/", "head/")):
+        elif selector.partition("/")[0] in UNIT_NAMESPACES and "/" in selector:
             name = self._units.attach(selector, as_name=as_name)
         else:
             name = self._geometry.attach(selector, as_name=as_name, top_n=top_n)

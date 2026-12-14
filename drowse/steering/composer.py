@@ -36,6 +36,7 @@ from drowse.errors import (
 from drowse.events import EventBus, SteeringApplied, SteeringCleared
 from drowse.geometry.fold import fold_directions_to_subspace, project_profile
 from drowse.geometry.inject import synthesize_subspace
+from drowse.model.anatomy import SparseMLP
 from drowse.model.layers import format_layer_indices, resolve_layer_selector
 from drowse.steering.grammar import (
     AblationTerm,
@@ -921,10 +922,12 @@ class SteeringComposer:
                 unit_stats = units.stats()
                 record((lambda: neutral.unit_stats, unit_stats))
                 site = units.site(entry.unit, stats=unit_stats)
+                mlp = site.anatomy.mlp if site.sparse and site.anatomy is not None else None
                 plan.add_unit_ablation(
                     name, module=site.module, start=site.start, stop=site.stop,
                     width=site.width, mean=site.mean, coeff=entry.coeff,
                     trigger=entry.trigger,
+                    sparse=mlp if isinstance(mlp, SparseMLP) else None, kind=site.kind,
                 )
                 continue
             if isinstance(entry, AblationTerm):

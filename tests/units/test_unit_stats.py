@@ -18,6 +18,7 @@ import pytest
 import torch
 
 from drowse.errors import UnsupportedBlockError
+from drowse.model.anatomy import model_anatomy
 from drowse.model.blocks import model_spec
 from drowse.model.units import head_write_matrix
 from drowse.units.stats import (
@@ -27,6 +28,7 @@ from drowse.units.stats import (
     top_median,
 )
 from tests.support.tiny_models import byte_tokenizer, tiny_model
+from tests.support.anatomy import lay
 
 pytestmark = pytest.mark.usefixtures("isolated_home")
 
@@ -77,7 +79,7 @@ def _hand_stats(model: Any, rows: list[torch.Tensor], k: int) -> dict[int, dict[
         top_pos = peaks_pos.sort(0, descending=True).values[:k]
         top_neg = peaks_neg.sort(0, descending=True).values[:k]
         z_flat = torch.cat([z[UNIT_POSITIONS_FROM:] for z, _ in zs[L]]).view(-1, n_heads, hd)
-        writes = torch.stack([head_write_matrix(block, h) for h in range(n_heads)])
+        writes = torch.stack([head_write_matrix(lay(block), h) for h in range(n_heads)])
         head_peaks = []
         for z, o in zs[L]:
             zh = z.view(-1, n_heads, hd)
@@ -107,8 +109,7 @@ def test_streaming_stats_match_a_hand_computation(tmp_path: Path, family: str) -
     lengths = [30, 19, 26, 12, 33, 21, 17]
     rows = _rows(vocab, lengths)
     k = 3
-    spec = model_spec(model)
-    acc = UnitStatsAccumulator(spec, device=torch.device("cpu"), k=k)
+    acc = UnitStatsAccumulator(model_anatomy(model), device=torch.device("cpu"), k=k)
     with acc:
         # Two right-padded chunks, one with a discarded (retried) attempt.
         for chunk in (rows[:4], rows[4:]):
@@ -143,7 +144,7 @@ def test_top_median_takes_the_documents_seen() -> None:
 
 def test_a_failing_hook_marks_units_failed_without_raising(tmp_path: Path) -> None:
     model = _tiny_model(tmp_path, "llama")
-    acc = UnitStatsAccumulator(model_spec(model), device=torch.device("cpu"), k=2)
+    acc = UnitStatsAccumulator(model_anatomy(model), device=torch.device("cpu"), k=2)
     with acc:
         acc.begin_chunk([5, 7])  # but the forward below has another shape
         with torch.inference_mode():
@@ -181,14 +182,14 @@ def test_the_session_neutral_cache_carries_unit_stats(tiny_session: Any) -> None
 def test_an_undescribed_model_still_gets_its_cache_with_units_unavailable(
     tiny_session: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import drowse.model.blocks as blocks_mod
+    import drowse.model.anatomy as anatomy_mod
     from drowse.fit.neutral import load_or_compute_neutral_cache
     from drowse.store.neutral import load_neutral_cache
 
     def refuse(_model: Any) -> Any:
         raise UnsupportedBlockError("mixture-of-experts block ('experts')", layer=0)
 
-    monkeypatch.setattr(blocks_mod, "model_spec", refuse)
+    monkeypatch.setattr(anatomy_mod, "model_anatomy", refuse)
     before = load_neutral_cache(tiny_session.model_id).activations
     cache = load_or_compute_neutral_cache(
         tiny_session.model, tiny_session.tokenizer, tiny_session.layers,

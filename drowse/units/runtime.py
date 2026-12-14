@@ -1,22 +1,27 @@
-"""The units runtime: one loaded model's neurons and heads as addressable parts.
+"""The units runtime: one loaded model's units as addressable parts.
 
-Resolves a :data:`~drowse.naming.UnitRef` against the model (the block
-description of :mod:`drowse.model.blocks`, discovered once inside the
-exclusive section) and the neutral unit statistics
-(:mod:`drowse.units.stats`), and answers what the rest of drowse needs of a
-unit:
+Resolves a :data:`~drowse.naming.UnitRef` against the model (its anatomy,
+:mod:`drowse.model.anatomy`, discovered once inside the exclusive section;
+the dense block description of :mod:`drowse.model.blocks` where a read needs
+it) and the neutral unit statistics (:mod:`drowse.units.stats`), and answers
+what the rest of drowse needs of a unit:
 
 - :meth:`UnitsRuntime.check` — the reference exists (``UnitIndexError``, 400,
-  naming the valid range otherwise);
-- :meth:`UnitsRuntime.site` — where its activation lives (a coordinate span of
-  the down or output projection's input) and its neutral mean, for
-  mean-ablation and for the probe tap;
-- :meth:`UnitsRuntime.write_profile` — a neuron's ``+``-pole write at its
-  layer, the one-layer direction a ``neuron/`` push steers along.
+  naming the valid range or why the layer has no such units);
+- :meth:`UnitsRuntime.site` — where its activation lives and its neutral
+  mean, for mean-ablation and for the probe tap: a coordinate span of a
+  module's input (a dense neuron's of the down projection, a head's or an
+  attention neuron's of the mixer's output projection), or a sparse layer's
+  experts module, whose input (with the model's routing) the activation is
+  recomputed from (a sparse neuron, an expert);
+- :meth:`UnitsRuntime.write_profile` — a neuron's or an attention neuron's
+  ``+``-pole write at its layer, the one-layer direction a push steers along.
 
-A model whose blocks the description refuses answers every call with
-:class:`~drowse.errors.UnsupportedBlockError` (422); a described model whose
-neutral cache recorded units as unavailable raises
+A query neuron's activation lives inside its DeltaNet's recurrence: it is
+read from its weights and the catalog, and a site asks for it refuse
+(:class:`UnitsUnavailableError`, 422).  A model whose anatomy is refused
+answers every call with :class:`~drowse.errors.UnsupportedBlockError` (422);
+a described model whose neutral cache recorded units as unavailable raises
 :class:`UnitsUnavailableError` (422).
 """
 
@@ -31,18 +36,29 @@ import torch.nn as nn
 
 from drowse.base.exclusive import ExclusiveGuard
 from drowse.errors import DrowseError
+from drowse.model.anatomy import Anatomy, LayerAnatomy, SparseMLP, model_anatomy
 from drowse.model.blocks import BlockSpec, ModelSpec, model_spec
-from drowse.model.units import UnitIndexError, neuron_write
-from drowse.naming import UNIT_NAMESPACES, HeadRef, NeuronRef, UnitRef, parse_unit_ref
+from drowse.model.units import UnitIndexError, attn_neuron_write, neuron_write
+from drowse.naming import (
+    UNIT_NAMESPACES,
+    AttnNeuronRef,
+    ExpertRef,
+    HeadRef,
+    NeuronRef,
+    QueryNeuronRef,
+    UnitRef,
+    parse_unit_ref,
+)
 from drowse.units.catalog import UnitCatalog, UnitCatalogError
 from drowse.units.stats import UnitScales, UnitStats
 
-UnitKind = Literal["neuron", "head"]
+UnitKind = Literal["neuron", "head", "attn", "query", "expert"]
 
 
 class UnitsUnavailableError(RuntimeError, DrowseError):
     """The model's units cannot be read or ablated: its neutral cache holds no
-    unit statistics (``reason`` says why).  422."""
+    unit statistics, or the unit's activation is not tapped (``reason`` says
+    why).  422."""
 
     def user_message(self) -> tuple[int, str]:
         return (422, str(self) or self.__class__.__name__)
@@ -50,10 +66,17 @@ class UnitsUnavailableError(RuntimeError, DrowseError):
 
 @dataclass(frozen=True, eq=False)
 class UnitSite:
-    """Where one unit's activation lives: coordinates ``[start, stop)`` of
-    ``module``'s input (a neuron's one coordinate of the down projection's
-    input, a head's ``head_dim`` slice of the output projection's input), with
-    its neutral mean over those coordinates (fp32, CPU)."""
+    """Where one unit's activation lives, with its neutral mean (fp32, CPU).
+
+    A dense site is coordinates ``[start, stop)`` of ``module``'s input
+    (``width`` wide): a dense neuron's one coordinate of the down
+    projection's, a head's ``head_dim`` slice or an attention neuron's one
+    coordinate of the mixer's output projection's.  A ``sparse`` site is a
+    sparse layer's experts module: a neuron ``start`` (of ``width = d_ff``)
+    or an expert ``start`` (of ``width = n_experts``, its mean the expert's
+    mean output ``[d]``), whose activation is recomputed from the module's
+    input and the model's routing.
+    """
 
     ref: UnitRef
     kind: UnitKind
@@ -63,6 +86,8 @@ class UnitSite:
     stop: int
     width: int
     mean: torch.Tensor
+    sparse: bool = False
+    anatomy: LayerAnatomy | None = None
 
 
 class UnitsRuntime:
@@ -71,10 +96,9 @@ class UnitsRuntime:
 
     ``stats`` returns the resident neutral unit statistics, building the
     neutral baseline when absent, or raises :class:`UnitsUnavailableError`;
-    it runs inside this runtime's exclusive section, like the block
-    discovery.  ``catalog`` returns the bound neuron-lens catalog (or
-    ``None``), whose ``act_top`` is the reading scale when there is one
-    (:meth:`scales`).
+    it runs inside this runtime's exclusive section, like the discovery.
+    ``catalog`` returns the bound neuron-lens catalog (or ``None``), whose
+    ``act_top`` is the reading scale when there is one (:meth:`scales`).
     """
 
     def __init__(
@@ -92,15 +116,31 @@ class UnitsRuntime:
         self._stats = stats
         self._catalog = catalog
         self._spec: ModelSpec | None = None
+        self._anatomy: Anatomy | None = None
 
     # ------------------------------------------------------------- model
 
+    def anatomy(self) -> Anatomy:
+        """The model's anatomy, discovered once (the first call takes the
+        exclusive section: discovery probes the norms).  A model it refuses
+        raises :class:`~drowse.errors.UnsupportedBlockError` (422) every
+        time."""
+        found = self._anatomy
+        if found is not None:
+            return found
+        with self._exclusive(
+            "unit lookup called while another model use is in flight; retry shortly",
+        ):
+            found = model_anatomy(self._model)
+        self._anatomy = found
+        return found
+
     def spec(self) -> ModelSpec:
-        """The model's block description, discovered once.  Discovery runs
-        small probe forwards, so the first call takes the exclusive section;
-        later calls (validation at scope resolution included) touch nothing.
-        A model the description refuses raises
-        :class:`~drowse.errors.UnsupportedBlockError` (422) every time."""
+        """The model's dense block description, discovered once: what the
+        reads that model a whole attention block need (a head's OV map and
+        inputs; the loom's token anatomy and unit activity).  A model it
+        refuses raises :class:`~drowse.errors.UnsupportedBlockError` (422)
+        every time."""
         spec = self._spec
         if spec is not None:
             return spec
@@ -112,12 +152,16 @@ class UnitsRuntime:
         return spec
 
     @property
+    def n_layers(self) -> int:
+        return self.anatomy().n_layers
+
+    @property
     def device(self) -> torch.device:
         return self._device
 
     def stats(self) -> UnitStats:
         """The neutral unit statistics (raises :class:`UnitsUnavailableError`)."""
-        self.spec()
+        self.anatomy()
         with self._exclusive(
             "unit statistics requested while another model use is in flight; "
             "retry shortly",
@@ -136,54 +180,79 @@ class UnitsRuntime:
         if catalog is None:
             return stats.reading_scales
         scales = catalog.reading_scales
-        spec = self.spec()
-        if len(scales.layers) != spec.n_layers:
+        anatomy = self.anatomy()
+        if len(scales.layers) != anatomy.n_layers:
             raise UnitCatalogError(
                 f"the bound catalog has {len(scales.layers)} layers; the model "
-                f"has {spec.n_layers}"
+                f"has {anatomy.n_layers}"
             )
-        for block in spec.blocks:
-            layer = scales.layer(block.layer)
-            if tuple(layer.neuron.shape) != (2, block.d_ff) or tuple(layer.head.shape) != (block.n_heads,):
-                raise UnitCatalogError(
-                    f"the bound catalog's L{block.layer} has "
-                    f"{tuple(layer.neuron.shape)} poles and {tuple(layer.head.shape)} "
-                    f"heads; the model has (2, {block.d_ff}) and ({block.n_heads},)"
-                )
+        for lay in anatomy.layers:
+            layer = scales.layer(lay.layer)
+            mixer = lay.mixer
+            expected = {
+                "poles": ((2, lay.d_ff), tuple(layer.neuron.shape)),
+                "heads": ((mixer.n_heads,), tuple(layer.head.shape)),
+                "attention neurons": (
+                    (2, mixer.width if mixer.gated else 0), tuple(layer.attn.shape),
+                ),
+                "experts": (
+                    (lay.mlp.n_experts if isinstance(lay.mlp, SparseMLP) else 0,),
+                    tuple(layer.expert.shape),
+                ),
+            }
+            for what, (want, got) in expected.items():
+                if want != got:
+                    raise UnitCatalogError(
+                        f"the bound catalog's L{lay.layer} has {got} {what}; the "
+                        f"model has {want}"
+                    )
         return scales
 
-    def block(self, layer: int) -> BlockSpec:
-        """Block ``layer``'s description; a layer outside the model is a 400."""
-        spec = self.spec()
+    def layer(self, layer: int) -> LayerAnatomy:
+        """Layer ``layer``'s anatomy; a layer outside the model is a 400."""
+        anatomy = self.anatomy()
         layer = int(layer)
-        if not 0 <= layer < spec.n_layers:
+        if not 0 <= layer < anatomy.n_layers:
             raise UnitIndexError(
-                f"layer {layer} is outside the model ({spec.n_layers} blocks, "
-                f"0..{spec.n_layers - 1})"
+                f"layer {layer} is outside the model ({anatomy.n_layers} blocks, "
+                f"0..{anatomy.n_layers - 1})"
             )
-        return spec.blocks[layer]
+        return anatomy.layers[layer]
+
+    def block(self, layer: int) -> BlockSpec:
+        """Block ``layer``'s dense description (a 400 outside the model, a
+        422 when the model's blocks are not dense)."""
+        lay = self.layer(layer)
+        return self.spec().blocks[lay.layer]
+
+    def count(self, kind: str, layer: int) -> int:
+        """How many ``kind`` units layer ``layer`` has (0: none of the kind)."""
+        lay = self.layer(layer)
+        mixer, mlp = lay.mixer, lay.mlp
+        return {
+            "neuron": lay.d_ff,
+            "head": mixer.n_heads,
+            "attn": mixer.width if mixer.gated else 0,
+            "query": mixer.query_width,
+            "expert": mlp.n_experts if isinstance(mlp, SparseMLP) else 0,
+        }[kind]
 
     def check(self, ref: UnitRef) -> UnitRef:
         """``ref`` itself, once its layer and index exist in the model (400)."""
-        block = self.block(ref.layer)
-        if isinstance(ref, NeuronRef):
-            count, kind = block.d_ff, "neuron"
-        elif isinstance(ref, HeadRef):
-            count, kind = block.n_heads, "head"
-        else:
-            raise UnitsUnavailableError(
-                f"{ref.qualified}: block {ref.layer} has no {ref.namespace}/ units "
-                "(a dense block has neurons and heads)"
-            )
+        kind = ref.namespace
+        count = self.count(kind, ref.layer)
+        noun = _NOUNS[kind]
+        if count == 0:
+            raise UnitIndexError(f"{ref.qualified}: block {ref.layer} has no {noun}s ({_WHY_NONE[kind]})")
         if not 0 <= ref.index < count:
             raise UnitIndexError(
-                f"{kind} {ref.index} is outside block {ref.layer} "
-                f"({count} {kind}s, 0..{count - 1})"
+                f"{noun} {ref.index} is outside block {ref.layer} "
+                f"({count} {noun}s, 0..{count - 1})"
             )
         return ref
 
     def parse(self, selector: str) -> UnitRef:
-        """``neuron/L8n344`` / ``head/L20h17`` → its checked reference."""
+        """``neuron/L8n344`` / ``head/L20h17`` / ... → its checked reference."""
         namespace, _, name = selector.partition("/")
         return self.check(parse_unit_ref(namespace, name))
 
@@ -192,32 +261,74 @@ class UnitsRuntime:
     def site(self, ref: UnitRef, *, stats: UnitStats | None = None) -> UnitSite:
         """Where ``ref``'s activation lives and its neutral mean."""
         self.check(ref)
-        block = self.block(ref.layer)
-        layer_stats = (self.stats() if stats is None else stats).layer(ref.layer)
-        if isinstance(ref, NeuronRef):
-            n = ref.index
-            return UnitSite(
-                ref=ref, kind="neuron", layer=ref.layer, module=block.mlp.down,
-                start=n, stop=n + 1, width=int(block.d_ff),
-                mean=layer_stats.neuron_mean[n : n + 1].clone(),
+        if isinstance(ref, QueryNeuronRef):
+            raise UnitsUnavailableError(
+                f"{ref.qualified}: a query neuron's activation lives inside its "
+                "DeltaNet's recurrence; it is read from its weights and the "
+                "catalog, and is not tapped, gated on or ablated yet"
             )
-        attn = block.attn
-        hd = attn.head_dim
-        h = ref.index
+        lay = self.layer(ref.layer)
+        layer_stats = (self.stats() if stats is None else stats).layer(ref.layer)
+        mixer, mlp = lay.mixer, lay.mlp
+        n = ref.index
+        if isinstance(ref, NeuronRef):
+            if isinstance(mlp, SparseMLP):
+                return UnitSite(
+                    ref=ref, kind="neuron", layer=ref.layer, module=mlp.experts,
+                    start=n, stop=n + 1, width=lay.d_ff,
+                    mean=layer_stats.neuron_mean[n : n + 1].clone(), sparse=True, anatomy=lay,
+                )
+            return UnitSite(
+                ref=ref, kind="neuron", layer=ref.layer, module=mlp.down,
+                start=n, stop=n + 1, width=lay.d_ff,
+                mean=layer_stats.neuron_mean[n : n + 1].clone(), anatomy=lay,
+            )
+        if isinstance(ref, ExpertRef):
+            assert isinstance(mlp, SparseMLP)
+            return UnitSite(
+                ref=ref, kind="expert", layer=ref.layer, module=mlp.experts,
+                start=n, stop=n + 1, width=mlp.n_experts,
+                mean=layer_stats.expert_mean[n].clone(), sparse=True, anatomy=lay,
+            )
+        if isinstance(ref, AttnNeuronRef):
+            return UnitSite(
+                ref=ref, kind="attn", layer=ref.layer, module=mixer.out,
+                start=n, stop=n + 1, width=mixer.width,
+                mean=layer_stats.attn_mean[n : n + 1].clone(), anatomy=lay,
+            )
+        assert isinstance(ref, HeadRef)
+        hd = mixer.head_dim
         return UnitSite(
-            ref=ref, kind="head", layer=ref.layer, module=attn.o,
-            start=h * hd, stop=(h + 1) * hd, width=int(attn.n_heads * hd),
-            mean=layer_stats.head_mean[h].clone(),
+            ref=ref, kind="head", layer=ref.layer, module=mixer.out,
+            start=n * hd, stop=(n + 1) * hd, width=mixer.width,
+            mean=layer_stats.head_mean[n].clone(), anatomy=lay,
         )
 
-    def write_profile(self, ref: NeuronRef) -> dict[int, torch.Tensor]:
-        """A neuron's ``+``-pole write at its layer, fp32 on the session device:
-        the one-layer profile a ``neuron/`` push folds and steers along."""
+    def write_profile(self, ref: NeuronRef | AttnNeuronRef) -> dict[int, torch.Tensor]:
+        """A neuron's or an attention neuron's ``+``-pole write at its layer,
+        fp32 on the session device: the one-layer profile a push folds and
+        steers along (pushed at the layer's output, like every one-layer
+        atom: an attention neuron's own MLP does not read it)."""
         self.check(ref)
-        return {
-            ref.layer: neuron_write(self.block(ref.layer), ref.index)
-            .to(device=self._device, dtype=torch.float32),
-        }
+        lay = self.layer(ref.layer)
+        write = (
+            neuron_write(lay, ref.index) if isinstance(ref, NeuronRef)
+            else attn_neuron_write(lay, ref.index)
+        )
+        return {ref.layer: write.to(device=self._device, dtype=torch.float32)}
+
+
+_NOUNS = {
+    "neuron": "neuron", "head": "head", "attn": "attention neuron",
+    "query": "query neuron", "expert": "expert",
+}
+_WHY_NONE = {
+    "neuron": "an empty MLP",
+    "head": "a mixer without heads",
+    "attn": "its mixer's output is not gated",
+    "query": "it is not a Gated DeltaNet layer",
+    "expert": "its MLP is dense",
+}
 
 
 def unit_ref(selector: str) -> UnitRef | None:

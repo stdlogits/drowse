@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING, Any
 import torch
 
 from drowse.errors import RequestError
-from drowse.naming import NeuronRef, UnitRef, parse_unit_ref
+from drowse.naming import AttnNeuronRef, ExpertRef, NeuronRef, UnitRef, parse_unit_ref
 from drowse.readout.replay import TokenReplay
 from drowse.readout.types import (
     AGG_TAIL_DEPTH,
@@ -70,6 +70,13 @@ def _spec(ref: UnitRef) -> dict[str, Any]:
         "layer": int(ref.layer),
         "index": int(ref.index),
     }
+
+
+#: A reading's raw-firing meta key per unit kind.
+_RAW_KEY = {
+    "neuron": "activation", "attn": "activation", "head": "write_norm",
+    "expert": "output_norm", "query": "activation",
+}
 
 
 def _ref(spec: Mapping[str, Any]) -> UnitRef:
@@ -239,22 +246,26 @@ class UnitsInstrument:
     # ------------------------------------------------------------- registry
 
     def attach(self, selector: str, *, as_name: str | None = None) -> str:
-        """Attach ``neuron/L8n344`` or ``head/L20h17`` as a probe.
+        """Attach a unit (``neuron/L8n344``, ``head/L20h17``,
+        ``attn/L3a165``, ``expert/L5e12``) as a probe.
 
         The unit is checked against the model (400 with the valid range) and
-        needs the neutral unit statistics (422 on a model without them).
+        needs the neutral unit statistics (422 on a model without them; a
+        query neuron, whose activation is not tapped, is a 422 too).
         """
         ref = unit_ref(selector)
         if ref is None:
             raise RequestError(
-                f"{selector!r} is not a unit (write neuron/L<layer>n<index> or "
-                "head/L<layer>h<index>)"
+                f"{selector!r} is not a unit (write neuron/L<layer>n<index>, "
+                "head/L<layer>h<index>, attn/L<layer>a<index> or expert/L<layer>e<index>)"
             )
         with self._exclusive(
             "add_probe called while another model operation is in flight; retry shortly"
         ):
             self.runtime.check(ref)
-            scales = self.runtime.scales()
+            stats = self.runtime.stats()
+            self.runtime.site(ref, stats=stats)
+            scales = self.runtime.scales(stats=stats)
             scale = self._scale(scales, ref)
             name = as_name if as_name is not None else ref.qualified
             with self.state_lock:
@@ -447,10 +458,7 @@ class UnitsInstrument:
         entries = []
         for name, ref in units.items():
             site = runtime.site(ref, stats=stats)
-            entries.append(TapUnit(
-                name=name, site=site, block=runtime.block(ref.layer),
-                scale=self._scale(scales, ref),
-            ))
+            entries.append(TapUnit(name=name, site=site, scale=self._scale(scales, ref)))
         self._resnapshot_scales(scales)
         return UnitTap(
             entries, device=runtime.device, dtype=self._dtype, depth=depth,
@@ -482,6 +490,10 @@ class UnitsInstrument:
         layer = scales.layer(ref.layer)
         if isinstance(ref, NeuronRef):
             return layer.neuron[:, ref.index].clone()
+        if isinstance(ref, AttnNeuronRef):
+            return layer.attn[:, ref.index].clone()
+        if isinstance(ref, ExpertRef):
+            return layer.expert[ref.index].reshape(()).clone()
         return layer.head[ref.index].reshape(()).clone()
 
     def readings(
@@ -501,7 +513,7 @@ class UnitsInstrument:
                 continue
             value, raw = pair
             layer = int(spec["layer"])
-            meta_key = "activation" if spec["kind"] == NeuronRef.namespace else "write_norm"
+            meta_key = _RAW_KEY[str(spec["kind"])]
             out[name] = ScalarReading(
                 value=value,
                 unit=UNIT_ACTIVATION_OVER_SCALE,
@@ -523,15 +535,17 @@ class UnitsInstrument:
 
     # ------------------------------------------------------------ steering
 
-    def register_direction(self, atom: str) -> str:
-        """Register a neuron's ``+``-pole write at its layer as the profile
-        ``neuron/<atom>`` (the resolver behind the ``neuron/`` steering atom;
-        the push's sign picks the pole).  Idempotent."""
-        ref = parse_unit_ref(NeuronRef.namespace, atom)
+    def register_direction(self, atom: str, namespace: str = NeuronRef.namespace) -> str:
+        """Register a neuron's or an attention neuron's ``+``-pole write at
+        its layer as the profile ``neuron/<atom>`` / ``attn/<atom>`` (the
+        resolver behind those steering atoms; the push's sign picks the
+        pole).  Idempotent."""
+        ref = parse_unit_ref(namespace, atom)
         name = ref.qualified
         if self._has_direction(name):
             return name
-        assert isinstance(ref, NeuronRef)
+        if not isinstance(ref, NeuronRef | AttnNeuronRef):
+            raise ValueError(f"{name}: only neurons and attention neurons have a write to push along")
         self._put_direction(name, self.runtime.write_profile(ref))
         return name
 

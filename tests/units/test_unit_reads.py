@@ -27,6 +27,7 @@ from drowse.naming import HeadRef, NeuronRef
 from drowse.units.reads import (
     HeadRead, NeuronRead, PlaceRead, copy_score, full_logits, logit_moments, own_token_z, token_logits,
 )
+from tests.support.anatomy import lay
 
 pytestmark = pytest.mark.usefixtures("isolated_home")
 
@@ -102,7 +103,7 @@ def test_neuron_writes_and_fires_on_by_hand(lensed: Any) -> None:
     block = spec.blocks[L]
     read = cast(NeuronRead, session.units.read(f"neuron/L{L}n{n}", k=4))
     assert read.ref == NeuronRef(layer=L, index=n)
-    w = neuron_write(block, n)
+    w = neuron_write(lay(block), n)
     w_s, w_r = kind_weights(len(session.layers), session.lens.band)[L]
     poles: tuple[tuple[Pole, float], ...] = (("+", 1.0), ("-", -1.0))
     for pole, sign in poles:
@@ -119,7 +120,7 @@ def test_neuron_writes_and_fires_on_by_hand(lensed: Any) -> None:
         assert _ids(writes.s) == z.topk(4).indices.tolist()
         assert [t.value for t in writes.s.tokens] == pytest.approx(z.topk(4).values.tolist(), rel=1e-4)
 
-        c = neuron_read(block, n, pole)
+        c = neuron_read(lay(block), n, pole)
         fires = place.fires_on
         assert (fires.layer, fires.site) == (L, "mid")
         assert (fires.r.lens, fires.s.lens) == ("R:mid", "S:mid")
@@ -137,7 +138,7 @@ def test_unit_rows_take_the_lens_direction_read(lensed: Any) -> None:
     spec = model_spec(session.model)
     L, n = 1, 5
     read = cast(NeuronRead, session.units.read(f"neuron/L{L}n{n}", k=4))
-    w = neuron_write(spec.blocks[L], n)
+    w = neuron_write(lay(spec.blocks[L]), n)
     direction = session.lens.read(w, L, "out", of="direction", k=4)
     residual = session.lens.read(w, L, "out", of="residual", k=4)
     assert not direction.s.centred and residual.s.centred
@@ -157,7 +158,7 @@ def test_neuron_scalars_by_hand(lensed: Any) -> None:
     L, n = 2, 9
     block = spec.blocks[L]
     read = cast(NeuronRead, session.units.read(f"neuron/L{L}n{n}"))
-    w = neuron_write(block, n)
+    w = neuron_write(lay(block), n)
     a = block.mlp.gate.weight.detach().float()[n] * block.mlp_in_norm.gain()
     b = block.mlp.up.weight.detach().float()[n] * block.mlp_in_norm.gain()
     assert read.w_norm == pytest.approx(float(w.norm()), rel=1e-5)
@@ -191,7 +192,7 @@ def test_last_layer_write_reads_the_logit_lens(lensed: Any) -> None:
     session, _r, _s = lensed
     last = len(session.layers) - 1
     read = cast(NeuronRead, session.units.read(f"neuron/L{last}n0", k=3))
-    w = neuron_write(model_spec(session.model).blocks[last], 0)
+    w = neuron_write(lay(model_spec(session.model).blocks[last]), 0)
     writes = read.poles[0].writes
     assert writes.r.present and writes.r.lens == "logit"
     probs = _r_probs(session, w[None], None)[0]
@@ -207,7 +208,7 @@ def test_hidden_hubs_rank_by_the_layer_contrast(lensed: Any) -> None:
     block = spec.blocks[L]
     read = cast(NeuronRead, session.units.read(f"neuron/L{L}n{n}", k=5, hide_hubs=True))
     keep = _keep(session)
-    writes = neuron_writes(block).T          # [f, d]
+    writes = neuron_writes(lay(block)).T          # [f, d]
     # R: the lens logits of every + write, z-scored per token across the layer.
     logits = _readout(session)(writes @ r.matrix(L, "out").T).float()
     mean, std = logits.mean(0), logits.std(0, correction=0)
@@ -227,7 +228,7 @@ def test_hidden_hubs_rank_by_the_layer_contrast(lensed: Any) -> None:
     z_minus = ((-scores[n] + mean) / std).masked_fill(~keep, -torch.inf)
     assert _ids(read.poles[1].writes.s) == z_minus.topk(5).indices.tolist()
     # Fires on: R per pole's population, S over both poles together.
-    plus, minus = neuron_reads(block, "+"), neuron_reads(block, "-")
+    plus, minus = neuron_reads(lay(block), "+"), neuron_reads(lay(block), "-")
     logits = _readout(session)(minus @ r.matrix(L, "mid").T).float()
     z = ((logits[n] - logits.mean(0)) / logits.std(0, correction=0)).masked_fill(~keep, -torch.inf)
     assert _ids(read.poles[1].fires_on.r) == z.topk(5).indices.tolist()
@@ -318,7 +319,7 @@ def test_low_precision_logits_agree_between_one_token_and_all(lensed: Any) -> No
 
 def _ov_by_hand(session: Any, X: torch.Tensor, A_rows: torch.Tensor, block: Any, h: int) -> torch.Tensor:
     """The whole token map ``M = A Bᵀ`` and each token's own-column z."""
-    A = A_rows @ head_write_matrix(block, h)
+    A = A_rows @ head_write_matrix(lay(block), h)
     B = X @ head_read_rows(block, h).value.T
     M = A @ B.T                                   # [u, v]
     return (M.diagonal() - M.mean(0)) / M.std(0, correction=0)
@@ -346,7 +347,7 @@ def test_head_ov_copies_and_copy_score_by_hand(lensed: Any) -> None:
     assert [kept[i].item() for i in z_s.topk(4).indices] == _ids(read.copies.s)
     assert (read.copies.r.lens, read.copies.s.lens) == ("R:mid", "S:mid")
     # The copy score: Σλ/Σ|λ| over the map's nonzero eigenvalues.
-    A = (unembed @ r.matrix(L, "mid")) @ head_write_matrix(block, h)
+    A = (unembed @ r.matrix(L, "mid")) @ head_write_matrix(lay(block), h)
     B = X @ head_read_rows(block, h).value.T
     lam = torch.linalg.eigvals((B.T @ A).double())
     assert read.copy_score["R"] == pytest.approx(float(lam.real.sum() / lam.abs().sum()), rel=1e-4)
@@ -482,7 +483,7 @@ def test_top_ranks_poles_by_the_weighted_layer_z(lensed: Any) -> None:
     result = session.units.top(token, by="writes", layers=[L], k=5)
     assert result.token_id == v and result.by == "writes"
     block = spec.blocks[L]
-    writes = neuron_writes(block).T
+    writes = neuron_writes(lay(block)).T
     logits = _readout(session)(writes @ r.matrix(L, "out").T).float()
     z_r = (logits[:, v] - logits[:, v].mean()) / logits.std(0, correction=0)[v]
     u = writes @ s.matrix(L, "out")
@@ -524,7 +525,7 @@ def test_top_by_fires_reads_the_read_directions(lensed: Any) -> None:
 def test_find_recovers_a_neuron_write(lensed: Any) -> None:
     session, _r, _s = lensed
     L, n = 2, 11
-    w = neuron_write(model_spec(session.model).blocks[L], n)
+    w = neuron_write(lay(model_spec(session.model).blocks[L]), n)
     found = session.units.find(w, layer=L, k=3).to_dict()
     row = found["layers"][str(L)]
     assert row["share"] == pytest.approx(1.0, abs=1e-4)
@@ -549,8 +550,8 @@ def test_population_artifacts_reproduce_top_without_the_vocabulary(lensed: Any) 
     block = spec.blocks[L]
     reads = session.units.reads
     artifacts = reads.population_artifacts(L)
-    writes = neuron_writes(block).T
-    a, b = neuron_read_rows(block)
+    writes = neuron_writes(lay(block)).T
+    a, b = neuron_read_rows(lay(block))
     f = writes.shape[0]
     # R: the final norm's scale of each transported write, its lse and the
     # per-token mean and std across the layer's writes.
@@ -585,7 +586,7 @@ def test_population_artifacts_reproduce_top_without_the_vocabulary(lensed: Any) 
     assert artifacts["R.heads.ov.mean"].shape == artifacts["S.heads.ov.std"].shape == kept.shape
     assert not any(key.startswith("heads.norm_derivative") for key in artifacts)  # llama: no head norms
     # find's whitened write norms.
-    expected = NeuronWrites(neuron_writes(block), session.whitener, L).norms()
+    expected = NeuronWrites(neuron_writes(lay(block)), session.whitener, L).norms()
     torch.testing.assert_close(artifacts["neurons.write_norms"], expected.cpu())
     # The null basis is public too: orthonormal columns, the bottom 1%.
     null = reads.null_basis()
@@ -612,8 +613,8 @@ def test_population_artifacts_carry_top_in_all_four_cases(lensed: Any) -> None:
     e_v = emb.centred(ids)[0]
     for L, block in enumerate(spec.blocks):
         artifacts = reads.population_artifacts(L)
-        writes = neuron_writes(block).T
-        a, b = neuron_read_rows(block)
+        writes = neuron_writes(lay(block)).T
+        a, b = neuron_read_rows(lay(block))
         places = {"writes": ("out", {"writes": writes}), "fires": ("mid", {"fires+": a + b, "fires-": a - b})}
         for by, (site, populations) in places.items():
             J = r.matrix(L, site) if L in r.layers(site) else None  # the last out: the logit lens
@@ -773,7 +774,7 @@ def test_gemma4_head_reads_go_through_the_head_norms(tmp_path: Path) -> None:
         X = E @ s.matrix(L - 1, "out").T
         value = head_read_rows(block, h).value
         B = X @ value.T @ D_v.T
-        write = head_write_matrix(block, h)
+        write = head_write_matrix(lay(block), h)
         unembed = session.model.get_output_embeddings().weight.detach().float()[kept] * spec.final_norm.gain()
         for half, A in (
             (read.copies.r, unembed @ r.matrix(L, "mid") @ write),

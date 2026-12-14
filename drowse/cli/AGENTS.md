@@ -262,9 +262,13 @@ verb that loads a model, and has no `-c`.
   `neurons` with `unit`, `pole`, `coeff`).
 
 **unit** (reads and catalog: `drowse/units/AGENTS.md`)
-- `read UNIT -m` (`neuron/L8n344`, `head/L20h17`) prints a neuron per pole (writes at `out`,
-  fires on at `mid`, each an S line then an R line) with scalars, firing and catalog label; a
-  head's copies, suppressions, query/key/value inputs (at `L - 1`) and copy scores.
+- `read UNIT -m` (`neuron/L8n344`, `head/L20h17`, `attn/L3a165`, `query/L7q440`,
+  `expert/L5e12`) prints a neuron per pole (writes at `out`, fires on at `mid`, each an S line
+  then an R line) with scalars, firing and catalog label; a head's copies, suppressions,
+  query/key/value inputs (at `L - 1`) and copy scores (absent with why on a non-dense model);
+  an attention neuron per pole its write (at `mid`) and value row, plus its gate row and
+  `gate_shared`; a query neuron per pole its key and query rows; an expert's neuron range,
+  firing and label. `stats` covers every kind.
   `--hide-hubs` ranks by the layer-contrastive z (first use of a layer builds its statistics).
 - `top TOKEN -m [--by writes|fires] [--layers L]` lists the poles that write (or fire on) the
   token most specifically across layers (default all; `sample` exits 2); `find SELECTOR -m`
@@ -272,8 +276,8 @@ verb that loads a model, and has no `-c`.
   firing block alone.
 - `fetch MODEL [-f]`, `ls [MODEL]` and `rm MODEL -y` never load a model: the catalog binding
   is the model's label source, handled as `lens` and `sae` sources are (`ls` without a model
-  lists every catalogued one). The catalog exists for `Qwen/Qwen3-8B` and
-  `google/gemma-4-12B` only; any other model is a 404 (exit 1).
+  lists every catalogued one). The catalog covers every model neuron-lens releases
+  (`units.catalog.CATALOG_MODELS`); any other model is a 404 (exit 1).
 
 **sae**: `train`'s `--layer` defaults to the layer nearest 65% depth within the 40-90% band
 (`sae.backend.select_runtime_layer`); `--width` overrides `--expansion`. `fetch` has no

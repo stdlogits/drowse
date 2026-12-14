@@ -123,6 +123,38 @@ export interface AnatomyUnit {
   activation_over_scale: number | null;
 }
 
+/**
+ * One pole of an attention neuron: its write read at ``mid`` and its
+ * value row read at ``L − 1`` out, its firing and label.
+ */
+export interface AttnPoleJSON {
+  pole: "+" | "-";
+  writes: UnitPlaceJSON;
+  value: UnitPlaceJSON;
+  firing: UnitFiringJSON;
+  label: UnitLabelJSON | null;
+}
+
+export interface AttnReadJSON {
+  unit: string;
+  kind: "attn";
+  layer: number;
+  index: number;
+  head: number;
+  channel: number;
+  depth: number;
+  scalars: AttnScalarsJSON;
+  gate: UnitPlaceJSON;
+  poles: AttnPoleJSON[];
+  catalog: UnitCatalogBlockJSON;
+}
+
+export interface AttnScalarsJSON {
+  w_norm: number;
+  gate_shared: number;
+  mean_act: number | null;
+}
+
 /** ``CastMember.to_dict()`` plus the server-derived ``origin``. */
 export interface CastMemberJSON {
   recipe: RecipeJSON | null;
@@ -202,6 +234,19 @@ export interface DiffTokenSpanJSON {
 /** ``GET .../tree/edge-label`` — empty string when the recipes match. */
 export interface EdgeLabelResponse {
   label: string;
+}
+
+export interface ExpertReadJSON {
+  unit: string;
+  kind: "expert";
+  layer: number;
+  index: number;
+  depth: number;
+  width: number;
+  first_neuron: number;
+  firing: UnitFiringJSON;
+  label: UnitLabelJSON | null;
+  catalog: UnitCatalogBlockJSON;
 }
 
 /** ``POST .../extract`` — the JSON (non-SSE) branch. */
@@ -855,6 +900,30 @@ export interface PromptCaptureJSON {
   start: number | null;
   thinking_start: number | null;
   digest: string;
+}
+
+/**
+ * One pole of a query neuron: its key and query rows read at ``L − 1``
+ * out, its firing (the catalog's ``k_*`` / ``q_*`` columns) and label.
+ */
+export interface QueryPoleJSON {
+  pole: "+" | "-";
+  key: UnitPlaceJSON;
+  query: UnitPlaceJSON;
+  firing: UnitFiringJSON;
+  label: UnitLabelJSON | null;
+}
+
+export interface QueryReadJSON {
+  unit: string;
+  kind: "query";
+  layer: number;
+  index: number;
+  head: number;
+  channel: number;
+  depth: number;
+  poles: QueryPoleJSON[];
+  catalog: UnitCatalogBlockJSON;
 }
 
 /** ``Recipe.to_dict()`` — the per-node reproducibility receipt. */
@@ -1569,16 +1638,17 @@ export interface UnitsInstrumentJSON {
 }
 
 /**
- * One attached unit probe: an MLP neuron or attention head, read at its
- * own layer in units of its reading scale (the bound catalog's ``act_top``,
- * else the neutral statistics', blended with a floor:
- * ``units.stats.UnitScales``; each reading's ``meta.scale`` names which).
+ * One attached unit probe: an MLP neuron, attention head, attention
+ * neuron or expert, read at its own layer in units of its reading scale
+ * (the bound catalog's ``act_top``, else the neutral statistics', blended
+ * with a floor: ``units.stats.UnitScales``; each reading's ``meta.scale``
+ * names which).
  */
 export interface UnitsProbeInfo {
   family: "units";
   name: string;
   unit: string;
-  kind: "neuron" | "head";
+  kind: "neuron" | "head" | "attn" | "expert";
   layer: number;
   index: number;
   layers: number[];

@@ -547,15 +547,16 @@ class SaeProbeInfo(TypedDict):
 
 
 class UnitsProbeInfo(TypedDict):
-    """One attached unit probe: an MLP neuron or attention head, read at its
-    own layer in units of its reading scale (the bound catalog's ``act_top``,
-    else the neutral statistics', blended with a floor:
-    ``units.stats.UnitScales``; each reading's ``meta.scale`` names which)."""
+    """One attached unit probe: an MLP neuron, attention head, attention
+    neuron or expert, read at its own layer in units of its reading scale
+    (the bound catalog's ``act_top``, else the neutral statistics', blended
+    with a floor: ``units.stats.UnitScales``; each reading's ``meta.scale``
+    names which)."""
 
     family: Literal["units"]
     name: str
     unit: str
-    kind: Literal["neuron", "head"]
+    kind: Literal["neuron", "head", "attn", "expert"]
     layer: int
     index: int
     layers: list[int]
@@ -1149,6 +1150,73 @@ class HeadReadJSON(TypedDict):
     suppresses: UnitPlaceJSON
     inputs: HeadInputsJSON
     copy_score: dict[str, float | None]
+    firing: UnitFiringJSON
+    label: UnitLabelJSON | None
+    catalog: UnitCatalogBlockJSON
+
+
+class AttnScalarsJSON(TypedDict):
+    w_norm: float
+    gate_shared: float
+    mean_act: float | None
+
+
+class AttnPoleJSON(TypedDict):
+    """One pole of an attention neuron: its write read at ``mid`` and its
+    value row read at ``L − 1`` out, its firing and label."""
+
+    pole: Literal["+", "-"]
+    writes: UnitPlaceJSON
+    value: UnitPlaceJSON
+    firing: UnitFiringJSON
+    label: UnitLabelJSON | None
+
+
+class AttnReadJSON(TypedDict):
+    unit: str
+    kind: Literal["attn"]
+    layer: int
+    index: int
+    head: int
+    channel: int
+    depth: float
+    scalars: AttnScalarsJSON
+    gate: UnitPlaceJSON
+    poles: list[AttnPoleJSON]
+    catalog: UnitCatalogBlockJSON
+
+
+class QueryPoleJSON(TypedDict):
+    """One pole of a query neuron: its key and query rows read at ``L − 1``
+    out, its firing (the catalog's ``k_*`` / ``q_*`` columns) and label."""
+
+    pole: Literal["+", "-"]
+    key: UnitPlaceJSON
+    query: UnitPlaceJSON
+    firing: UnitFiringJSON
+    label: UnitLabelJSON | None
+
+
+class QueryReadJSON(TypedDict):
+    unit: str
+    kind: Literal["query"]
+    layer: int
+    index: int
+    head: int
+    channel: int
+    depth: float
+    poles: list[QueryPoleJSON]
+    catalog: UnitCatalogBlockJSON
+
+
+class ExpertReadJSON(TypedDict):
+    unit: str
+    kind: Literal["expert"]
+    layer: int
+    index: int
+    depth: float
+    width: int
+    first_neuron: int
     firing: UnitFiringJSON
     label: UnitLabelJSON | None
     catalog: UnitCatalogBlockJSON

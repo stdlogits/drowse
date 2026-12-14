@@ -12,6 +12,7 @@ import torch
 from drowse.model.blocks import model_spec
 from drowse.model.units import neuron_write
 from drowse.naming import NeuronRef
+from tests.support.anatomy import lay
 
 pytestmark = pytest.mark.usefixtures("isolated_home")
 
@@ -42,7 +43,7 @@ def test_top_and_find(tiny_session: Any, app_client: Any) -> None:
     # Without lenses no layer has a read: no hits, and each layer says why.
     assert body["hits"] == [] and body["layers"]["1"]["absent"]["R"]
     assert client.get(f"{_BASE}/top", params={"token": "a", "by": "says"}).status_code == 400
-    w = neuron_write(model_spec(tiny_session.model).blocks[2], 5)
+    w = neuron_write(lay(model_spec(tiny_session.model).blocks[2]), 5)
     found = client.post(f"{_BASE}/find", json={"vector": w.tolist(), "layer": 2, "k": 2})
     assert found.status_code == 200, found.text
     row = found.json()["layers"]["2"]

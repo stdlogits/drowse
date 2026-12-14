@@ -212,8 +212,9 @@ class UnsupportedBlockError(RuntimeError, DrowseError):
 
 
 class UnitRefError(RequestError):
-    """Raised when a ``neuron/`` or ``head/`` unit name is malformed (the
-    form is ``L<layer>n<index>`` / ``L<layer>h<index>``).  Whether the layer
+    """Raised when a unit name is malformed (the form is ``L<layer>`` then
+    the kind's letter and the index: ``L8n344``, ``L20h17``, ``L3a165``,
+    ``L7q440``, ``L5e12``).  Whether the layer
     and index exist is checked later, against the loaded model."""
 
 

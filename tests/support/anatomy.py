@@ -16,7 +16,15 @@ from typing import Any
 import torch
 import transformers
 
-__all__ = ["UNIT_FAMILIES", "tiny_model"]
+__all__ = ["UNIT_FAMILIES", "lay", "tiny_model"]
+
+
+def lay(block: Any) -> Any:
+    """A dense block description's layer anatomy (what the unit direction
+    functions take)."""
+    from drowse.model.anatomy import layer_anatomy
+
+    return layer_anatomy(block.module, block.layer, block.d_model)
 
 _BASE: dict[str, Any] = dict(
     vocab_size=64, hidden_size=32, intermediate_size=48, num_hidden_layers=4,

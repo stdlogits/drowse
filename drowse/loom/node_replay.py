@@ -83,6 +83,7 @@ from drowse.loom.replay import (
     TokenReplayer,
     drive_segments,
 )
+from drowse.model.anatomy import layer_anatomy
 from drowse.model.blocks import BlockSpec, ModelSpec
 from drowse.model.layers import LayerSelector, resolve_model_layers
 from drowse.model.units import head_write_matrix
@@ -464,8 +465,9 @@ def _grams(block: BlockSpec, device: torch.device) -> torch.Tensor:
     per_device = _GRAMS.setdefault(block.attn.o, {})
     cached = per_device.get(str(device))
     if cached is None:
+        lay = layer_anatomy(block.module, block.layer, block.d_model)
         cached = torch.stack([
-            (lambda m: m.T @ m)(head_write_matrix(block, h))
+            (lambda m: m.T @ m)(head_write_matrix(lay, h))
             for h in range(block.attn.n_heads)
         ]).to(device=device, dtype=torch.float32)
         per_device[str(device)] = cached

@@ -1,19 +1,23 @@
 # drowse/units
 
-MLP neurons and attention heads as objects drowse reads, gates on and steers:
-the fourth read family (`units`), its neutral statistics, its probe tap, and the
-runtime that resolves a unit reference against the loaded model. Unit directions
-(`neuron_write`, `neuron_read`, `head_write_matrix`, `head_read_rows`) are pure
-functions of a `BlockSpec` in `model/units.py`; the block description is
-`model/blocks.py`. Unit ablation's hook (`UnitOp`) lives in `steering/hooks.py`.
+A model's units (MLP neurons, attention heads, attention neurons, query
+neurons, experts) as objects drowse reads, gates on and steers: the fourth read
+family (`units`), its neutral statistics, its probe tap, and the runtime that
+resolves a unit reference against the loaded model. Unit directions
+(`neuron_write`, `neuron_read`, `head_write_matrix`, `attn_neuron_write`,
+`attn_neuron_rows`, `query_neuron_rows`) are pure functions of a layer's
+`LayerAnatomy` in `model/units.py` (`head_read_rows` of a dense `BlockSpec`);
+the anatomy is `model/anatomy.py`, which describes every family neuron-lens
+catalogs. Unit ablation's hooks (`UnitOp`, `SparseUnitOp`) live in
+`steering/hooks.py`.
 
 | Module | Owns |
 |---|---|
 | `stats.py` | `UnitStats` / `LayerUnitStats`, `UnitStatsAccumulator` (the neutral-pass hook pair), `top_median`, `soft_scale`, `UnitScales`, the stored tensor names |
-| `runtime.py` | `UnitsRuntime` (block description once, `check`, `site`, `write_profile`, `stats`, `scales`), `UnitSite`, `UnitsUnavailableError` (422), `unit_ref` |
+| `runtime.py` | `UnitsRuntime` (the anatomy once, `check`, `count`, `site`, `write_profile`, `stats`, `scales`; the dense `spec`/`block` for head reads), `UnitSite`, `UnitsUnavailableError` (422), `unit_ref` |
 | `capture.py` | `UnitTap` (one forward hook per touched module, a device ring, post-forward values), `TapUnit`, `SCALE_FLOOR` |
 | `instrument.py` | `UnitsInstrument` (`session.units`), `UnitsRun` |
-| `reads.py` | `UnitReader` (static reads, `top`, `find`, `stats`), the result types (`NeuronRead`, `HeadRead`, `Firing`, `TopResult`, `FindResult`, ...), `ContrastCache`/`ContrastStats`, `own_token_z`, `copy_score`, `token_logits` |
+| `reads.py` | `UnitReader` (static reads, `top`, `find`, `stats`), the result types (`NeuronRead`, `HeadRead`, `AttnRead`, `QueryRead`, `ExpertRead`, `Firing`, `TopResult`, `FindResult`, ...), `ContrastCache`/`ContrastStats`, `own_token_z`, `copy_score`, `token_logits` |
 | `catalog.py` | the neuron-lens catalog: `fetch_catalog`, `catalog_status`, `list_catalogs`, `remove_catalog`, `UnitCatalog`, `CatalogBinding` (the session's view), `unit_url`, `LABEL_CREDIT` |
 
 Layer 7, beside `lens` and `sae`: imports `model`, `store`, `readout`, `lens` and
@@ -25,20 +29,35 @@ drowse.ai's offline unit packs call `UnitReader.population_artifacts`,
 
 ## The units
 
-A unit reference is `naming.NeuronRef` / `HeadRef` (`neuron/L8n344`,
-`head/L20h17`; `parse_unit_ref`). Definitions follow neuron-lens (`design.md`
-"The units"):
+A unit reference is a `naming` ref: `NeuronRef` (`neuron/L8n344`), `HeadRef`
+(`head/L20h17`), `AttnNeuronRef` (`attn/L3a165`), `QueryNeuronRef`
+(`query/L7q440`), `ExpertRef` (`expert/L5e12`); `parse_unit_ref`. The letters
+are neuron-lens.com's. Definitions follow neuron-lens (`design.md` "The units",
+`attn_neurons.py`, `query_neurons.py`, `experts.py`):
 
 - neuron `n` of block `L` is coordinate `n` of the down projection's input,
-  `act = act(gate(x^)) * up(x^)`; it takes both signs, so it has two poles;
-- head `h` of block `L` is its `head_dim` slice `z_h` of the output projection's
-  input; its write is `W_O^h z_h` (with Gemma's post-attention norm: its gain,
-  with the per-position scale held constant, the LN rule).
+  `act = act(gate(x^)) * up(x^)`; it takes both signs, so it has two poles (an
+  ungated MLP's, GPT-NeoX's, `act(a . x^)`: neuron-lens catalogs one pole).
+  A sparse layer's neurons are its experts' side by side, then its shared
+  expert's: `n = e * I + i`; a routed neuron's activation is `rho * act(g) * u`
+  where its expert is chosen (0 elsewhere), a shared one's `sigma(s) * act(g) * u`;
+- head `h` of block `L` is its `head_dim` slice `z_h` of the mixer's output
+  projection's input (a Gated DeltaNet layer's heads are its value heads, so a
+  hybrid's head counts are ragged); its write is `W_O^h z_h` (with a norm on the
+  mixer's output: its gain, the per-position scale held constant, the LN rule);
+- attention neuron `n = h * hd + c` of a gated layer (Qwen3.5's gated attention,
+  every DeltaNet) is one coordinate of that input, the gate applied; two poles;
+- query neuron `n = h * d_k + c` of a DeltaNet layer is channel `c` of key head
+  `h`: its key writes its slot of the memory, its query reads it back. Its
+  activation lives inside the recurrence (read from weights and the catalog);
+- expert `e` of a sparse layer: its activation is the norm of its weighted
+  output `rho_e W_down^e (act(g) (.) u)`.
 
 `UnitsRuntime.check` answers an unknown unit with `UnitIndexError` (400) naming
-the valid range. A model whose blocks `model_spec` refuses raises
-`UnsupportedBlockError` (422) on every unit call; the description is discovered
-once (inside the exclusive section) and kept, so later checks touch no model.
+the valid range, or why the layer has none of the kind. A model whose anatomy
+`model_anatomy` refuses raises `UnsupportedBlockError` (422) on every unit
+call; the anatomy is discovered once (inside the exclusive section) and kept,
+so later checks touch no model.
 
 ## Neutral statistics (`stats.py`)
 
@@ -52,6 +71,16 @@ shards beside each layer's activations (`store/neutral.py`), loaded by
 | `neuron_scale` | `[2, d_ff]` | neuron-lens `act_top` per pole: per document the largest `+act` (row 0) / `-act` (row 1) over positions `>= 1`; the median of the `UNIT_TOP_DOCS = 24` largest document maxima, clamped at 0 |
 | `head_mean` | `[n_heads, head_dim]` | mean `z_h` over positions `>= 1` |
 | `head_scale` | `[n_heads]` | `act_top` of the write norm `||W_O^h z_h||` (sandwich scale included) over positions `>= HEAD_SCALE_FROM = 16` |
+| `attn_scale` | `[2, n_heads*hd]` (`[2, 0]` ungated) | `act_top` per pole of each output-projection coordinate; its mean is `head_mean` flattened |
+| `expert_mean` | `[n_experts, d]` (`[0, d]` dense) | mean weighted expert output over positions `>= 1` (0 where not chosen) |
+| `expert_scale` | `[n_experts]` | `act_top` of the expert's output norm |
+
+A routed unit's per-document peak runs over the positions routed to its expert:
+a document never routed there holds `-inf` and `top_median` skips it, as
+neuron-lens's firing lists skip unrouted documents. The sparse hook recomputes
+each expert's activations at its routed rows from the experts' input and the
+model's own routing (`model.anatomy.experts_call`), a host sync per expert (the
+neutral pass, not decode).
 
 Position 0 is the attention sink (massive activations) and never counts; a head's
 scale starts later because a head with few keys attends sharply. With fewer than
@@ -60,15 +89,17 @@ per chunk the accumulator keeps sums and per-document maxima on device in fp32,
 merges them into running top-k buffers on `commit_chunk`, and drops them on
 `discard_chunk` (the capture's out-of-memory retry re-runs those rows). One
 down-projection pre-hook and one output-projection forward hook per block, on the
-same forward the neutral activations come from.
+same forward the neutral activations come from (a sparse layer's experts take a
+forward hook instead of the down pre-hook).
 
-Units never fail the neutral pass. A model `model_spec` refuses, a hook that
+Units never fail the neutral pass. A model `model_anatomy` refuses, a hook that
 raises anything but out-of-memory, or an out-of-memory that persists at capture
 batch size 1 (the capture `abandon`s the accumulator and re-runs without its
 hooks) publishes a complete cache whose `units` block reads `{"available":
 false, "reason": ...}`, and reading units raises `UnitsUnavailableError` (422)
 with the reason. Only the refusal is sticky: a later load of a cache unavailable
-for a model `model_spec` accepts recomputes it.
+for a model `model_anatomy` describes recomputes it, and a cache without the
+current tensor names (`UNIT_TENSOR_NAMES`) recomputes too.
 
 ### Reading scale
 
@@ -76,7 +107,8 @@ A reading (`activation_over_scale`) divides by one source's `act_top`
 (`stats.UnitScales`, `UnitsRuntime.scales()`):
 
 - `"catalog"`: with a neuron-lens catalog bound (`unit fetch`), its `act_top` per
-  pole and `out_top` per head (the same statistic over 15.4M positions;
+  neuron and attention neuron pole and `out_top` per head and expert (the same
+  statistic over 15.4M positions;
   `UnitCatalog.reading_scales`, checked against the model's shape). 1.0 is the
   pole's typical high firing in text.
 - `"neutral"`: otherwise the neutral statistics. 96 statements are too few for a
@@ -106,11 +138,14 @@ numeric guard for a layer whose units never fired.
 
 A unit probe is one `ScalarReading` in `activation_over_scale` at one layer
 (`per_layer = {L: value}`, depth basis `single_layer`, center `L/(n_layers-1)`),
-with the raw firing in `meta` (`activation` for a neuron, `write_norm` for a
-head), `meta.unit` the canonical reference and `meta.scale` the scale's source:
+with the raw firing in `meta` (`activation` for a neuron or attention neuron,
+`write_norm` for a head, `output_norm` for an expert), `meta.unit` the
+canonical reference and `meta.scale` the scale's source:
 
-- neuron: `act / scale[pole]`, the pole the sign of `act` picks, so 1.0 is the
-  pole's typical high firing on either side (`< 0` on the `-` pole);
+- neuron, attention neuron: `act / scale[pole]`, the pole the sign of `act`
+  picks, so 1.0 is the pole's typical high firing on either side (`< 0` on the
+  `-` pole);
+- expert: its output norm over its `out_top`, never negative;
 - head: `||W_O^h z_h|| / scale`, never negative. The write norm is Euclidean in
   the residual, one of the deliberate exceptions to Mahalanobis-only
   (`drowse/geometry/AGENTS.md`): a scalar firing read against the head's own
@@ -124,12 +159,16 @@ attached probes when a per-token consumer (`ReadRequest.live`) or the final
 aggregate reads them, plus every unit a gate names. A gate needs no attached
 probe: `@when:neuron/L8n344 > 2` reads the unit for the gate alone, and an
 unknown unit there is a 400 at generation preflight (`ReadPlane.resolve_gates`).
-The tap installs one forward hook per touched module (after every pre-hook, so a
-probe reads what the model used, ablations included), each an `index_select` of
-its units' coordinates at the last position into a preallocated ring row
-(`out=`), plus `vector_norm(..., out=)` of the output row for a sandwich head. No
-allocation, no host sync; the module that runs last in a forward advances the
-count. The ring is `AGG_TAIL_DEPTH` forwards deep, and the hooks come off with
+The tap installs one forward hook per touched module and kind (after every
+pre-hook, so a probe reads what the model used, ablations included), each an
+`index_select` of its units' coordinates at the last position into a
+preallocated ring row (`out=`), plus `vector_norm(..., out=)` of the output row
+for a head under a mixer output norm. A sparse layer's experts take one hook
+that recomputes its tapped neurons and experts at the last row from the
+experts' input and routing (a few matrix-vector products; it reads the routed
+activation before an ablation's correction, which is added to the experts'
+output). No host sync; the hook that runs last in a forward (the latest
+module's, the later registered of two on one mixer) advances the count. The ring is `AGG_TAIL_DEPTH` forwards deep, and the hooks come off with
 the residual capture when decode ends (`ReadPlane.end`). `values_at(fwd)`
 computes one fp32 vector after the forward (heads in one batched `z^T G z` per
 `head_dim`, since a model may mix sizes: Gemma 4's sliding and global layers);
@@ -143,8 +182,11 @@ units plan declares no residual layers, so the family is invisible to
 `plan_capture`. `UnitsInstrument.hooks_attached` (via `ReadPlane.transient_hooks`)
 routes a compiled session to its eager module.
 
-**Other surfaces.** `attach(selector, as_name=)` (the roster routes `neuron/` and
-`head/`), `try_detach`, `specs`, `names`, `probe_hash` (the unit plus its scale
+A query neuron is not tapped: attaching or gating on one is a
+`UnitsUnavailableError` (422) naming why.
+
+**Other surfaces.** `attach(selector, as_name=)` (the roster routes every unit
+namespace), `try_detach`, `specs`, `names`, `probe_hash` (the unit plus its scale
 and source; re-taken when a run's tap binds to other scales),
 `live_state`/`set_live`, `token_readout` (replays the producing forward with a
 depth-1 tap; `top_k` and `layers` are 400). `generate_batch` runs serially when
@@ -156,7 +198,7 @@ their aggregates.
 ## Over a whole node (`loom/node_replay.py`)
 
 `session.unit_activity(node_id, ...)` replays a loom node once and reads every
-neuron and head at every token in `activation_over_scale`, reduced on device: the
+neuron and head (of a model whose blocks are dense) at every token in `activation_over_scale`, reduced on device: the
 top neurons and top heads by peak `|value|` (ranked separately, since their values
 are different quantities), peak tokens, per-token traces of named units, and one
 token's whole population as float16 base64. It uses the reading scales directly
@@ -166,17 +208,25 @@ through the R lens. Details: `drowse/loom/AGENTS.md`.
 
 ## Steering
 
-- **Push.** `alpha neuron/L8n344` resolves through the registry's `neuron` atom
-  resolver to `register_direction`: the `+` pole's write `neuron_write(block, n)`
-  at layer `L`, registered as profile `neuron/L8n344`, then folded, normalized and
-  pushed like a one-layer `jlens/` atom (the one kernel, the affine fast path). A
-  negative alpha pushes along the `-` pole's write. There is no head push.
-- **Ablation.** `alpha !neuron/...` / `alpha !head/...` (`UnitAblationTerm`)
-  compose via `UnitsRuntime.site` into `SteeringPlan.add_unit_ablation` and lower
-  to one `UnitOp` per (module, trigger): `x <- x (.) keep + bias` on the
-  projection's input, `keep = 1 - alpha`, `bias = alpha * mean` on the unit's
-  coordinates (alpha = 1 is exact mean-ablation; other finite alpha blends,
-  overshoots or amplifies). Position 0 is skipped, since the unit means count
+- **Push.** `alpha neuron/L8n344` and `alpha attn/L3a165` resolve through the
+  registry's `neuron` / `attn` atom resolvers to `register_direction`: the `+`
+  pole's write (`neuron_write`, `attn_neuron_write`) at layer `L`, registered as
+  profile `neuron/L8n344`, then folded, normalized and pushed like a one-layer
+  `jlens/` atom at the layer's output (the one kernel, the affine fast path). A
+  negative alpha pushes along the `-` pole's write. Heads, experts and query
+  neurons have no single write direction, so they have no push (the grammar
+  says so).
+- **Ablation.** `alpha !neuron/...`, `!head/...`, `!attn/...`, `!expert/...`
+  (`UnitAblationTerm`) compose via `UnitsRuntime.site` into
+  `SteeringPlan.add_unit_ablation`. A dense site lowers to one `UnitOp` per
+  (module, trigger): `x <- x (.) keep + bias` on the projection's input,
+  `keep = 1 - alpha`, `bias = alpha * mean` on the unit's coordinates (alpha = 1
+  is exact mean-ablation; other finite alpha blends, overshoots or amplifies).
+  A sparse layer's neurons and experts lower to one `SparseUnitOp` per (experts
+  module, trigger), a forward hook adding `((keep - 1) a + bias)` times each
+  unit's write to the experts' output, `a` recomputed from the model's routing
+  (an expert's whole weighted output). `!query/...` is a 422: its activation is
+  inside the recurrence. Position 0 is skipped, since the unit means count
   from position 1 and substituting there would put an out-of-distribution value
   at the sink; every other position is ablated, prefill included. The driver
   names the sink column (`TriggerContext.sink_column`: 0 at rest and on a prefill,
@@ -219,6 +269,22 @@ reads are uncentred (only residual reads centre on the neutral mean).
   rows; at L0 the kept tokens' embeddings); without them the read is a
   `WhitenerError`. Products take the `[d, hd]` factors first and stream the
   vocabulary in chunks, so no `[V, d]` tensor is held.
+- **head of a model whose blocks are not dense** (hybrids, gated attention,
+  sparse MLPs): firing and label, its OV and inputs absent with why (a DeltaNet
+  value head's write is filled from its memory, so it has no OV map; the
+  softmax heads of such models wait on an anatomy-based OV read).
+- **attn** (`AttnRead`): per pole the write `+-W_O[:, n]` at `mid` and the
+  value row (its KV head's `W_V` row; a DeltaNet's own, the convolution's taps
+  summed) at `L-1` out, and the gate row (`q_proj`'s gate half; a DeltaNet's
+  `z`) with the head's shared gate direction projected out (`gate_shared` the
+  full row's cosine with it; neuron-lens projects in its metric, drowse in the
+  plain one). At L0 the input reads rank tokens by `r^ . e~_v` (S) and the R
+  half is absent.
+- **query** (`QueryRead`): per pole the key and query rows (each times its
+  convolution's taps summed and the input norm's gain) at `L-1` out; firing
+  from the catalog (`k_*`/`q_*` columns), no neutral statistics.
+- **expert** (`ExpertRead`): its neurons' range, firing (neutral `out_top`,
+  the catalog's acts) and label; no lens read.
 - **hidden hubs** (`hide_hubs=True`): each half ranks by neuron-lens's
   layer-contrastive `_z`, the token's score z-scored across the layer's
   population. Neurons: R over the lens logits of the `+` writes (the `-` pole is
@@ -251,6 +317,9 @@ is): per neuron population the R `rho`, `lse` (`lse_neg` for writes) and contras
 `mean`/`std`, the S `norm`, `footprint_std` and contrast; the heads' `ov` contrast
 per family over `head_kept_ids()`; head-norm mean derivatives; the whitened write
 norms `find` divides by. `null_basis()` is public beside it.
+
+Neuron reads, `top`, `find` and `population_artifacts`' neuron halves run on
+every family (the anatomy); head OV and input reads need a dense model.
 
 **Firing.** `Firing.scale` is `{"source": "catalog" | "neutral", "detail", "top",
 "value"}` (`top` the source's `act_top`, `value` the soft scale over it).
@@ -297,6 +366,10 @@ once, a cached "no catalog" included. A unit view takes `bound`, `url` and
 
 ## Tests
 
-`tests/units/` (CPU; helpers in `tests/support/units.py`).
+`tests/units/` (CPU; helpers in `tests/support/units.py`; tiny models of every
+catalogued family in `tests/support/anatomy.py`, whose `lay(block)` gives a dense
+block's anatomy). `test_unit_families.py` checks each kind's tap, statistics and
+sparse ablation against independent definitions (a unit's activation is the
+coefficient of its write).
 `tests/gpu/test_smoke.py::TestAblationPerformance::test_throughput_with_unit_ablation`
 requires 8 neurons and 2 heads ablated at >= 80% of vanilla tok/s.

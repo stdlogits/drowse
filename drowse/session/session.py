@@ -364,6 +364,7 @@ class DrowseSession:
         self._registry.set_atom_resolver("slens", lambda atom: self._lens_instrument.register_input_direction(atom))
         self._registry.set_atom_resolver("sae", lambda atom: self._sae_instrument.register_direction(atom))
         self._registry.set_atom_resolver("neuron", lambda atom: self._units_instrument.register_direction(atom))
+        self._registry.set_atom_resolver("attn", lambda atom: self._units_instrument.register_direction(atom, "attn"))
         # Neutral means + whitener + unit statistics, built lazily from one
         # neutral load.
         self._neutral = NeutralBaseline(

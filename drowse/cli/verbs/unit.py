@@ -1,5 +1,5 @@
-"""``drowse unit <verb>`` — a model's MLP neurons and attention heads as
-objects: what a unit is about from its weights (``read``, ``stats``), which
+"""``drowse unit <verb>`` — a model's units (MLP neurons, attention heads,
+attention neurons, query neurons, experts) as objects: what a unit is about from its weights (``read``, ``stats``), which
 units write or fire on a token (``top``), which neurons a direction is made of
 (``find``), and the neuron-lens catalog's labels (``fetch``, ``ls``, ``rm``:
 the catalog binding is a model's label source, listed and removed as ``lens``
@@ -51,7 +51,7 @@ def _label_line(label: dict[str, Any] | None) -> str | None:
     return "  label  " + " · ".join(parts) if parts else None
 
 
-def _firing_line(firing: dict[str, Any], *, head: bool) -> str:
+def _firing_line(firing: dict[str, Any], *, head: bool, key: str | None = None) -> str:
     bits = []
     if firing["rate"] is not None:
         bits.append(f"fires on {100 * firing['rate']:.2f}% of tokens (catalog)")
@@ -60,7 +60,7 @@ def _firing_line(firing: dict[str, Any], *, head: bool) -> str:
     scale = firing["scale"]
     if scale is not None:
         # The scale a reading of this unit divides by, and where it came from.
-        key = "write_top" if head else "act_top"
+        key = key or ("write_top" if head else "act_top")
         relative = ", relative to the neutral text" if scale["source"] == "neutral" else ""
         bits.append(
             f"{key} {scale['top']:.3g} ({scale['detail']}) · readings over "
@@ -117,6 +117,57 @@ def _print_head(read: dict[str, Any], width: int) -> None:
             print(line)
 
 
+def _print_attn(read: dict[str, Any], width: int) -> None:
+    s = read["scalars"]
+    mean = "" if s["mean_act"] is None else f" · mean act {s['mean_act']:.3g}"
+    print(
+        f"{read['unit']}  head {read['head']} channel {read['channel']} · depth "
+        f"{read['depth']:.2f} · w_norm {s['w_norm']:.3g} · gate shared {s['gate_shared']:+.3f}{mean}"
+    )
+    print(_catalog_line(read["catalog"]))
+    at = f"@L{read['gate']['layer']}" if read["layer"] > 0 else ""
+    for line in _place("gate", read["gate"], width, at=at):
+        print(line)
+    for pole in read["poles"]:
+        print(f"\n{pole['pole']} pole")
+        print(_firing_line(pole["firing"], head=False))
+        label = _label_line(pole["label"])
+        if label:
+            print(label)
+        for line in _place("writes", pole["writes"], width) + _place("value", pole["value"], width, at=at):
+            print(line)
+
+
+def _print_query(read: dict[str, Any], width: int) -> None:
+    print(
+        f"{read['unit']}  key head {read['head']} channel {read['channel']} · depth "
+        f"{read['depth']:.2f} · writes its DeltaNet's memory, not the residual"
+    )
+    print(_catalog_line(read["catalog"]))
+    at = f"@L{read['layer'] - 1}" if read["layer"] > 0 else ""
+    for pole in read["poles"]:
+        print(f"\n{pole['pole']} pole")
+        print(_firing_line(pole["firing"], head=False))
+        label = _label_line(pole["label"])
+        if label:
+            print(label)
+        for line in _place("key", pole["key"], width, at=at) + _place("query", pole["query"], width, at=at):
+            print(line)
+
+
+def _print_expert(read: dict[str, Any]) -> None:
+    last = read["first_neuron"] + read["width"] - 1
+    print(
+        f"{read['unit']}  depth {read['depth']:.2f} · neurons n{read['first_neuron']}..n{last} "
+        "(read them for its writes)"
+    )
+    print(_catalog_line(read["catalog"]))
+    print(_firing_line(read["firing"], head=True, key="out_top"))
+    label = _label_line(read["label"])
+    if label:
+        print(label)
+
+
 # ---------------------------------------------------------------------------
 # Runners
 # ---------------------------------------------------------------------------
@@ -127,8 +178,15 @@ def run_read(args: argparse.Namespace) -> None:
     if args.json_output:
         emit_json({"model": args.model, **read})
         return
-    if read["kind"] == "neuron":
+    kind = read["kind"]
+    if kind == "neuron":
         _print_neuron(read, args.top_k)
+    elif kind == "attn":
+        _print_attn(read, args.top_k)
+    elif kind == "query":
+        _print_query(read, args.top_k)
+    elif kind == "expert":
+        _print_expert(read)
     else:
         _print_head(read, args.top_k)
 
@@ -188,7 +246,7 @@ def run_stats(args: argparse.Namespace) -> None:
         return
     print(stats["unit"])
     print(_catalog_line(stats["catalog"]))
-    if stats["kind"] == "neuron":
+    if "poles" in stats:
         for pole in stats["poles"]:
             print(f"{pole['pole']} pole")
             print(_firing_line(pole["firing"], head=False))
@@ -199,7 +257,8 @@ def run_stats(args: argparse.Namespace) -> None:
             if label:
                 print(label)
         return
-    print(_firing_line(stats["firing"], head=True))
+    key = "out_top" if stats["kind"] == "expert" else None
+    print(_firing_line(stats["firing"], head=True, key=key))
     catalog = stats["firing"]["catalog"]
     if catalog:
         print("  " + " · ".join(f"{k} {v:.3g}" for k, v in catalog.items() if isinstance(v, float)))
@@ -250,12 +309,16 @@ def run_rm(args: argparse.Namespace) -> None:
     print(f"Removed the unit catalog of {args.model}.")
 
 
-_UNIT = arg("unit", help="neuron/L<layer>n<index> or head/L<layer>h<index> (e.g. neuron/L8n344)")
+_UNIT = arg(
+    "unit",
+    help="neuron/L<layer>n<index>, head/L<layer>h<index>, attn/L<layer>a<index>, "
+         "query/L<layer>q<index> or expert/L<layer>e<index> (e.g. neuron/L8n344)",
+)
 
 GROUP = Verb(
     "unit",
-    "MLP neurons and attention heads (read/top/find/stats/fetch/ls/rm)",
-    description="A model's neurons and heads from their weights, read through "
+    "Neurons, heads, attention and query neurons, experts (read/top/find/stats/fetch/ls/rm)",
+    description="A model's units from their weights, read through "
                 "the depth rule (S early, R late): what a neuron writes and fires "
                 "on per pole, what a head copies and reads, which neurons write a "
                 "token or make up a direction; with the neuron-lens catalog's "
@@ -270,7 +333,12 @@ GROUP = Verb(
                         "rule's weights; scalars, firing statistics and the "
                         "catalog label. A head: the tokens its OV circuit copies "
                         "and suppresses (at mid), what its query, key and value "
-                        "pick up at the previous block's output, its copy score.",
+                        "pick up at the previous block's output, its copy score "
+                        "(on a model whose blocks are dense). An attention neuron "
+                        "per pole: its write (at mid) and value row (at the "
+                        "previous block's output), and its gate row. A query "
+                        "neuron per pole: its key and query rows. An expert: how "
+                        "it fires and its label.",
             args=(
                 _UNIT, MODEL_REQ,
                 arg("-k", "--top-k", type=positive_int, default=8, metavar="K",
