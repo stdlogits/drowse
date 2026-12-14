@@ -11,13 +11,24 @@
 //! manifolds arrive as a resolution, `{namespace?, profileNames?,
 //! manifolds?: [{namespace, name, fitMode, labels}]}`.
 //!
+//! The fit surface is in `fit.rs`: `WhitenerFit` / `Whitener`, `FitInputs`,
+//! `fitGeometry` and the `Manifold` handle, over typed arrays with the
+//! whitener and manifold kept in wasm memory, plus `fitFixtureHash`, the
+//! bit-identity check CI compares with the native build. `kernel.rs` carries
+//! drowse.ai's fitting-wasm exports under their old names.
+//!
 //! A failure throws an `Error` whose `name` is the Python class
 //! (`SteeringExprError`, `LayerSelectorError`, `UnitRefError`,
-//! `SelectorError`, `AmbiguousSelectorError`, `MergeError`, `RequestError`),
-//! whose `message` is Python's `str(error)` and which carries `kind` and,
-//! where Python has one, `col` (a code-point column).
+//! `SelectorError`, `AmbiguousSelectorError`, `MergeError`, `RequestError`,
+//! and the fit errors `ManifoldSpecError`, `PoisednessError`,
+//! `WhitenerError`, `AlignmentError`, ...), whose `message` is Python's
+//! `str(error)` and which carries `kind` and, where Python has one, `col` (a
+//! code-point column).
 
 #![forbid(unsafe_code)]
+
+mod fit;
+mod kernel;
 
 use std::collections::HashSet;
 
@@ -132,7 +143,7 @@ fn set(target: &JsValue, key: &str, value: &JsValue) {
     let _ = js_sys::Reflect::set(target, &JsValue::from_str(key), value);
 }
 
-fn core_error(error: CoreError) -> JsValue {
+pub(crate) fn core_error(error: CoreError) -> JsValue {
     let js = js_sys::Error::new(&error.to_string());
     js.set_name(class_name(error.kind));
     let value = JsValue::from(js);
@@ -143,7 +154,7 @@ fn core_error(error: CoreError) -> JsValue {
     value
 }
 
-fn type_error(message: impl std::fmt::Display) -> JsValue {
+pub(crate) fn type_error(message: impl std::fmt::Display) -> JsValue {
     JsValue::from(js_sys::TypeError::new(&message.to_string()))
 }
 

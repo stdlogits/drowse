@@ -17,6 +17,7 @@
 
 pub mod dls;
 pub mod domain;
+pub mod fixtures;
 pub mod fold;
 pub mod invert;
 pub mod kernel;

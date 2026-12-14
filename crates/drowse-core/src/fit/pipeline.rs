@@ -575,3 +575,52 @@ fn monopolar(request: FitRequest<'_>) -> crate::Result<FitResult> {
         spectral_knobs: None,
     })
 }
+
+/// σ-field rows already in memory: `rows[layer]` is every node's rows
+/// stacked in node order (`Σ node_sizes × D`, row-major). The browser
+/// binding and the fixture set use it; Python streams from its store.
+#[derive(Clone, Debug, Default)]
+pub struct MemoryRows {
+    pub node_sizes: Vec<usize>,
+    pub rows: BTreeMap<usize, Vec<f32>>,
+}
+
+impl RowSource for MemoryRows {
+    fn node_sizes(&self) -> Vec<usize> {
+        self.node_sizes.clone()
+    }
+
+    fn stream(
+        &mut self,
+        layer: usize,
+        sink: &mut dyn FnMut(&[f32], usize) -> crate::Result<()>,
+    ) -> crate::Result<()> {
+        let data = self.rows.get(&layer).ok_or_else(|| {
+            CoreError::new(ErrorKind::Value, format!("no σ rows for layer {layer}"))
+        })?;
+        sink(data, self.node_sizes.iter().sum())
+    }
+}
+
+impl SigmaRows for MemoryRows {
+    fn prepare(&mut self, layers: &[usize]) -> crate::Result<()> {
+        let total: usize = self.node_sizes.iter().sum();
+        for layer in layers {
+            let data = self.rows.get(layer).ok_or_else(|| {
+                CoreError::new(ErrorKind::Value, format!("no σ rows for layer {layer}"))
+            })?;
+            if total == 0 || !data.len().is_multiple_of(total) {
+                return Err(CoreError::new(
+                    ErrorKind::Value,
+                    format!(
+                        "layer {layer}: {} σ values do not split into {total} rows",
+                        data.len()
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self) {}
+}

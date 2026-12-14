@@ -90,11 +90,13 @@ jobs:
             cargo install wasm-bindgen-cli --version 0.2.130 --locked
           fi
       - run: scripts/check_core_wasm_dist.sh
-      # The committed build answers the recipe-chips fixture as Python does.
+      # The committed build answers the recipe-chips fixture as Python does,
+      # runs the fit surface, and hashes the fit fixture set as the native
+      # build does (crates/drowse-core/tests/fit_hash.txt): bit-identical math.
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
-      - run: node --test crates/drowse-core-wasm/tests/recipe_chips.mjs
+      - run: node --test crates/drowse-core-wasm/tests/*.mjs
 
   # The PyPI archives: an sdist and a wheel built from it carry the native core,
   # the dashboard bundle and the data, and nothing from the npm side.
