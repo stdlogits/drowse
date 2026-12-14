@@ -18,6 +18,7 @@ package supplies the mechanisms.
 | `arch.py` | `get_layers`, `TESTED_ARCHS`, `text_extractable`, `config_model_shape`, `workspace_layer_indices` |
 | `readout.py` | final residual to logits (`LogitReadout`, `get_unembedding`, `get_final_norm`) |
 | `blocks.py` | `BlockSpec`/`ModelSpec`: dense decoder blocks described for transport and unit reads; `model_spec`, `block_specs`, `verify_model_spec`, reference `block_forward` |
+| `anatomy.py` | `Anatomy`/`LayerAnatomy`: every decoder layer's parts for units and residual capture (norm layout, mixer and its output projection, dense or sparse MLP, the mid point), for every family neuron-lens catalogs; `model_anatomy` |
 | `units.py` | neuron writes and pole reads, head write and read rows, from a `BlockSpec` (fp32, CPU) |
 | `layers.py` | the one layer-selector parser, formatter and resolvers |
 | `tokens.py` | `special_token_ids`, `last_content_index` |
@@ -199,6 +200,26 @@ RMSNorms before RoPE, scores `q.k * scaling` capped by
   `attn_logit_softcapping` to its attention). Verification briefly rescales
   attention modules, so the caller holds the model exclusively and unsteered.
   Transport fits call it; unit reads need only `model_spec`.
+
+## Anatomy (`anatomy.py`)
+
+`BlockSpec` is exact enough for transport and refuses everything else; units
+and residual capture need less. `model_anatomy(model)` reads every decoder
+layer's parts from the module tree, following neuron-lens's `anatomy.parts`,
+for every family neuron-lens catalogs (memoized like `model_spec`; norm gains
+probe, so the first call is model work):
+
+| Field | Holds |
+|---|---|
+| `mixer_in_norm`, `mixer_out_norm`, `mlp_in_norm`, `mlp_out_norm` | `Norm` (module, `centred` for GPT-NeoX's LayerNorm, `offset`, `gain()`, `rscale(x)`) or `None`, by layout: pre-norm (`input_layernorm`, `post_attention_layernorm` before the MLP), sandwich (`pre_feedforward_layernorm` present), outputs-only (no `input_layernorm`: OLMo 3, Olmo Hybrid's attention layers) |
+| `mixer` (`Mixer`) | `kind` `attention` or `deltanet`, `out` (the output projection, whose input is the heads' outputs side by side), `n_heads` (a DeltaNet's value heads), `head_dim`, `n_kv_heads` (a DeltaNet's key heads), `key_dim`, `gated` (each `out` input coordinate gated: Qwen3.5's attention with the gate in `q_proj`, every DeltaNet), `query_width` |
+| `mlp` | `DenseMLP` (`gate`, `up`, `down`, `act`, `d_ff`; GPT-NeoX's ungated `dense_h_to_4h` has `up=None`, one pole) or `SparseMLP` (`router`, `experts` with `gate_up_proj` `[E, 2I, d]` and `down_proj` `[E, d, I]`, `top_k`, `shared` and `shared_gate`; `d_ff = E·I + I_shared`) |
+| `scalar`, `parallel` | Gemma 4's `layer_scalar`; GPT-NeoX's parallel residual |
+
+`mid_point` is the module whose input is the residual the MLP reads (its input
+norm, or the MLP where it has none): the lens's `mid` capture, the neutral mid
+means and the units hang off it. A layer with no known mixer, MLP or output
+projection raises `UnsupportedBlockError`.
 
 Unit directions (`units.py`) are fp32 CPU tensors with neuron-lens's
 definitions. Neuron `n` is coordinate `n` of the down projection's input.

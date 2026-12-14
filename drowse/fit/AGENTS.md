@@ -193,11 +193,13 @@ resident `UnitStats` from what it returns.
 The same forward feeds two observers framed per chunk (`begin_chunk`,
 `commit_chunk`, `discard_chunk` on an OOM retry, `abandon(reason)` at batch size
 1, after which the rows re-run without their hooks): `UnitStatsAccumulator`
-(`units/AGENTS.md`) and `MidMeans` (one hook per block on the MLP input norm).
-Neither fails the pass: a model `model_spec` refuses, a hook that raises, or a
-persistent OOM publishes `units`/`mid` unavailable with the reason. Only the
-refusal lasts: a hit recording either as unavailable for a model `model_spec`
-now accepts is stale and recomputes.
+(`units/AGENTS.md`) and `MidMeans` (one hook per layer on its mid point, the
+MLP's input norm or the MLP itself: `model/anatomy.py`). Each is built on its
+own, so a model whose units are unavailable still gets mid means. Neither fails
+the pass: a model its description refuses, a hook that raises, or a persistent
+OOM publishes `units`/`mid` unavailable with the reason. Only the refusal
+lasts: a hit recording either as unavailable for a model its description now
+accepts is stale and recomputes.
 
 ## Bake, transfer, naturalness
 

@@ -19,6 +19,7 @@ recomputes it.  The cache file format, validation and publication are pure IO in
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -133,27 +134,33 @@ def _units_well_formed(units: NeutralUnits) -> bool:
 
 
 def _failed_on_a_described_model(cache: NeutralCache, model: Any) -> bool:
-    """Whether ``cache`` records its unit statistics or mid means as
-    unavailable for a model the block description accepts.
+    """Whether ``cache`` records its mid means as unavailable for a model
+    whose anatomy is described, or its unit statistics for one the block
+    description accepts.
 
-    Only a refusal (``model_spec`` raises: the blocks are outside the
+    Only a refusal (discovery raises: the layers are outside the
     description) is a lasting property of the model.  Anything else that
     left them unavailable (an out-of-memory error at capture batch size 1, a
     hook that raised) was a failure of that pass, so the record is stale and
     the next load recomputes it rather than refusing every unit or ``mid``
-    read for the cache's lifetime.  The check runs block discovery only for
-    such a cache (memoized per live model; the caller holds the section a
-    cache miss would need).
+    read for the cache's lifetime.  The check runs discovery only for such a
+    cache (memoized per live model; the caller holds the section a cache
+    miss would need).
     """
-    if cache.units.tensors is not None and cache.mid.means is not None:
-        return False
+    from drowse.model.anatomy import model_anatomy
     from drowse.model.blocks import model_spec
 
-    try:
-        model_spec(model)
-    except Exception:  # noqa: BLE001 — refused (or not describable now): the record stands
-        return False
-    return True
+    def described(discover: Callable[[Any], Any]) -> bool:
+        try:
+            discover(model)
+        except Exception:  # noqa: BLE001 — refused (or not describable now): the record stands
+            return False
+        return True
+
+    return (
+        (cache.mid.means is None and described(model_anatomy))
+        or (cache.units.tensors is None and described(model_spec))
+    )
 
 
 def _load_or_compute_neutral_cache_locked(
@@ -246,21 +253,18 @@ def _load_or_compute_neutral_cache_locked(
             f"Computing neutral activations for {model_id} "
             f"(one-time per model, {len(pairs)} prompts)..."
         )
-    accumulator, mids, reason = _observers(base_model, prepared)
-    if accumulator is None or mids is None:
+    accumulator, unit_reason = _unit_accumulator(base_model)
+    mids, mid_reason = _mid_means(base_model, prepared)
+    present = [observer for observer in (accumulator, mids) if observer is not None]
+    with contextlib.ExitStack() as stack:
+        for observer in present:
+            stack.enter_context(observer)
         activations = _capture.compute_neutral_activations(
             model, tokenizer, layers, rendered=prepared, on_progress=on_progress,
+            observer=_Observers(*present) if present else None,
         )
-        units = NeutralUnits(None, 0, reason)
-        mid = NeutralMid(None, reason)
-    else:
-        with accumulator, mids:
-            activations = _capture.compute_neutral_activations(
-                model, tokenizer, layers, rendered=prepared,
-                on_progress=on_progress, observer=_Observers(accumulator, mids),
-            )
-        units = _finish_units(accumulator)
-        mid = _finish_mid(mids)
+    units = NeutralUnits(None, 0, unit_reason) if accumulator is None else _finish_units(accumulator)
+    mid = NeutralMid(None, mid_reason) if mids is None else _finish_mid(mids)
     sidecar = publish_neutral_cache(
         model_id, activations, units=units, mid=mid, **identity,
     )
@@ -270,9 +274,10 @@ def _load_or_compute_neutral_cache_locked(
 class MidMeans:
     """Streams each block's mid mean off the neutral capture forward.
 
-    One forward hook per block on the MLP input norm (its input is the
-    block's ``mid`` residual, as :class:`~drowse.model.blocks.BlockSpec`
-    defines it), gathering each row at its pooled position (the rendered
+    One forward hook per layer on its mid point (the MLP's input norm, or the
+    MLP where it reads the residual itself: its input is the layer's ``mid``
+    residual, :attr:`~drowse.model.anatomy.LayerAnatomy.mid_point`),
+    gathering each row at its pooled position (the rendered
     row's ``content_end``, the activations' own pooling) and summing in
     fp32 on the device.  It frames forwards like the unit accumulator (a
     :class:`~drowse.fit.capture.ChunkObserver`): a chunk's rows are the next
@@ -281,13 +286,13 @@ class MidMeans:
     """
 
     def __init__(
-        self, spec: Any, rendered: Sequence[tuple[torch.Tensor, int]],
+        self, anatomy: Any, rendered: Sequence[tuple[torch.Tensor, int]],
         *, device: torch.device,
     ) -> None:
-        self._blocks = list(spec.blocks)
+        self._blocks = list(anatomy.layers)
         self._rendered = list(rendered)
         self._device = device
-        d = int(spec.d_model)
+        d = int(anatomy.d_model)
         self._sums = {
             block.layer: torch.zeros(d, dtype=torch.float32, device=device)
             for block in self._blocks
@@ -307,7 +312,7 @@ class MidMeans:
         try:
             for block in self._blocks:
                 self._handles.append(
-                    block.mlp_in_norm.module.register_forward_hook(self._hook(block.layer)),
+                    block.mid_point.register_forward_hook(self._hook(block.layer)),
                 )
         except BaseException:
             self.close()
@@ -404,22 +409,23 @@ class _Observers:
             observer.abandon(reason)
 
 
-def _observers(
+def _mid_means(
     model: Any, rendered: Sequence[tuple[torch.Tensor, int]],
-) -> tuple[UnitStatsAccumulator | None, MidMeans | None, str | None]:
-    """The unit-statistics accumulator and the mid means for ``model``, or
-    why there are none (both read the block description).
+) -> tuple[MidMeans | None, str | None]:
+    """The mid means for ``model`` (on its anatomy), or why there are none.
 
-    Block discovery runs small forwards (the caller holds the exclusive
-    section).  Any failure here is a reason, never an error.
+    Discovery probes each norm (the caller holds the exclusive section).
+    Any failure here is a reason, never an error.
     """
-    accumulator, reason = _unit_accumulator(model)
-    if accumulator is None:
-        return None, None, reason
-    from drowse.model.blocks import model_spec
+    from drowse.model.anatomy import model_anatomy
 
-    device = next(model.parameters()).device
-    return accumulator, MidMeans(model_spec(model), rendered, device=device), None
+    try:
+        device = next(model.parameters()).device
+        return MidMeans(model_anatomy(model), rendered, device=device), None
+    except Exception as exc:  # noqa: BLE001 — mid means never fail the neutral pass
+        reason = f"{type(exc).__name__}: {exc}"
+        log.info("Mid means unavailable for this model: %s", reason)
+        return None, reason
 
 
 def _unit_accumulator(

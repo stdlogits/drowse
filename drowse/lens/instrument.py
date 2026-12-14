@@ -1498,21 +1498,20 @@ class LensInstrument:
         """The masked embedding statistics, built once per model and rebuilt
         when the token counts change (a catalog fetched, a corpus counted).
 
-        Model work when it builds (the block description is discovered to
-        read the embedding scale): call it inside the exclusive section.
+        Model work when it builds (the anatomy is discovered to read the
+        embedding scale): call it inside the exclusive section.
         """
         counts = self._token_counts()
         cached = self._embeddings
         if cached is not None and self._embeddings_counts is counts:
             return cached
-        from drowse.model.blocks import model_spec
+        from drowse.model.anatomy import model_anatomy
 
-        base = getattr(self.runtime.model, "_orig_mod", self.runtime.model)
-        spec = model_spec(base)
-        weight = spec.embed.weight
+        anatomy = model_anatomy(self.runtime.model)
+        weight = anatomy.embed.weight
         keep = token_mask(self.runtime.tokenizer, int(weight.shape[0]), counts)
         with torch.inference_mode():
-            built = TokenEmbeddings.build(weight, spec.embed_scale, keep, counts=counts)
+            built = TokenEmbeddings.build(weight, anatomy.embed_scale, keep, counts=counts)
         with self.state_lock:
             if self._embeddings is None or self._embeddings_counts is not counts:
                 replaced = self._embeddings is not None
@@ -1742,15 +1741,14 @@ class LensInstrument:
     def _capture_mid(
         self, ids: torch.Tensor, layers: Sequence[int], positions: Sequence[int],
     ) -> dict[int, torch.Tensor]:
-        """The residual after each layer's attention (the MLP's input) at
-        ``positions``: a pre-hook on the block's MLP input norm, one forward.
+        """The residual the MLP reads at ``positions``: a pre-hook on each
+        layer's mid point (its MLP input norm, or the MLP itself), one forward.
 
         The caller holds the model-exclusive section.
         """
-        from drowse.model.blocks import model_spec
+        from drowse.model.anatomy import model_anatomy
 
-        base = getattr(self.runtime.model, "_orig_mod", self.runtime.model)
-        spec = model_spec(base)
+        anatomy = model_anatomy(self.runtime.model)
         wanted = {int(layer) for layer in layers}
         index = torch.tensor(list(positions), device=ids.device, dtype=torch.long)
         rows: dict[int, torch.Tensor] = {}
@@ -1762,11 +1760,9 @@ class LensInstrument:
             return hook
 
         try:
-            for block in spec.blocks:
+            for block in anatomy.layers:
                 if block.layer in wanted:
-                    handles.append(
-                        block.mlp_in_norm.module.register_forward_pre_hook(tap(block.layer))
-                    )
+                    handles.append(block.mid_point.register_forward_pre_hook(tap(block.layer)))
             with torch.inference_mode():
                 self.runtime.model(input_ids=ids, use_cache=False)
         finally:

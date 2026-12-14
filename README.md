@@ -467,7 +467,7 @@ A local fit averages 64 documents by default and prints its split-half
 difference per site (how differently two halves of the corpus read: the
 signal for whether more documents would help). Fits run on dense models
 (llama, mistral, qwen2/3, gemma 2/3/4 text); mixture-of-experts and hybrid
-stacks are refused, though their published lenses still load. Lens fits are
+stacks are refused, though their published lenses load and read. Lens fits are
 resumable: a fit checkpoints every 25 documents and every ten minutes, Ctrl-C
 or SIGTERM finishes the document in flight and saves before exiting (a second
 signal stops at once), rerunning the command continues, and an exact repeat

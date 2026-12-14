@@ -3,8 +3,8 @@
 The neutral forward also averages each block's ``mid`` residual (after its
 attention, the MLP's input) at the activations' own pooled positions; the
 cache stores one ``[D]`` mean per layer beside the activations, a cache
-without them is stale and recomputes, and a model the block description
-refuses records them as unavailable (a residual read at ``mid`` then
+without them is stale and recomputes, and a model whose anatomy is
+refused records them as unavailable (a residual read at ``mid`` then
 refuses, never reads uncentred).
 """
 
@@ -126,19 +126,19 @@ def test_a_malformed_mid_block_is_rejected_and_extra_keys_ignored(tiny_session: 
 def test_an_undescribed_model_has_no_mid_means_and_mid_reads_refuse(
     tiny_session: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import drowse.model.blocks as blocks_mod
+    import drowse.model.anatomy as anatomy_mod
     from drowse.fit.neutral import load_or_compute_neutral_cache
     from drowse.session.neutral import NeutralBaseline
 
     def refuse(_model: Any) -> Any:
-        raise UnsupportedBlockError("mixture-of-experts block ('experts')", layer=0)
+        raise UnsupportedBlockError("layer has no attention or Gated DeltaNet mixer", layer=0)
 
-    monkeypatch.setattr(blocks_mod, "model_spec", refuse)
+    monkeypatch.setattr(anatomy_mod, "model_anatomy", refuse)
     cache = load_or_compute_neutral_cache(
         tiny_session.model, tiny_session.tokenizer, tiny_session.layers,
         model_id=tiny_session.model_id, force=True,
     )
-    assert cache.mid.means is None and "experts" in str(cache.mid.reason)
+    assert cache.mid.means is None and "mixer" in str(cache.mid.reason)
     assert cache.sidecar["mid"] == {"available": False, "reason": cache.mid.reason}
     from contextlib import nullcontext
 
@@ -148,7 +148,7 @@ def test_an_undescribed_model_has_no_mid_means_and_mid_reads_refuse(
         exclusive=lambda *_a, **_kw: nullcontext(), steered=lambda: False,
     )
     assert sorted(baseline.site_means("out")) == list(range(len(tiny_session.layers)))
-    with pytest.raises(NeutralMeansError, match="experts") as info:
+    with pytest.raises(NeutralMeansError, match="mixer") as info:
         baseline.site_means("mid")
     assert info.value.user_message()[0] == 422
 
@@ -200,15 +200,17 @@ def test_a_failed_mid_pass_on_a_described_model_recomputes_on_the_next_load(
 def test_a_refused_model_reuses_its_unavailable_record(
     tiny_session: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A model the description refuses keeps ``mid`` (and units) unavailable
+    """A model the descriptions refuse keeps ``mid`` and units unavailable
     across loads without recomputing: that state is the model's."""
     import drowse.fit.capture as capture_mod
+    import drowse.model.anatomy as anatomy_mod
     import drowse.model.blocks as blocks_mod
     from drowse.fit.neutral import load_or_compute_neutral_cache
 
     def refuse(_model: Any) -> Any:
-        raise UnsupportedBlockError("mixture-of-experts block ('experts')", layer=0)
+        raise UnsupportedBlockError("layer has no attention or Gated DeltaNet mixer", layer=0)
 
+    monkeypatch.setattr(anatomy_mod, "model_anatomy", refuse)
     monkeypatch.setattr(blocks_mod, "model_spec", refuse)
     load_or_compute_neutral_cache(
         tiny_session.model, tiny_session.tokenizer, tiny_session.layers,
@@ -227,7 +229,7 @@ def test_a_refused_model_reuses_its_unavailable_record(
         model_id=tiny_session.model_id,
     )
     assert passes == []
-    assert cache.mid.means is None and "experts" in str(cache.mid.reason)
+    assert cache.mid.means is None and "mixer" in str(cache.mid.reason)
     assert cache.units.tensors is None
 
 

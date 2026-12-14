@@ -1,0 +1,480 @@
+"""Every decoder layer's anatomy: what reads, gates and ablates units consume.
+
+:mod:`drowse.model.blocks` describes a *dense* block exactly enough for lens
+transport and refuses everything else.  Units need less: where each part
+sits, which norm surrounds it, and how wide each unit population is.  This
+module reads that from the module tree for every family neuron-lens
+catalogs, following its ``anatomy.parts`` (``neuron_lens/anatomy.py``), so a
+family built from known parts needs no branch of its own.
+
+Three layouts of norms, by which modules a layer has:
+
+- **pre-norm**: the mixer reads ``input_layernorm``, the MLP
+  ``post_attention_layernorm`` (Qwen3, Qwen3.5, GPT-NeoX's parallel blocks,
+  Olmo Hybrid's DeltaNet layers);
+- **sandwich** (Gemma): ``post_attention_layernorm`` norms the mixer's output,
+  ``pre_feedforward_layernorm`` the MLP's input and
+  ``post_feedforward_layernorm`` its output, and Gemma 4's ``layer_scalar``
+  multiplies the layer's output;
+- **outputs only** (OLMo 3, Olmo Hybrid's attention layers): no
+  ``input_layernorm``; ``post_attention_layernorm`` and
+  ``post_feedforward_layernorm`` norm the sublayers' outputs, and each sublayer
+  reads the residual itself.
+
+The mixer is softmax attention (``self_attn``; GPT-NeoX's ``attention``) or a
+Gated DeltaNet (``linear_attn``).  Either writes through one output projection
+(``o_proj``, ``out_proj``, ``dense``) whose input is its heads' outputs side by
+side: a DeltaNet's heads are its value heads.  A *gated* mixer multiplies each
+of those coordinates by its own gate (Qwen3.5's attention, whose ``q_proj``
+holds per head the query rows and then the gate's; every DeltaNet's
+``silu(z)``), so each coordinate is an attention neuron.
+
+The MLP is dense (``gate``/``up``/``down``; GPT-NeoX's ungated
+``dense_h_to_4h``/``dense_4h_to_h``, one pole) or sparse (routed experts in
+3-D ``gate_up_proj``/``down_proj`` tensors, a top-k router, and Qwen3.5's
+shared expert behind a sigmoid gate): a sparse layer's neurons are its
+experts' side by side, then the shared expert's, ``n = e · I + i``.
+
+Discovery reads module presence and shapes; only norm gains probe (the
+``1 + w`` convention, :func:`drowse.model.blocks._norm_spec`).  What a
+family's layer holds that this does not name is simply not a unit.
+"""
+
+from __future__ import annotations
+
+import threading
+import weakref
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Literal, cast
+
+import torch
+import torch.nn as nn
+
+from drowse.errors import UnsupportedBlockError
+from drowse.model.arch import get_layers
+
+MixerKind = Literal["attention", "deltanet"]
+
+
+@dataclass(frozen=True, eq=False)
+class Norm:
+    """A residual norm: an RMSNorm (``x·rsqrt(mean(x²)+eps)·(offset + w)``) or
+    GPT-NeoX's LayerNorm (``centred``: it subtracts the mean first)."""
+
+    module: nn.Module
+    dim: int
+    centred: bool
+    offset: float
+    weighted: bool
+
+    def gain(
+        self, *, device: torch.device | str | None = None,
+        dtype: torch.dtype = torch.float32,
+    ) -> torch.Tensor:
+        """The per-channel multiplier ``offset + w``, ``[dim]``."""
+        weight = getattr(self.module, "weight", None)
+        if not self.weighted or not isinstance(weight, torch.Tensor):
+            return torch.ones(self.dim, dtype=dtype, device=device)
+        return weight.detach().to(device=device, dtype=dtype) + self.offset
+
+    @property
+    def eps(self) -> float:
+        eps = getattr(self.module, "variance_epsilon", getattr(self.module, "eps", 1e-6))
+        return float(eps)
+
+    def rscale(self, x: torch.Tensor) -> torch.Tensor:
+        """``rsqrt`` of the norm's denominator at each row of ``x`` (fp32,
+        ``[...]``): the per-position scale the LN rule holds constant."""
+        xf = x.float()
+        if self.centred:
+            xf = xf - xf.mean(-1, keepdim=True)
+        return torch.rsqrt(xf.pow(2).mean(-1) + self.eps)
+
+
+@dataclass(frozen=True, eq=False)
+class Mixer:
+    """A layer's token mixer, as its units see it."""
+
+    module: nn.Module
+    kind: MixerKind
+    #: The output projection: its input is the heads' outputs side by side.
+    out: nn.Linear
+    #: Heads writing through ``out`` (a DeltaNet's value heads).
+    n_heads: int
+    #: A head's width at ``out``'s input (a DeltaNet's value head size).
+    head_dim: int
+    #: Key-value heads (a DeltaNet's key heads).
+    n_kv_heads: int
+    #: A query or key head's width (a DeltaNet's ``d_k``; else ``head_dim``).
+    key_dim: int
+    #: Each ``out`` input coordinate has its own gate: an attention neuron.
+    gated: bool
+    #: Gated attention's gate rows sit in ``q_proj``, per head after the query's.
+    gate_in_q: bool
+
+    @property
+    def width(self) -> int:
+        """``out``'s input width, ``n_heads · head_dim``."""
+        return self.n_heads * self.head_dim
+
+    @property
+    def deltanet(self) -> bool:
+        return self.kind == "deltanet"
+
+    def kv_head(self, head: int) -> int:
+        """The key-value (DeltaNet: key) head head ``head`` reads."""
+        return head // max(1, self.n_heads // self.n_kv_heads)
+
+    @property
+    def query_width(self) -> int:
+        """A DeltaNet's query neurons, ``key heads · d_k`` (0 for attention)."""
+        return self.n_kv_heads * self.key_dim if self.deltanet else 0
+
+
+@dataclass(frozen=True, eq=False)
+class DenseMLP:
+    """``down(act(gate(x)) · up(x))``, or ungated ``down(act(gate(x)))``
+    (GPT-NeoX: ``up`` is ``None``, one pole)."""
+
+    module: nn.Module
+    gate: nn.Linear
+    up: nn.Linear | None
+    down: nn.Linear
+    act: Callable[[torch.Tensor], torch.Tensor]
+    d_ff: int
+
+    @property
+    def poles(self) -> int:
+        """Two for a gated MLP (``up`` takes both signs), one ungated."""
+        return 2 if self.up is not None else 1
+
+
+@dataclass(frozen=True, eq=False)
+class SparseMLP:
+    """Routed experts and an optional shared expert (Qwen3-MoE, Qwen3.5)."""
+
+    module: nn.Module
+    router: nn.Module
+    #: ``gate_up_proj`` ``[E, 2I, d]`` and ``down_proj`` ``[E, d, I]``.
+    experts: nn.Module
+    n_experts: int
+    expert_dim: int
+    top_k: int
+    act: Callable[[torch.Tensor], torch.Tensor]
+    shared: DenseMLP | None
+    #: The shared expert's sigmoid gate (``None``: it always writes in full).
+    shared_gate: nn.Linear | None
+
+    @property
+    def d_ff(self) -> int:
+        """Neurons: ``E · I`` routed, then the shared expert's."""
+        return self.n_experts * self.expert_dim + (0 if self.shared is None else self.shared.d_ff)
+
+    @property
+    def poles(self) -> int:
+        return 2
+
+    @property
+    def gate_up(self) -> torch.Tensor:
+        return cast(torch.Tensor, getattr(self.experts, "gate_up_proj"))
+
+    @property
+    def down(self) -> torch.Tensor:
+        return cast(torch.Tensor, getattr(self.experts, "down_proj"))
+
+
+MLP = DenseMLP | SparseMLP
+
+
+@dataclass(frozen=True, eq=False)
+class LayerAnatomy:
+    """One decoder layer's parts (module docstring)."""
+
+    layer: int
+    module: nn.Module
+    #: The mixer's input norm (``None``: it reads the residual itself).
+    mixer_in_norm: Norm | None
+    #: The norm on the mixer's output (sandwich and outputs-only layers).
+    mixer_out_norm: Norm | None
+    #: The MLP's input norm (``None``: it reads the residual itself).
+    mlp_in_norm: Norm | None
+    #: The norm on the MLP's output.
+    mlp_out_norm: Norm | None
+    mixer: Mixer
+    mlp: MLP
+    #: What multiplies the layer's output (Gemma 4's ``layer_scalar``).
+    scalar: torch.Tensor | None
+    #: Both sublayers read the layer's input (GPT-NeoX).
+    parallel: bool
+
+    @property
+    def mid_point(self) -> nn.Module:
+        """The module whose input is the residual the MLP reads (``mid``): its
+        input norm, or the MLP where it has none.  A forward pre-hook there
+        sees ``mid`` as ``args[0]``."""
+        return self.mlp_in_norm.module if self.mlp_in_norm is not None else self.mlp.module
+
+    @property
+    def sparse(self) -> bool:
+        return isinstance(self.mlp, SparseMLP)
+
+    @property
+    def d_ff(self) -> int:
+        return self.mlp.d_ff
+
+    def scale(self) -> float:
+        """The per-layer residual multiplier (1.0 when the layer has none)."""
+        return 1.0 if self.scalar is None else float(self.scalar.detach().reshape(()))
+
+
+@dataclass(frozen=True, eq=False)
+class Anatomy:
+    """The model's layers and the residual's first term."""
+
+    embed: nn.Embedding
+    embed_scale: float
+    d_model: int
+    layers: tuple[LayerAnatomy, ...]
+
+    @property
+    def n_layers(self) -> int:
+        return len(self.layers)
+
+
+# -- discovery --------------------------------------------------------------------
+
+_ANATOMIES: weakref.WeakKeyDictionary[nn.Module, tuple[tuple[tuple[nn.Module, type], ...], Anatomy]] = (
+    weakref.WeakKeyDictionary()
+)
+_LOCK = threading.Lock()
+
+
+def model_anatomy(model: Any) -> Anatomy:
+    """Describe ``model``'s layers, or raise
+    :class:`~drowse.errors.UnsupportedBlockError` for a layer whose mixer,
+    MLP or norms are none of the known parts.
+
+    Memoized per live model (as :func:`~drowse.model.blocks.model_spec`); the
+    first call probes each norm on a small CPU-sized input on the model's
+    device, so make it inside the session's exclusive section.
+    """
+    from drowse.model.blocks import _structure
+
+    model = getattr(model, "_orig_mod", model)
+    structure = _structure(model)
+    with _LOCK:
+        cached = _ANATOMIES.get(model)
+    if cached is not None and cached[0] == structure:
+        return cached[1]
+    found = _discover(model)
+    with _LOCK:
+        _ANATOMIES[model] = (structure, found)
+    return found
+
+
+def _discover(model: Any) -> Anatomy:
+    from drowse.model.blocks import _embed_scale
+
+    embed = model.get_input_embeddings()
+    if not isinstance(embed, nn.Embedding):
+        raise UnsupportedBlockError(
+            f"input embedding is {type(embed).__name__}, not an nn.Embedding"
+        )
+    d_model = int(embed.weight.shape[1])
+    layers = tuple(
+        _layer(index, block, d_model) for index, block in enumerate(get_layers(model))
+    )
+    return Anatomy(
+        embed=embed, embed_scale=_embed_scale(embed), d_model=d_model, layers=layers,
+    )
+
+
+def _child(module: nn.Module, path: str) -> Any:
+    for name in path.split("."):
+        module = getattr(module, name, None)  # type: ignore[assignment]
+        if module is None:
+            return None
+    return module
+
+
+def _norm(module: Any, dim: int, where: str, layer: int) -> Norm | None:
+    if module is None:
+        return None
+    if isinstance(module, nn.LayerNorm):
+        return Norm(
+            module=module, dim=dim, centred=True, offset=0.0,
+            weighted=module.weight is not None,
+        )
+    from drowse.model.blocks import _norm_spec
+
+    spec = _norm_spec(module, dim, where, layer=layer)
+    return Norm(
+        module=module, dim=dim, centred=False, offset=spec.offset, weighted=spec.weighted,
+    )
+
+
+def _layer(index: int, block: nn.Module, d_model: int) -> LayerAnatomy:
+    has = lambda path: _child(block, path) is not None  # noqa: E731
+    pre_ffn = next((n for n in ("pre_feedforward_layernorm", "ffn_layernorm") if has(n)), None)
+    names: tuple[str | None, str | None, str | None, str | None]
+    if pre_ffn is not None:
+        names = ("input_layernorm", "post_attention_layernorm", pre_ffn, "post_feedforward_layernorm")
+    elif not has("input_layernorm"):
+        names = (None, "post_attention_layernorm", None, "post_feedforward_layernorm")
+    else:
+        names = ("input_layernorm", None, "post_attention_layernorm", None)
+    where = ("mixer input norm", "mixer output norm", "MLP input norm", "MLP output norm")
+    n1, post1, n2, post2 = (
+        None if name is None else _norm(_child(block, name), d_model, w, index)
+        for name, w in zip(names, where, strict=True)
+    )
+    mixer_name = next((m for m in ("linear_attn", "self_attn", "attention") if has(m)), None)
+    if mixer_name is None:
+        raise UnsupportedBlockError(
+            "layer has no attention or Gated DeltaNet mixer ('self_attn', "
+            "'linear_attn', 'attention')",
+            layer=index,
+        )
+    mlp_module = _child(block, "mlp")
+    if not isinstance(mlp_module, nn.Module):
+        raise UnsupportedBlockError("layer has no 'mlp'", layer=index)
+    scalar = getattr(block, "layer_scalar", None)
+    return LayerAnatomy(
+        layer=index,
+        module=block,
+        mixer_in_norm=n1,
+        mixer_out_norm=post1,
+        mlp_in_norm=n2,
+        mlp_out_norm=post2,
+        mixer=_mixer(index, _child(block, mixer_name), mixer_name, d_model),
+        mlp=_mlp(index, mlp_module, d_model),
+        scalar=scalar if isinstance(scalar, torch.Tensor) and scalar.numel() == 1 else None,
+        parallel=bool(getattr(block, "use_parallel_residual", False)),
+    )
+
+
+def _linear(module: Any, what: str, layer: int) -> nn.Linear:
+    if not isinstance(module, nn.Linear):
+        raise UnsupportedBlockError(f"{what} is missing or not an nn.Linear", layer=layer)
+    return module
+
+
+def _mixer(index: int, mix: nn.Module, name: str, d_model: int) -> Mixer:
+    out_name = next((p for p in ("o_proj", "out_proj", "dense") if _child(mix, p) is not None), None)
+    if out_name is None:
+        raise UnsupportedBlockError(f"'{name}' has no output projection", layer=index)
+    out = _linear(_child(mix, out_name), f"{name}.{out_name}", index)
+    if name == "linear_attn":
+        n_v = int(getattr(mix, "num_v_heads"))
+        n_k = int(getattr(mix, "num_k_heads"))
+        dv = int(getattr(mix, "head_v_dim"))
+        dk = int(getattr(mix, "head_k_dim"))
+        if out.in_features != n_v * dv:
+            raise UnsupportedBlockError(
+                f"DeltaNet output projection takes {out.in_features}, not "
+                f"{n_v} value heads x {dv}",
+                layer=index,
+            )
+        return Mixer(
+            module=mix, kind="deltanet", out=out, n_heads=n_v, head_dim=dv,
+            n_kv_heads=n_k, key_dim=dk, gated=True, gate_in_q=False,
+        )
+    hd = getattr(mix, "head_dim", None) or getattr(mix, "head_size", None)
+    if not isinstance(hd, int) or hd <= 0:
+        raise UnsupportedBlockError(f"'{name}' exposes no head size", layer=index)
+    fused = _child(mix, "query_key_value")
+    if fused is not None:  # GPT-NeoX: per head its query, key and value rows
+        heads = int(fused.out_features) // (3 * hd)
+        return Mixer(
+            module=mix, kind="attention", out=out, n_heads=heads, head_dim=hd,
+            n_kv_heads=heads, key_dim=hd, gated=False, gate_in_q=False,
+        )
+    q = _linear(_child(mix, "q_proj"), f"{name}.q_proj", index)
+    k = _linear(_child(mix, "k_proj"), f"{name}.k_proj", index)
+    heads, rem = divmod(out.in_features, hd)
+    if rem:
+        raise UnsupportedBlockError(
+            f"attention output projection takes {out.in_features}, not a "
+            f"multiple of head_dim {hd}",
+            layer=index,
+        )
+    gate_in_q = q.out_features == 2 * heads * hd
+    own_gate = _child(mix, "attn_gate") is not None
+    if not gate_in_q and q.out_features != heads * hd:
+        raise UnsupportedBlockError(
+            f"q projection has {q.out_features} rows for {heads} heads of {hd}",
+            layer=index,
+        )
+    return Mixer(
+        module=mix, kind="attention", out=out, n_heads=heads, head_dim=hd,
+        n_kv_heads=max(1, k.out_features // hd), key_dim=hd,
+        gated=gate_in_q or own_gate, gate_in_q=gate_in_q,
+    )
+
+
+def _mlp(index: int, mlp: nn.Module, d_model: int) -> MLP:
+    experts = _child(mlp, "experts")
+    if experts is not None:
+        gate_up = getattr(experts, "gate_up_proj", None)
+        down = getattr(experts, "down_proj", None)
+        router = _child(mlp, "gate")
+        if not (isinstance(gate_up, torch.Tensor) and isinstance(down, torch.Tensor)) or router is None:
+            raise UnsupportedBlockError(
+                "sparse MLP without fused 3-D expert weights ('experts.gate_up_proj', "
+                "'experts.down_proj') and a router ('gate')",
+                layer=index,
+            )
+        n_experts, two_i, d = (int(s) for s in gate_up.shape)
+        if d != d_model or two_i % 2 or tuple(down.shape) != (n_experts, d_model, two_i // 2):
+            raise UnsupportedBlockError("expert weights do not chain d→2I, I→d", layer=index)
+        top_k = getattr(router, "top_k", None)
+        act = getattr(experts, "act_fn", None)
+        if not isinstance(top_k, int) or not callable(act):
+            raise UnsupportedBlockError("router exposes no top_k or experts no act_fn", layer=index)
+        shared_module = _child(mlp, "shared_expert")
+        shared = None if shared_module is None else _dense(index, shared_module, d_model)
+        shared_gate = _child(mlp, "shared_expert_gate")
+        return SparseMLP(
+            module=mlp, router=router, experts=experts, n_experts=n_experts,
+            expert_dim=two_i // 2, top_k=top_k,
+            act=cast(Callable[[torch.Tensor], torch.Tensor], act), shared=shared,
+            shared_gate=None if shared_gate is None else _linear(shared_gate, "mlp.shared_expert_gate", index),
+        )
+    return _dense(index, mlp, d_model)
+
+
+def _dense(index: int, mlp: nn.Module, d_model: int) -> DenseMLP:
+    gate = _child(mlp, "gate_proj")
+    if gate is None:  # GPT-NeoX
+        gate, up = _child(mlp, "dense_h_to_4h"), None
+        down = _child(mlp, "dense_4h_to_h")
+        act = getattr(mlp, "act", None)
+    else:
+        up = _linear(_child(mlp, "up_proj"), "mlp.up_proj", index)
+        down = _child(mlp, "down_proj")
+        act = getattr(mlp, "act_fn", None)
+    gate = _linear(gate, "MLP input projection", index)
+    down = _linear(down, "MLP output projection", index)
+    if not callable(act):
+        raise UnsupportedBlockError("MLP has no activation", layer=index)
+    d_ff = int(gate.out_features)
+    if down.in_features != d_ff or (up is not None and up.out_features != d_ff):
+        raise UnsupportedBlockError("MLP projections do not chain d→d_ff→d", layer=index)
+    return DenseMLP(
+        module=mlp, gate=gate, up=up, down=down,
+        act=cast(Callable[[torch.Tensor], torch.Tensor], act), d_ff=d_ff,
+    )
+
+
+__all__ = [
+    "MLP",
+    "Anatomy",
+    "DenseMLP",
+    "LayerAnatomy",
+    "Mixer",
+    "MixerKind",
+    "Norm",
+    "SparseMLP",
+    "model_anatomy",
+]

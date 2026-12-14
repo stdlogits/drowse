@@ -89,7 +89,8 @@ neuron-lens's rate (`count_threshold`). Another format, model or vocabulary
 size is not read; another tokenizer falls back with a warning.
 
 `TokenEmbeddings` is built on first S use (model work, inside the exclusive
-section) and rebuilt when the counts change: `_mask_changed` evicts every
+section; the embedding and its scale come from `model/anatomy.py`, so every
+family reads, hybrids and sparse models included) and rebuilt when the counts change: `_mask_changed` evicts every
 `slens/` profile (they re-resolve on next use), detaches `slens/` probes whose
 token the new mask drops, and has the roster forget every `slens/` digest. The
 mask and the centring are drowse.ai seam semantics (its S pack carries the
@@ -181,7 +182,12 @@ name the reads past it, which `read.output_transport` serves as the logit
 lens (`logit`), as it does the last block's `out` of a whole-model local fit
 (`target = None`). Binding format v3 records `target_layer` (`None` for S);
 older bindings no longer parse, so a re-fetch rebinds them. Local fits stay
-whole-model.
+whole-model. Reading a lens needs only the anatomy (`mid` is captured at each
+layer's `mid_point`), so the lenses of record read on every family drowse
+loads: Qwen3.5-0.8B against neuron-lens's own `load_lens` read
+`softmax(W_U norm(J h))` with equal top-5 tokens at every layer checked, max
+|dp| 4e-7; Pythia-70m (parallel blocks, LayerNorms) 3e-5. Local fits and
+transport still need the dense `BlockSpec`.
 
 A binding (`{format_version, kind, provider, name, model_id, model_revision,
 repo_id, repo_revision, files: {"R:out": {path, sha256, layers}}, d_model,
