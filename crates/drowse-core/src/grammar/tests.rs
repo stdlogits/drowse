@@ -602,6 +602,16 @@ proptest! {
         prop_assert!(same(&back, &s), "{text:?}\n{back:?}\n!=\n{s:?}");
     }
 
+    /// The JSON the wasm build hands out reads back to the same IR, signed
+    /// zeros included.
+    #[test]
+    fn ir_json_reads_back(s in steering()) {
+        let json = serde_json::to_string(&s).unwrap();
+        let back: Steering = serde_json::from_str(&json)
+            .unwrap_or_else(|e| panic!("{json} does not read back: {e}"));
+        prop_assert!(same(&back, &s), "{json}\n{back:?}\n!=\n{s:?}");
+    }
+
     #[test]
     fn parsing_never_panics_and_formats_to_a_fixed_point(
         text in "[ a-z0-9.,:/#%~|!@&{}\\[\\]<>=+*-]{0,40}"
@@ -614,4 +624,49 @@ proptest! {
             prop_assert_eq!(format_expr(&again).unwrap(), once);
         }
     }
+}
+
+#[test]
+fn ir_json_reads_fields_in_any_order() {
+    let json = r#"{"terms": [
+        {"key": "m%x", "term": {"onto": -0.0, "position": [0.5, -0.0], "kind": "manifold",
+                                "along": -0.0, "manifold": "m", "layers": "workspace"}},
+        {"key": "a~b", "term": {"onto": "b", "kind": "projected", "coeff": 0.5,
+                                "operator": "~", "base": "a", "layers": [3, 1]}},
+        {"key": "!neuron/L8n344", "term": {"kind": "unit_ablation", "unit": "neuron/L8n344",
+                                           "coeff": 1.0, "control": {"prompt": false}}},
+        {"key": "x", "term": {"kind": "vector", "coeff": 2}}
+    ]}"#;
+    let s: Steering = serde_json::from_str(json).unwrap();
+    let Term::Manifold {
+        along,
+        onto,
+        position,
+        layers,
+        ..
+    } = &s.terms[0].term
+    else {
+        panic!("{s:?}")
+    };
+    assert!(along.is_sign_negative() && onto.is_sign_negative());
+    assert_eq!(position, &Position::Coords(vec![0.5, -0.0]));
+    assert_eq!(layers, &LayerScope::Workspace);
+    assert!(matches!(&s.terms[1].term, Term::Projected { onto, .. } if onto == "b"));
+    assert_eq!(
+        s.terms[2].term.control(&Control::BOTH),
+        &Control::GENERATED_ONLY
+    );
+    assert_eq!(s.control, Control::BOTH);
+    assert_eq!(
+        format_expr(&s).unwrap(),
+        "-0 m%0.5,-0{workspace} + 0.5 a~b{1,3} + !neuron/L8n344@response + 2 x"
+    );
+    let bad = r#"{"terms": [{"key": "x", "term": {"kind": "unit_ablation", "unit": "neuron/8", "coeff": 1}}]}"#;
+    let error = serde_json::from_str::<Steering>(bad)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("is not a well-formed neuron/ name"),
+        "{error}"
+    );
 }

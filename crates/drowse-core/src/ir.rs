@@ -3,16 +3,19 @@
 //! A [`Steering`] is an ordered map from registry key to [`Term`], plus the
 //! default [`Control`] its bare vector terms inherit. Python mirrors it as the
 //! frozen `Steering` dataclass and its term classes; the wasm build hands it
-//! to drowse.ai as JSON.
+//! to drowse.ai as JSON and takes it back. Field names are Python's.
 
-use serde::Serialize;
+use std::fmt;
+
+use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
 use crate::layers::{LayerSelection, format_layer_indices, parse_layer_selector};
 use crate::pyfmt::{bool_repr, float_repr, str_repr};
 
 /// A probe gate's comparison.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Cmp {
     #[serde(rename = ">")]
     Gt,
@@ -57,7 +60,7 @@ impl Cmp {
 
 /// A threshold on a live probe reading. `probe` is the verbatim scalar key
 /// the read side emits (`angry.calm`, `default/emotions@happy`, `jlens/#12`).
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProbeGate {
     pub probe: String,
     pub op: Cmp,
@@ -71,7 +74,9 @@ pub struct ProbeGate {
 /// window decode steps by `gen_step`; `gate` requires a probe reading. A
 /// gate never fires in the prefill. Evaluating a control per forward is
 /// stage 3 (`Program::frame`); Python's `Trigger.active` does it until then.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// A field missing from JSON takes its value from [`Control::BOTH`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Control {
     pub prompt: bool,
     pub generated: bool,
@@ -181,8 +186,9 @@ impl Default for Control {
 /// within them, or exactly these indices (kept as given; the canonical
 /// clause sorts them). On the wire: `null`, `"workspace"` or the index list,
 /// as Python's `LayerScope` spells it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum LayerScope {
+    #[default]
     Fitted,
     Workspace,
     Indices(Vec<u32>),
@@ -198,6 +204,55 @@ impl Serialize for LayerScope {
             LayerScope::Workspace => serializer.serialize_str("workspace"),
             LayerScope::Indices(indices) => indices.serialize(serializer),
         }
+    }
+}
+
+impl<'de> Deserialize<'de> for LayerScope {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct ScopeVisitor;
+
+        impl<'de> Visitor<'de> for ScopeVisitor {
+            type Value = LayerScope;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("null, \"workspace\" or a list of layer indices")
+            }
+
+            fn visit_unit<E: de::Error>(self) -> std::result::Result<LayerScope, E> {
+                Ok(LayerScope::Fitted)
+            }
+
+            fn visit_none<E: de::Error>(self) -> std::result::Result<LayerScope, E> {
+                Ok(LayerScope::Fitted)
+            }
+
+            fn visit_some<D: Deserializer<'de>>(
+                self,
+                deserializer: D,
+            ) -> std::result::Result<LayerScope, D::Error> {
+                deserializer.deserialize_any(self)
+            }
+
+            fn visit_str<E: de::Error>(self, value: &str) -> std::result::Result<LayerScope, E> {
+                match value {
+                    "workspace" => Ok(LayerScope::Workspace),
+                    _ => Err(E::invalid_value(de::Unexpected::Str(value), &self)),
+                }
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> std::result::Result<LayerScope, A::Error> {
+                let mut indices = Vec::new();
+                while let Some(index) = seq.next_element::<u32>()? {
+                    indices.push(index);
+                }
+                Ok(LayerScope::Indices(indices))
+            }
+        }
+
+        deserializer.deserialize_any(ScopeVisitor)
     }
 }
 
@@ -255,7 +310,7 @@ pub fn split_layer_clause(key: &str) -> Result<(&str, LayerScope)> {
 
 /// A projection's operator: `~` keeps the component of the base along the
 /// onto direction, `|` removes it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ProjOp {
     #[serde(rename = "~")]
     Keep,
@@ -278,6 +333,39 @@ impl ProjOp {
 pub enum Position {
     Coords(Vec<f64>),
     Label(String),
+}
+
+impl<'de> Deserialize<'de> for Position {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct PositionVisitor;
+
+        impl<'de> Visitor<'de> for PositionVisitor {
+            type Value = Position;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a node label or a list of coordinates")
+            }
+
+            fn visit_str<E: de::Error>(self, value: &str) -> std::result::Result<Position, E> {
+                Ok(Position::Label(value.to_owned()))
+            }
+
+            // Coordinates are read as `f64` one by one, never through a
+            // self-describing number, so a JS `-0` keeps its sign.
+            fn visit_seq<A: SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> std::result::Result<Position, A::Error> {
+                let mut coords = Vec::new();
+                while let Some(c) = seq.next_element::<f64>()? {
+                    coords.push(c);
+                }
+                Ok(Position::Coords(coords))
+            }
+        }
+
+        deserializer.deserialize_any(PositionVisitor)
+    }
 }
 
 impl Position {
@@ -306,7 +394,9 @@ impl Position {
     }
 }
 
-/// One term of a [`Steering`].
+/// One term of a [`Steering`]. On the wire an object tagged by `kind`
+/// (`vector`, `projected`, `ablation`, `unit_ablation`, `manifold`) with the
+/// variant's fields; a unit is its qualified name (`neuron/L8n344`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Term {
@@ -360,6 +450,189 @@ fn qualified_unit<S: serde::Serializer>(
     serializer.serialize_str(&unit.qualified())
 }
 
+/// `onto` is a projection's onto key or a manifold term's collapse fraction;
+/// read before `kind` it is taken as whichever it holds.
+enum Onto {
+    Key(String),
+    Fraction(f64),
+}
+
+impl<'de> Deserialize<'de> for Onto {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct OntoVisitor;
+
+        impl Visitor<'_> for OntoVisitor {
+            type Value = Onto;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("an onto key or a collapse fraction")
+            }
+
+            fn visit_str<E: de::Error>(self, value: &str) -> std::result::Result<Onto, E> {
+                Ok(Onto::Key(value.to_owned()))
+            }
+
+            fn visit_f64<E: de::Error>(self, value: f64) -> std::result::Result<Onto, E> {
+                Ok(Onto::Fraction(value))
+            }
+
+            fn visit_i64<E: de::Error>(self, value: i64) -> std::result::Result<Onto, E> {
+                Ok(Onto::Fraction(value as f64))
+            }
+
+            fn visit_u64<E: de::Error>(self, value: u64) -> std::result::Result<Onto, E> {
+                Ok(Onto::Fraction(value as f64))
+            }
+        }
+
+        deserializer.deserialize_any(OntoVisitor)
+    }
+}
+
+struct OntoFraction(f64);
+
+impl<'de> Deserialize<'de> for OntoFraction {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        f64::deserialize(deserializer).map(OntoFraction)
+    }
+}
+
+const TERM_FIELDS: &[&str] = &[
+    "kind", "coeff", "control", "operator", "base", "onto", "target", "layers", "unit", "along",
+    "manifold", "position",
+];
+
+/// Reads a term without buffering it, so every number arrives through its
+/// own typed slot: a self-describing read (serde's buffered internally
+/// tagged enums) would turn a JS `-0` into `0`. `onto` changes type with
+/// `kind`, so it is read typed when `kind` came first, as the core writes it.
+impl<'de> Deserialize<'de> for Term {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct TermVisitor;
+
+        impl<'de> Visitor<'de> for TermVisitor {
+            type Value = Term;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a steering term tagged by kind")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Term, A::Error> {
+                let mut kind: Option<String> = None;
+                let (mut coeff, mut along) = (None::<f64>, None::<f64>);
+                let mut control: Option<Option<Control>> = None;
+                let mut operator: Option<ProjOp> = None;
+                let (mut base, mut target, mut manifold) =
+                    (None::<String>, None::<String>, None::<String>);
+                let mut onto: Option<Onto> = None;
+                let mut layers: Option<LayerScope> = None;
+                let mut unit: Option<String> = None;
+                let mut position: Option<Position> = None;
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "kind" => kind = Some(map.next_value()?),
+                        "coeff" => coeff = Some(map.next_value()?),
+                        "along" => along = Some(map.next_value()?),
+                        "control" => control = Some(map.next_value()?),
+                        "operator" => operator = Some(map.next_value()?),
+                        "base" => base = Some(map.next_value()?),
+                        "target" => target = Some(map.next_value()?),
+                        "manifold" => manifold = Some(map.next_value()?),
+                        "onto" => {
+                            onto = Some(match kind.as_deref() {
+                                Some("projected") => Onto::Key(map.next_value()?),
+                                Some("manifold") => {
+                                    Onto::Fraction(map.next_value::<OntoFraction>()?.0)
+                                }
+                                _ => map.next_value()?,
+                            })
+                        }
+                        "layers" => layers = Some(map.next_value()?),
+                        "unit" => unit = Some(map.next_value()?),
+                        "position" => position = Some(map.next_value()?),
+                        _ => {
+                            map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                let kind = kind.ok_or_else(|| de::Error::missing_field("kind"))?;
+                let need = |field: &'static str| de::Error::missing_field(field);
+                let control_or_both = |c: Option<Option<Control>>| c.flatten().unwrap_or_default();
+                let layers = layers.unwrap_or_default();
+                Ok(match kind.as_str() {
+                    "vector" => Term::Vector {
+                        coeff: coeff.ok_or_else(|| need("coeff"))?,
+                        control: control.flatten(),
+                    },
+                    "projected" => Term::Projected {
+                        coeff: coeff.ok_or_else(|| need("coeff"))?,
+                        control: control_or_both(control),
+                        operator: operator.ok_or_else(|| need("operator"))?,
+                        base: base.ok_or_else(|| need("base"))?,
+                        onto: match onto {
+                            Some(Onto::Key(key)) => key,
+                            Some(Onto::Fraction(_)) => {
+                                return Err(de::Error::custom("a projection's onto is a key"));
+                            }
+                            None => return Err(need("onto")),
+                        },
+                        layers,
+                    },
+                    "ablation" => Term::Ablation {
+                        coeff: coeff.ok_or_else(|| need("coeff"))?,
+                        control: control_or_both(control),
+                        target: target.ok_or_else(|| need("target"))?,
+                        layers,
+                    },
+                    "unit_ablation" => {
+                        let unit = unit.ok_or_else(|| need("unit"))?;
+                        let (namespace, name) = unit.split_once('/').unwrap_or(("", &unit));
+                        Term::UnitAblation {
+                            unit: crate::naming::parse_unit_ref(namespace, name)
+                                .map_err(|e| de::Error::custom(e.message))?,
+                            coeff: coeff.ok_or_else(|| need("coeff"))?,
+                            control: control_or_both(control),
+                        }
+                    }
+                    "manifold" => Term::Manifold {
+                        along: along.ok_or_else(|| need("along"))?,
+                        onto: match onto {
+                            Some(Onto::Fraction(fraction)) => fraction,
+                            Some(Onto::Key(_)) => {
+                                return Err(de::Error::custom(
+                                    "a manifold term's onto is a number",
+                                ));
+                            }
+                            None => 0.0,
+                        },
+                        control: control_or_both(control),
+                        manifold: manifold.ok_or_else(|| need("manifold"))?,
+                        position: position.ok_or_else(|| need("position"))?,
+                        layers,
+                    },
+                    other => {
+                        return Err(de::Error::unknown_variant(
+                            other,
+                            &[
+                                "vector",
+                                "projected",
+                                "ablation",
+                                "unit_ablation",
+                                "manifold",
+                            ],
+                        ));
+                    }
+                })
+            }
+        }
+
+        deserializer.deserialize_struct("Term", TERM_FIELDS, TermVisitor)
+    }
+}
+
 impl Term {
     /// The term's representative strength (a manifold term's `along`).
     pub fn coeff(&self) -> f64 {
@@ -385,17 +658,18 @@ impl Term {
 }
 
 /// One keyed term.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     pub key: String,
     pub term: Term,
 }
 
 /// A steering: its terms in written order, keyed by registry key, and the
-/// control a bare vector term inherits.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// control a bare vector term inherits ([`Control::BOTH`] when JSON omits it).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Steering {
     pub terms: Vec<Entry>,
+    #[serde(default)]
     pub control: Control,
 }
 

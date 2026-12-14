@@ -21,7 +21,9 @@ fi
 OUT="$ROOT/crates/drowse-core-wasm/dist"
 cargo build -p drowse-core-wasm --target wasm32-unknown-unknown --release
 rm -rf "$OUT"
-"$WASM_BINDGEN" --target web --out-dir "$OUT" \
+# No producers section: it records the CLI's build ("0.2.130 (9d8914e16)" from
+# a git build, "0.2.130" from crates.io), and the dist must not depend on it.
+"$WASM_BINDGEN" --target web --remove-producers-section --out-dir "$OUT" \
   "$ROOT/target/wasm32-unknown-unknown/release/drowse_core_wasm.wasm"
 rm -f "$OUT/.gitignore" "$OUT/package.json"
 echo "Built drowse-core wasm into $OUT"

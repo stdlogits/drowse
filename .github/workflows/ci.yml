@@ -70,7 +70,8 @@ jobs:
 
 
   # drowse-core: format, lints, tests, and the committed wasm build drowse.ai
-  # imports (`@stdlogits/drowse/core`) must equal a fresh one.
+  # imports (`@stdlogits/drowse/core`) must equal a fresh one and pass its
+  # node test.
   rust:
     runs-on: ubuntu-latest
     steps:
@@ -89,6 +90,11 @@ jobs:
             cargo install wasm-bindgen-cli --version 0.2.130 --locked
           fi
       - run: scripts/check_core_wasm_dist.sh
+      # The committed build answers the recipe-chips fixture as Python does.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - run: node --test crates/drowse-core-wasm/tests/recipe_chips.mjs
 
   # The PyPI archives: an sdist and a wheel built from it carry the native core,
   # the dashboard bundle and the data, and nothing from the npm side.

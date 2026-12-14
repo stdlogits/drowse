@@ -7,8 +7,9 @@
 | Stage | State |
 |---|---|
 | 0 | landed: workspace, maturin build, CI, release matrix, wasm dist pipeline, root `package.json`; drowse.ai takes `@stdlogits/drowse` as a package (pinned to a commit until the next release tags one) |
-| 1 | next |
-| 2–5b | not started |
+| 1 | landed: the grammar (lexer, parser, fold, `format_expr`, `term_parts`, `referenced_selectors`), the IR with `Control` as data, layer selectors, unit refs and canonical names, the bare-atom ladder over a `SelectorIndex`, and the merge subset (`bake::merge_terms`) are drowse-core's; Python's `grammar.py`, `model/layers.py`, `naming.py`, `store/selectors.py` and `fit/bake.py` convert its tuples to the existing dataclasses, and the wasm build exports the same surface with a node test over `recipe_chips.json`. Python lost 1.8k lines and gained 0.3k (conversions and `_core.pyi`; the module docs and IR dataclasses stay), net −1.4k; Rust gained 6.0k: drowse-core 4.9k (0.7k grammar tests, a generated 0.16k `str.isprintable` table), the pyo3 binding 0.7k, the wasm binding 0.4k. drowse.ai has not switched yet |
+| 2 | next |
+| 3–5b | not started |
 
 ## 0. In one paragraph
 

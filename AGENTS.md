@@ -53,7 +53,10 @@ browser as the committed `crates/drowse-core-wasm/dist/` (wasm-bindgen 0.2.130,
 exported as `@stdlogits/drowse/core`). Python executes its program with torch
 hooks; drowse.ai executes it on melatonin. It moves in from Python in stages,
 each a release with the suite green; `crates/drowse-core/DESIGN.md` is the plan
-and says which stages have landed. Rust is now a build dependency: an editable
+and says which stages have landed (stage 1, the steering language, has: see
+`drowse/steering/AGENTS.md`). The wasm build exports the `_core` surface in
+camelCase over plain JSON values (`crates/drowse-core-wasm/src/lib.rs` and its
+`.d.ts`). Rust is now a build dependency: an editable
 install compiles the extension, and after a Rust change `maturin develop --uv
 -r` (or reinstalling) rebuilds it, since an editable install doesn't notice.
 
@@ -117,6 +120,7 @@ python scripts/regenerate_bundled.py [TARGETS...]         # bundled corpora + ne
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 scripts/build_core_wasm.sh                                # commit crates/drowse-core-wasm/dist
 scripts/check_core_wasm_dist.sh                           # CI: the committed wasm build is current
+node --test crates/drowse-core-wasm/tests/recipe_chips.mjs  # the wasm build against recipe_chips.json
 maturin sdist -o dist && maturin build -r -o dist && python scripts/check_package.py dist
 ```
 
