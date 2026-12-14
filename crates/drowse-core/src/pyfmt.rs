@@ -6,6 +6,8 @@
 //! Python's `str.isspace` in the lexer and in `strip()`. These reproduce
 //! them, so the text is the same whichever runtime produced it.
 
+use crate::pyfmt_printable::NON_PRINTABLE;
+
 /// Python's `str.isspace` for one character: Unicode `White_Space` plus the
 /// four information separators `\x1c`–`\x1f`, which Python also counts.
 pub fn is_space(c: char) -> bool {
@@ -130,45 +132,15 @@ pub fn int_text(x: f64) -> String {
     format!("{x:.0}")
 }
 
-/// Python's `str.isprintable` for one character. Exact for ASCII and for the
-/// assigned format, separator and private-use ranges; an unassigned code
-/// point counts as printable here, where Python would escape it.
+/// Python's `str.isprintable` for one character, as of CPython 3.13's
+/// Unicode 15.1 (an older CPython escapes code points assigned since).
 fn is_printable(c: char) -> bool {
     let n = c as u32;
-    if n < 0x7f {
-        return n >= 0x20;
+    if n < 0x80 {
+        return (0x20..0x7f).contains(&n);
     }
-    !matches!(
-        n,
-        0x7f..=0xa0
-            | 0xad
-            | 0x600..=0x605
-            | 0x61c
-            | 0x6dd
-            | 0x70f
-            | 0x890..=0x891
-            | 0x8e2
-            | 0x1680
-            | 0x180e
-            | 0x2000..=0x200f
-            | 0x2028..=0x202f
-            | 0x205f..=0x2064
-            | 0x2066..=0x206f
-            | 0x3000
-            | 0xe000..=0xf8ff
-            | 0xfdd0..=0xfdef
-            | 0xfeff
-            | 0xfff9..=0xfffb
-            | 0xfffe..=0xffff
-            | 0x110bd
-            | 0x110cd
-            | 0x13430..=0x1343f
-            | 0x1bca0..=0x1bca3
-            | 0x1d173..=0x1d17a
-            | 0xe0001
-            | 0xe0020..=0xe007f
-            | 0xf0000..=0x10ffff
-    )
+    let at = NON_PRINTABLE.partition_point(|&(_, end)| end < n);
+    !matches!(NON_PRINTABLE.get(at), Some(&(start, _)) if start <= n)
 }
 
 /// Python's `repr(s)` of a string: single quotes unless the text holds a

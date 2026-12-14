@@ -22,6 +22,7 @@ pub mod ir;
 pub mod layers;
 pub mod naming;
 pub mod pyfmt;
+mod pyfmt_printable;
 pub mod selectors;
 
 pub use error::{CoreError, ErrorKind, Result};
