@@ -15,7 +15,6 @@ from typing import Any, Optional
 import torch
 
 from drowse import _core
-from drowse._shadow import shadowed
 from drowse.errors import MergeError
 from drowse.base.paths import safe_model_id, unsafe_model_id
 from drowse.geometry.profile import linear_sum
@@ -98,7 +97,6 @@ def _resolve_component(
     return folded, metadata
 
 
-@shadowed("legacy_bake._parse_merge_expr")
 def _parse_merge_expr(expression: str) -> "list[_MergeTerm]":
     """Parse an additive merge expression into qualified scalar terms.
 

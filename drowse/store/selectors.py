@@ -27,7 +27,6 @@ from pathlib import Path
 from typing import Any, Optional
 
 from drowse import _core
-from drowse._shadow import shadowed
 from drowse.errors import RequestError
 from drowse.base.integrity import NAME_REGEX
 from drowse.base.paths import VARIANT_SUFFIX_RE, manifolds_dir
@@ -111,16 +110,15 @@ ManifoldEntry = tuple[str, str, str, list[str]]
 
 @dataclass(frozen=True)
 class _ManifoldIndex:
-    """The selector views, all projected from a single tree walk.
+    """The selector views, both projected from a single tree walk.
 
     ``concepts`` is every installed manifold as a :class:`ResolvedConcept`;
-    ``entries`` the same manifolds as the core reads them, and ``core`` the
-    :class:`drowse._core.SelectorIndex` built from them, which answers the
-    label and composite-name tiers.
+    ``core`` is the same manifolds as a :class:`drowse._core.SelectorIndex`
+    (namespace, name, fit mode, node labels), which answers the label and
+    composite-name tiers.
     """
 
     concepts: list[ResolvedConcept]
-    entries: list[ManifoldEntry]
     core: _core.SelectorIndex
 
 
@@ -196,9 +194,7 @@ def _manifold_index() -> _ManifoldIndex:
     entries: list[ManifoldEntry] = [
         (ns, mf.name, mf.fit_mode, list(mf.node_labels)) for ns, mf in folders
     ]
-    index = _ManifoldIndex(
-        concepts=concepts, entries=entries, core=_core.SelectorIndex(entries),
-    )
+    index = _ManifoldIndex(concepts=concepts, core=_core.SelectorIndex(entries))
     _index_cache[root] = (fingerprint, index)
     return index
 
@@ -275,7 +271,6 @@ def resolve(selector: Selector) -> list[ResolvedConcept]:
     raise SelectorError(f"unknown selector kind: {selector.kind}")
 
 
-@shadowed("legacy_selectors.canonicalize_atom")
 def canonicalize_atom(raw: str) -> tuple[str, str]:
     """Peel a ``:variant`` suffix and canonicalize a concept reference.
 
@@ -314,7 +309,6 @@ class ResolvedManifoldLabel:
         return f"{self.namespace}/{self.manifold_name}"
 
 
-@shadowed("legacy_selectors.resolve_manifold_label")
 def resolve_manifold_label(
     label: str, *, namespace: Optional[str] = None,
 ) -> Optional[ResolvedManifoldLabel]:
@@ -356,7 +350,6 @@ class ResolvedManifoldName:
         return f"{self.namespace}/{self.manifold_name}"
 
 
-@shadowed("legacy_selectors.resolve_manifold_name")
 def resolve_manifold_name(
     name: str, *, namespace: Optional[str] = None,
 ) -> Optional[ResolvedManifoldName]:
@@ -396,7 +389,6 @@ class ResolvedBareAtom:
     pole: Optional[tuple[str, str]] = None
 
 
-@shadowed("legacy_selectors.resolve_bare_atom")
 def resolve_bare_atom(
     concept: str,
     *,

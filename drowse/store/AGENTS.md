@@ -15,7 +15,7 @@ fit's folder transactions, no-op preflight and capture cache are in `fit/`.
 | `manifold_tensors.py` | `save_manifold`/`load_manifold`, `fitted_tensor_layers` (header only), `ActivationRowStore` |
 | `manifold_authoring.py` | `iter_manifold_folders` (the one discovery walk), authors, `publish_baked_manifold`, the streaming discover skeleton |
 | `manifold_lifecycle.py` | clear/rm/refresh, `manifold_upstream`, `transfer_manifold`, `manifold_summary` |
-| `selectors.py`, `templates.py` | selector grammar, memoized index, `resolve_bare_atom`; `TemplateFolder`, `resolve_template` |
+| `selectors.py`, `templates.py` | selector grammar, memoized index and its `selector_index()` for the core, `resolve_bare_atom` (drowse-core's ladder); `TemplateFolder`, `resolve_template` |
 | `bundled.py`, `bundled_probes.py` | `materialize_bundled_artifacts`; `bootstrap_probe_roster` |
 | `archive.py`, `install.py`, `hub.py`, `gguf.py` | `.drowse` v1, `install_manifold`, Hub repos, llama.cpp export |
 | `neutral.py`, `alignment.py` | neutral-activation cache + `load_neutral_whitener`; cross-model alignment cache |
@@ -154,11 +154,14 @@ finished nodes across a crash.
 
 `selectors.parse`: `all`, `default`, `tag:`, `namespace:`, `model:` (a fitted
 tensor of any variant), `[<ns>/]<name>[:variant]`; a bare name in two
-namespaces is `AmbiguousSelectorError`. One memoized walk serves `concepts`,
-`labels` and `names` (2-node `pca` only), keyed on a stat fingerprint (folder
-listings, `manifold.json` inode + mtime, `nodes/` mtime) so another process's
-edits show on the next resolve. `resolve_bare_atom` is the ladder the grammar
-calls: (1) **label**, for a plain slug with variant `raw`, no typed namespace
+namespaces is `AmbiguousSelectorError`. One memoized walk serves `concepts`
+and the core's `SelectorIndex` (each manifold's namespace, name, fit mode and
+node labels), keyed on a stat fingerprint (folder listings, `manifold.json`
+inode + mtime, `nodes/` mtime) so another process's edits show on the next
+resolve. The bare-atom ladder is drowse-core's (`selectors::resolve_bare_atom`,
+shared with drowse.ai); the grammar runs it inside `parse_expr`, and
+`resolve_bare_atom` / `resolve_manifold_label` / `resolve_manifold_name` /
+`canonicalize_atom` here are its Python entry points: (1) **label**, for a plain slug with variant `raw`, no typed namespace
 and no `.`: a node-label hit becomes `<ns>/<manifold>%<label>` (unfitted
 manifolds resolve; every bipolar pole is a label); (2) **name**: a 2-node `pca`
 manifold name maps to node 0; (3) **pole**: `canonicalize_atom`. A tier 1–2

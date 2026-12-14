@@ -154,7 +154,6 @@ from dataclasses import dataclass
 from typing import Any, Literal, Optional, TYPE_CHECKING, cast
 
 from drowse import _core
-from drowse._shadow import shadowed
 from drowse.errors import SteeringExprError
 from drowse.naming import RESERVED_NAMESPACES, UNIT_TYPES, UnitRef
 from drowse.steering.triggers import ProbeGate, Trigger
@@ -418,7 +417,6 @@ def _index_provider() -> Callable[[], _core.SelectorIndex]:
 
 # ---------------------------------------------------------------- public ---
 
-@shadowed("legacy_grammar.format_layer_clause")
 def format_layer_clause(layers: LayerScope) -> str:
     """The canonical ``{…}`` clause of a :data:`LayerScope` (``""`` for ``None``).
 
@@ -429,7 +427,6 @@ def format_layer_clause(layers: LayerScope) -> str:
     return _core.format_layer_clause(layers)
 
 
-@shadowed("legacy_grammar.split_layer_clause")
 def split_layer_clause(key: str) -> tuple[str, LayerScope]:
     """Split a ``Steering.alphas`` key into its bare key and :data:`LayerScope`.
 
@@ -440,7 +437,6 @@ def split_layer_clause(key: str) -> tuple[str, LayerScope]:
     return _core.split_layer_clause(key)
 
 
-@shadowed("legacy_grammar.parse_expr")
 def parse_expr(
     text: str,
     *,
@@ -465,7 +461,6 @@ def parse_expr(
     return Steering(alphas=dict(_entry(item) for item in items))
 
 
-@shadowed("legacy_grammar.format_expr")
 def format_expr(steering: "Steering") -> str:
     """Render a :class:`Steering` back into canonical expression form.
 
@@ -527,7 +522,6 @@ class TermPart:
     projection: tuple[str, Literal["~", "|"], str] | None
 
 
-@shadowed("legacy_grammar.term_parts")
 def term_parts(steering: "Steering") -> list[TermPart]:
     """Every term of ``steering`` in order, each as :class:`TermPart`."""
     out: list[TermPart] = []
@@ -541,7 +535,6 @@ def term_parts(steering: "Steering") -> list[TermPart]:
     return out
 
 
-@shadowed("legacy_grammar.referenced_selectors")
 def referenced_selectors(
     text: str,
 ) -> list[tuple[Optional[str], str, str]]:

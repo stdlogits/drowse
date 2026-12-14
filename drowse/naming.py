@@ -14,7 +14,6 @@ from dataclasses import dataclass
 from typing import ClassVar
 
 from drowse import _core
-from drowse._shadow import shadowed
 
 BIPOLAR_SEP = "."
 
@@ -32,7 +31,6 @@ UNIT_NAMESPACES = frozenset(_core.UNIT_NAMESPACES)
 RESERVED_NAMESPACES = frozenset(_core.RESERVED_NAMESPACES)
 
 
-@shadowed("legacy_naming._slug")
 def _slug(s: str) -> str:
     """Normalize a single pole label to `[a-z0-9_]`.
 
@@ -43,7 +41,6 @@ def _slug(s: str) -> str:
     return _core.slug(s)
 
 
-@shadowed("legacy_naming.canonical_concept_name")
 def canonical_concept_name(concept: str, baseline: str | None = None) -> str:
     """Return the canonical on-disk name for a concept.
 
@@ -151,7 +148,6 @@ UNIT_TYPES: dict[str, type[UnitRef]] = {
 assert set(UNIT_TYPES) == UNIT_NAMESPACES
 
 
-@shadowed("legacy_naming.parse_unit_ref")
 def parse_unit_ref(namespace: str, text: str) -> UnitRef:
     """Parse the name after a unit namespace into its reference.
 

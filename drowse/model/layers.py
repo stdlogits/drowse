@@ -18,7 +18,6 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 
 from drowse import _core
-from drowse._shadow import shadowed
 from drowse.errors import RequestError
 
 #: The named selector modes.
@@ -48,7 +47,6 @@ def _selector_arg(selector: LayerSelector) -> str | list[int] | None:
     return [int(layer) for layer in selector]
 
 
-@shadowed("legacy_layers.parse_layer_selector")
 def parse_layer_selector(
     text: str | None, *, allow_sample: bool = True,
 ) -> list[int] | str | None:
@@ -63,7 +61,6 @@ def parse_layer_selector(
     return _core.parse_layer_selector(text, allow_sample)
 
 
-@shadowed("legacy_layers.format_layer_indices")
 def format_layer_indices(indices: Iterable[int]) -> str:
     """The canonical text of an index set: sorted, each maximal run of
     consecutive indices as ``a-b`` and a lone index as ``a`` (``"4-8,20"``).
@@ -74,13 +71,11 @@ def format_layer_indices(indices: Iterable[int]) -> str:
     return _core.format_layer_indices([int(i) for i in indices])
 
 
-@shadowed("legacy_layers.workspace_layer_indices")
 def workspace_layer_indices(candidates: Iterable[int], n_layers: int) -> list[int]:
     """The 40–90% depth band of ``candidates``, or all of them on a shallow model."""
     return _core.workspace_layer_indices([int(layer) for layer in candidates], int(n_layers))
 
 
-@shadowed("legacy_layers.resolve_layer_selector")
 def resolve_layer_selector(
     selector: LayerSelector,
     available: Iterable[int],
@@ -101,7 +96,6 @@ def resolve_layer_selector(
     )
 
 
-@shadowed("legacy_layers.resolve_model_layers")
 def resolve_model_layers(selector: LayerSelector, n_layers: int) -> list[int]:
     """Resolve a fit's layer request against every layer of an ``n_layers`` model.
 

@@ -9,14 +9,16 @@ strongly.
 
 | Module | Owns |
 |---|---|
-| `grammar.py` | Lexer, parser, fold; `parse_expr`, `format_expr`, `referenced_selectors`; `TermPart` (one term with its trigger as clause text and as `phase`/`first_n`/`after_n`/`gate`, and a projection's `(base, operator, onto)`, for `POST .../steering/validate`); term types `ProjectedTerm`, `AblationTerm`, `UnitAblationTerm`, `ManifoldTerm`; `LayerScope`, `format_layer_clause`, `split_layer_clause`; `DEFAULT_COEFF = 0.5`, `DEFAULT_ABLATION_COEFF = 1.0` |
+| `grammar.py` | The Python surface of drowse-core's grammar (`crates/drowse-core/src/grammar/`: lexer, parser, fold, formatter): `parse_expr`, `format_expr`, `referenced_selectors` and the conversion between the core's tuples and the IR dataclasses; `TermPart` (one term with its trigger as clause text and as `phase`/`first_n`/`after_n`/`gate`, and a projection's `(base, operator, onto)`, for `POST .../steering/validate`); term types `ProjectedTerm`, `AblationTerm`, `UnitAblationTerm`, `ManifoldTerm`; `LayerScope`, `format_layer_clause`, `split_layer_clause`; `DEFAULT_COEFF = 0.5`, `DEFAULT_ABLATION_COEFF = 1.0` |
 | `terms.py` | `Steering` (frozen IR), `AlphaEntry`, `SteeringStackEntry`, `term_entry` / `entry_trigger` / `entry_coeff` |
 | `triggers.py` | `Trigger` + presets, `ProbeGate`, `TriggerContext` |
 | `composer.py` | `SteeringComposer` (stack, scopes, resolution, composition, plan cache, stack queries, `term_layers`), `SteeringScope`, `TermLayers`, `resolve_scope_role`, `select_term_layers`, `affine_manifold_push`, the `ArtifactSource` / `NeutralSource` / `UnitSource` protocols |
 | `hooks.py` | `SteeringPlan`, `_lower_affine_subspaces`, `AffineOp`, `SteeringHook`, `UnitTerm` / `UnitOp` / `UnitHook` and `SparseUnitOp` / `SparseUnitHook` (unit ablation), `SteeringManager`, `install_persistent_offset_hooks`, the gain constants |
 
 Layering: `grammar`/`terms`/`triggers` sit above `store` (parsing resolves bare
-atoms against installed manifolds via `store.selectors`) and below `readout`;
+atoms against installed manifolds: `store.selectors.selector_index` hands the
+core the walk's `SelectorIndex`, read only if a bare atom needs a manifold
+tier) and below `readout`;
 `composer`/`hooks` sit above `lens`/`sae`/`units` and below `generation`.
 Lower layers that must refuse work under steering take
 `SteeringComposer.assert_unsteered` as an injected callable.
@@ -30,9 +32,13 @@ on `SteeringHook`s, or the compiled offset buffers.
 ## Expression grammar (authoritative)
 
 Every surface (Python, YAML `vectors:`, HTTP, CLI, loom recipes) parses through
-`parse_expr`. `fit/bake.py::_parse_merge_expr` walks the parser's private AST
-(`_lex`, `_Parser`, `_Term`/`_Selector`/`_Atom`) to accept only
-namespace-qualified additive scalar terms. drowse.ai reimplements the grammar.
+`parse_expr`, which is drowse-core's `grammar::parse_expr`; the wasm build
+(`@stdlogits/drowse/core`) exports the same code for drowse.ai, and
+`tests/fixtures/recipe_chips.json` is checked against both. The offline merge
+subset (`fit/bake.py::_parse_merge_expr`, namespace-qualified additive scalar
+terms) is the core's `bake::merge_terms` over the same syntax tree. Error text
+and columns are Python's: the core reproduces `%g`, `repr` of floats and
+strings, and `str.isspace`, and counts columns in code points.
 
 ```text
 expr       := [sign] term (sign term)*
@@ -68,9 +74,10 @@ and `0.5 a-0.3 b` is a parse error; write `a - b`. Multi-word names use `_`;
 quotes, `==` and `a.b.c` are errors. `SteeringExprError` (400) carries the
 failing `col`.
 
-The lexer takes a `{…}` clause whole and hands its body to
-`model/layers.py::parse_layer_selector(body, allow_sample=False)`, the one
-layer-selector parser. The clause follows the whole selector (after `%pos`,
+The lexer takes a `{…}` clause whole and hands its body to the core's layer
+selector parser (`model/layers.py::parse_layer_selector(body,
+allow_sample=False)` in Python), the one layer-selector parser; an index past
+`2**20 - 1` is refused. The clause follows the whole selector (after `%pos`,
 `~b`, `|b`) and precedes `@`. Errors, each with a `col`: an empty clause,
 `sample`, an empty entry, a negative index, a reversed range (`8-4`), a layer
 named twice (`4-8,6`), an unterminated `{`, a second clause, a `~`/`|`/`%`
@@ -81,13 +88,14 @@ a selector with a unit atom (units carry their own layer).
 (`neuron-lens.com/<model>/L3/a165`): `neuron/L8n344` an MLP neuron,
 `head/L20h17` a head, `attn/L3a165` an attention neuron, `query/L7q440` a
 query neuron, `expert/L5e12` an expert. The name lexes as one `IDENT` and goes
-through `naming.parse_unit_ref` (any letter case, leading zeros dropped), so
+through `naming.parse_unit_ref` (any letter case, leading zeros dropped; a
+layer or index past `2**32` is malformed), so
 keys, `format_expr` and `referenced_selectors` carry the canonical text; the
 letter must match the namespace. Errors: a malformed unit (`neuron/L8h344`,
 `neuron/8`), a `.` after a unit, a `:variant`, a unit as an operand of `~`,
 `|` or `%`, a layer clause, and `α` on a head, an expert or a query neuron
-(`_UNPUSHABLE_UNITS`: the first two have no single write direction, the
-third writes the recurrent state, not the residual); those take only `!`. Gate probes take units too (`@when:neuron/L8n344 > 2`); a unit
+(the core's `UnitKind::unpushable_reason`: the first two have no single
+write direction, the third writes the recurrent state, not the residual); those take only `!`. Gate probes take units too (`@when:neuron/L8n344 > 2`); a unit
 probe is one scalar, so a channel suffix after it is a parse error.
 
 | Form | IR value (`Steering.alphas` key) | Lowered as |

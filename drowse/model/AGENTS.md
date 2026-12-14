@@ -15,12 +15,12 @@ package supplies the mechanisms.
 | `checkpoint.py` | safetensors reader; multimodal text-model extraction |
 | `device.py` | device/dtype defaults, `memory_gb`, `patch_torch_for_mps` |
 | `fingerprint.py` | source and loaded-model identities, `resolve_model_revision` |
-| `arch.py` | `get_layers`, `TESTED_ARCHS`, `text_extractable`, `config_model_shape`, `workspace_layer_indices` |
+| `arch.py` | `get_layers`, `TESTED_ARCHS`, `text_extractable`, `config_model_shape` |
 | `readout.py` | final residual to logits (`LogitReadout`, `get_unembedding`, `get_final_norm`) |
 | `blocks.py` | `BlockSpec`/`ModelSpec`: dense decoder blocks described for transport and unit reads; `model_spec`, `block_specs`, `verify_model_spec`, reference `block_forward` |
 | `anatomy.py` | `Anatomy`/`LayerAnatomy`: every decoder layer's parts for units and residual capture (norm layout, mixer and its output projection, dense or sparse MLP, the mid point), for every family neuron-lens catalogs; `model_anatomy` |
 | `units.py` | every unit kind's directions from a `LayerAnatomy` (neuron writes and pole reads, head writes, attention neuron writes and value/gate rows, query neuron key/query rows), and a dense head's read rows from a `BlockSpec` (fp32, CPU) |
-| `layers.py` | the one layer-selector parser, formatter and resolvers |
+| `layers.py` | the one layer-selector parser, formatter and resolvers, and `workspace_layer_indices` (drowse-core's `layers` module underneath) |
 | `tokens.py` | `special_token_ids`, `last_content_index` |
 | `chat.py` | `ChatTraits`: per-session chat facts and render cache |
 | `role_templates.py` | `SEAT_HEADERS`, `resolve_seat_headers`, `validate_role`, the splice renderers |
@@ -123,9 +123,9 @@ and scene support need a `SEAT_HEADERS` entry plus a tokenizer in
 hooks; the forward side's only per-family branches are in `readout.py`.
 
 `config_model_shape` reads `(n_layers, hidden)` from the published config for
-weight-free preflights and raises rather than guess. `workspace_layer_indices` is
-the canonical workspace band, `0.40 <= l/(n_layers-1) <= 0.90`, falling back to
-every candidate on shallow models.
+weight-free preflights and raises rather than guess. `layers.py::workspace_layer_indices`
+is the canonical workspace band, `0.40 <= l/(n_layers-1) <= 0.90`, falling back
+to every candidate on shallow models.
 
 `LogitReadout` is the logits path the R lens reads through without another
 forward: final norm (a sibling of the block list), OPT `project_out`, head,
@@ -248,13 +248,15 @@ is the caller's check.
 ## Layer selectors and token spans
 
 `layers.py` is the one parser for `--layers` / `layers=` (CLI, server, lens,
-manifold fits) and the grammar's `{...}` clause; it is torch-free at import
-because the CLI parses before a model loads. Selectors: `None`/`all`,
+manifold fits) and the grammar's `{...}` clause; the rules are drowse-core's
+(`crates/drowse-core/src/layers.rs`, shared with drowse.ai) and the module is
+torch-free at import because the CLI parses before a model loads. Selectors: `None`/`all`,
 `workspace`, `sample` (`SAMPLE_COUNT = 9` evenly spaced, readout only) or an
 index list of comma-separated indices and inclusive `a-b` ranges (`4-8,20`).
 `parse_layer_selector` keeps written order and raises `LayerSelectorError` (400,
 with the failing entry's `offset`) on an empty entry, negative index, reversed
-range, repeated layer, or `sample` under `allow_sample=False`.
+range, repeated layer, an index past `2**20 - 1`, or `sample` under
+`allow_sample=False`.
 `format_layer_indices` is the inverse on index sets (sorted, runs as `a-b`), the
 form the grammar renders. `resolve_model_layers` (fits) sorts, bounds-checks and
 refuses `sample`; a manifold fit and its weight-free preflight both use it, so a

@@ -14,7 +14,7 @@ import pytest
 
 from drowse.errors import SteeringExprError
 from drowse.naming import UNIT_TYPES, parse_unit_ref
-from drowse.steering.grammar import format_expr, parse_expr
+from drowse.steering.grammar import AblationTerm, format_expr, parse_expr
 from drowse.steering.terms import Steering
 from drowse.steering.triggers import ProbeGate, Trigger
 
@@ -81,6 +81,7 @@ def test_whitespace_is_str_isspace(space: str) -> None:
 ])
 def test_parsed_presets_are_the_preset_objects(name: str, preset: str) -> None:
     term = parse_expr(f"!jlens/x@{name}").alphas["!jlens/x"]
+    assert isinstance(term, AblationTerm)
     assert term.trigger is getattr(Trigger, preset)
 
 

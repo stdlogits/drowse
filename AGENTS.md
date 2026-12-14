@@ -140,7 +140,7 @@ public facade.
 
 | Layer | Package | Owns |
 |---|---|---|
-| 0 | `errors.py`, `naming.py`, `events.py` | the error family; canonical names, `RESERVED_NAMESPACES` (`jlens`, `slens`, `sae` and the unit namespaces `neuron`, `head`, `attn`, `query`, `expert`), unit references (`L8n344`, `L20h17`, `L3a165`, `L7q440`, `L5e12`); the synchronous `EventBus` |
+| 0 | `errors.py`, `naming.py`, `events.py`, `_core` | the error family; canonical names, `RESERVED_NAMESPACES` (`jlens`, `slens`, `sae` and the unit namespaces `neuron`, `head`, `attn`, `query`, `expert`), unit references (`L8n344`, `L20h17`, `L3a165`, `L7q440`, `L5e12`); the synchronous `EventBus`; the drowse-core extension (`_core.pyi` types it) |
 | 1 | `base/` | torch-free primitives: paths and `$DROWSE_HOME`, atomic writes and artifact locks, shards, staging, Hub access, `SourceFamily`, `ExclusiveGuard`, LRU |
 | 2 | `geometry/` | pure tensor math: frames, domains, RBF, the kernel, whitener, topology, fold/`Profile`, transfer |
 | 3 | `model/` | loading, fingerprints, layer discovery, logits path, layer selectors, chat traits, roles, scene grammar, compile/StaticCache |
@@ -156,7 +156,9 @@ public facade.
 | 13 | `cli/`, `server/`, `web/`, `notebook/` | frontends |
 
 `store` sits below the grammar because `parse_expr` resolves bare atoms
-against installed manifolds; `steering` spans two layers (grammar low, composer
+against installed manifolds; the grammar, layer selectors, naming rules and
+the bare-atom ladder are drowse-core's, and their Python modules convert the
+core's values into the dataclasses Python code holds; `steering` spans two layers (grammar low, composer
 and hooks above `readout` and the instrument families). `drowse/data/` holds
 the bundled manifolds, `baseline_prompts.json` and `neutral_statements.json`.
 `webui/` is documented by `drowse/web/AGENTS.md`; its build is committed under
@@ -185,7 +187,7 @@ artifact.
 **One path per job.** One extraction pipeline, one kernel, one grammar for
 Python, YAML, HTTP, CLI and recipes, one sampler (`generation/decode.py`), one
 error classifier (`server/errors.py::describe_error`), one layer-selector parser
-(`model/layers.py`), one pooling position (`model/tokens.py::last_content_index`),
+(drowse-core's, as `model/layers.py`), one pooling position (`model/tokens.py::last_content_index`),
 one measurement envelope. Replace the old path when adding a new one; breaking
 compatibility is fine.
 
@@ -208,7 +210,8 @@ persisted in recipes. Pre-5.4 lens homes need `scripts/migrate_lens_v7.py`.
 this repo as a submodule, runs `webui/src` with a WebGPU runtime (the
 `RuntimeClient` contract in `webui/src/lib/runtime/contracts.ts` and the
 `@runtime-*` aliases), reimplements the grammar, sampler, lowering and fit in
-the browser. Its pack builder and reference tests import drowse Python
+the browser; drowse-core's wasm build exports the grammar (stage 1) for it to
+switch onto, and later stages move the rest. Its pack builder and reference tests import drowse Python
 (lens and neutral-cache identities, `load_local_lens_sidecar`, the unit reads,
 fold and `load_manifold`, `tests/browser_drowse_archive_bridge.py`) and read
 these formats in TypeScript. There are no goldens here: a semantic or format
