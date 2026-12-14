@@ -15,9 +15,21 @@
 //! coordinates, H1 persistence, `select_topology`, the RBF plan with its GCV
 //! grid, the σ-field and template-score normalization.
 
+pub mod dls;
+pub mod domain;
+pub mod fold;
+pub mod invert;
 pub mod kernel;
 pub mod linalg;
+pub mod manifold;
 pub mod math;
+pub mod pipeline;
+pub mod procrustes;
+pub mod subspace;
+pub mod topology;
+pub mod transfer;
+pub mod tube;
+pub mod whitener;
 
 use crate::error::{CoreError, ErrorKind};
 
@@ -27,4 +39,10 @@ pub type KernelResult<T> = crate::Result<T>;
 /// A fit input the math cannot take (`ValueError` in Python).
 pub(crate) fn invalid(message: impl Into<String>) -> CoreError {
     CoreError::new(ErrorKind::Value, message)
+}
+
+/// A fit request the geometry cannot honour (`ManifoldSpecError`, a 400):
+/// too few nodes for a layout, or a graph that does not connect.
+pub(crate) fn spec_error(message: impl Into<String>) -> CoreError {
+    CoreError::new(ErrorKind::ManifoldSpec, message)
 }

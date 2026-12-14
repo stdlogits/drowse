@@ -44,6 +44,8 @@ pub enum ErrorKind {
     Alignment,
     /// A profile operation on incompatible operands (`ProfileError`).
     Profile,
+    /// Steering terms that cannot compose (`SteeringCompositionError`).
+    SteeringComposition,
     /// A numerical step that failed to converge or decide (`RuntimeError`).
     Runtime,
 }

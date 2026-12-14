@@ -101,6 +101,7 @@ fn class_name(kind: ErrorKind) -> &'static str {
         ErrorKind::Whitener => "WhitenerError",
         ErrorKind::Alignment => "AlignmentError",
         ErrorKind::Profile => "ProfileError",
+        ErrorKind::SteeringComposition => "SteeringCompositionError",
         ErrorKind::Runtime => "RuntimeError",
     }
 }
@@ -121,6 +122,7 @@ fn kind_name(kind: ErrorKind) -> &'static str {
         ErrorKind::Whitener => "whitener",
         ErrorKind::Alignment => "alignment",
         ErrorKind::Profile => "profile",
+        ErrorKind::SteeringComposition => "steering_composition",
         ErrorKind::Runtime => "runtime",
     }
 }

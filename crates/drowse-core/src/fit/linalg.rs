@@ -437,6 +437,126 @@ pub fn solve(
     Ok(solution)
 }
 
+/// The lower Cholesky factor `L` (`A = L Lᵀ`) of a symmetric positive
+/// definite `size × size` matrix, or `None` when a pivot is not positive.
+pub fn cholesky(matrix: &[f64], size: usize) -> KernelResult<Option<Vec<f64>>> {
+    checked_matrix("Cholesky matrix", matrix, size, size)?;
+    if size > MAX_CUBIC_DIMENSION {
+        return Err(invalid(format!(
+            "Cholesky dimension {size} exceeds the {MAX_CUBIC_DIMENSION}-dimension compute ceiling"
+        )));
+    }
+    let mut lower = vec![0.0; size * size];
+    for row in 0..size {
+        for column in 0..=row {
+            let mut sum = matrix[row * size + column];
+            for inner in 0..column {
+                sum -= lower[row * size + inner] * lower[column * size + inner];
+            }
+            if row == column {
+                if sum.is_nan() || sum <= 0.0 || !sum.is_finite() {
+                    return Ok(None);
+                }
+                lower[row * size + row] = sum.sqrt();
+            } else {
+                lower[row * size + column] = sum / lower[column * size + column];
+            }
+        }
+    }
+    Ok(Some(lower))
+}
+
+/// `A⁻¹` from `A`'s lower Cholesky factor (`torch.cholesky_inverse`).
+pub fn cholesky_inverse(lower: &[f64], size: usize) -> Vec<f64> {
+    // Invert L (lower triangular), then A⁻¹ = L⁻ᵀ L⁻¹.
+    let mut inverse = vec![0.0; size * size];
+    for column in 0..size {
+        inverse[column * size + column] = 1.0 / lower[column * size + column];
+        for row in (column + 1)..size {
+            let mut sum = 0.0;
+            for inner in column..row {
+                sum -= lower[row * size + inner] * inverse[inner * size + column];
+            }
+            inverse[row * size + column] = sum / lower[row * size + row];
+        }
+    }
+    let mut out = vec![0.0; size * size];
+    for row in 0..size {
+        for column in 0..=row {
+            let mut sum = 0.0;
+            for inner in row..size {
+                sum += inverse[inner * size + row] * inverse[inner * size + column];
+            }
+            out[row * size + column] = sum;
+            out[column * size + row] = sum;
+        }
+    }
+    out
+}
+
+/// The reduced QR of a `rows × columns` matrix by Householder reflections
+/// (`torch.linalg.qr(mode="reduced")`): with `p = min(rows, columns)`, `Q`
+/// is `rows × p` with orthonormal columns and `R` is `p × columns`, upper
+/// trapezoidal.
+pub fn householder_qr(
+    values: &[f64],
+    rows: usize,
+    columns: usize,
+) -> KernelResult<(Vec<f64>, Vec<f64>)> {
+    checked_matrix("QR input", values, rows, columns)?;
+    let p = rows.min(columns);
+    let mut a = values.to_vec();
+    let mut reflectors: Vec<Vec<f64>> = Vec::with_capacity(p);
+    for k in 0..p {
+        let mut v: Vec<f64> = (k..rows).map(|row| a[row * columns + k]).collect();
+        let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+        let alpha = if v[0] >= 0.0 { -norm } else { norm };
+        v[0] -= alpha;
+        let vnorm2 = v.iter().map(|x| x * x).sum::<f64>();
+        if norm == 0.0 || vnorm2 == 0.0 {
+            reflectors.push(Vec::new());
+            continue;
+        }
+        for column in k..columns {
+            let dot = (k..rows)
+                .map(|row| v[row - k] * a[row * columns + column])
+                .sum::<f64>();
+            let factor = 2.0 * dot / vnorm2;
+            for row in k..rows {
+                a[row * columns + column] -= factor * v[row - k];
+            }
+        }
+        let scale = vnorm2.sqrt();
+        reflectors.push(v.into_iter().map(|x| x / scale).collect());
+    }
+    let mut r = vec![0.0; p * columns];
+    for row in 0..p {
+        for column in row..columns {
+            r[row * columns + column] = a[row * columns + column];
+        }
+    }
+    // Q = H_0 ... H_{p-1} applied to the first `p` unit vectors.
+    let mut q = vec![0.0; rows * p];
+    for index in 0..p {
+        q[index * p + index] = 1.0;
+    }
+    for k in (0..p).rev() {
+        let v = &reflectors[k];
+        if v.is_empty() {
+            continue;
+        }
+        for column in 0..p {
+            let dot = (k..rows)
+                .map(|row| v[row - k] * q[row * p + column])
+                .sum::<f64>();
+            for row in k..rows {
+                q[row * p + column] -= 2.0 * dot * v[row - k];
+            }
+        }
+    }
+    Ok((q, r))
+}
+
 pub fn matrix_rank(values: &[f64], rows: usize, columns: usize) -> KernelResult<usize> {
     checked_matrix("rank matrix", values, rows, columns)?;
     let gram_elements = checked_output("rank Gram", &[columns, columns])?;

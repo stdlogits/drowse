@@ -3,7 +3,7 @@ use super::linalg::{
     dual_read, matrix_rank, mean_rows, solve, symmetric_eigen, thin_covariance_components,
     thin_principal_components, validate_orthonormal,
 };
-use super::{KernelResult, invalid, math};
+use super::{KernelResult, invalid, math, spec_error};
 use crate::error::{CoreError, ErrorKind};
 
 const NEAR_ZERO_VARIANCE: f64 = 1e-12;
@@ -369,6 +369,8 @@ impl GroupedReducedCovarianceAccumulator {
 pub struct RbfFitPlan {
     geometry: RbfGeometry,
     lambdas: Vec<f64>,
+    /// `γ`, the reduced kernel's eigenvalues on `null(Qᵀ)` (clamped at 0).
+    gamma: Vec<f64>,
     spectral_basis: Vec<f64>,
     residual_ratios: Vec<f64>,
     residual_traces: Vec<f64>,
@@ -1129,8 +1131,8 @@ pub fn build_normalized_laplacian(
     bandwidth: Option<f64>,
 ) -> KernelResult<NormalizedLaplacian> {
     if node_count < 4 {
-        return Err(invalid(format!(
-            "spectral embedding needs at least four centroids, got {node_count}"
+        return Err(spec_error(format!(
+            "spectral embedding needs >= 4 centroids to form a k-NN graph, got {node_count}"
         )));
     }
     checked_matrix("spectral Gram", gram, node_count, node_count)?;
@@ -1176,7 +1178,7 @@ pub fn build_normalized_laplacian(
         k_nn.unwrap_or(default_k_nn).clamp(1, node_count - 1),
     )?;
     if graph.component_count > 1 {
-        return Err(invalid(format!(
+        return Err(spec_error(format!(
             "spectral embedding: k-NN graph has {} connected components (need 1). Raise k_nn or switch to PCA.",
             graph.component_count
         )));
@@ -1368,8 +1370,8 @@ pub fn derive_pca_layout(
     variance_threshold: f64,
 ) -> KernelResult<PcaLayout> {
     if node_count < 2 {
-        return Err(invalid(format!(
-            "PCA coordinate derivation needs at least two centroids, got {node_count}"
+        return Err(spec_error(format!(
+            "PCA coord derivation needs >= 2 centroids, got {node_count}"
         )));
     }
     if max_dimensions == 0 {
@@ -2540,6 +2542,21 @@ pub fn select_topology_from_targets(
         }
     }
 
+    // Python re-ran the failing Laplacian for the periodic stage and recorded
+    // the failure as its own candidate.
+    if requested_fit_mode == "auto"
+        && let Err(error) = &eigensystem
+    {
+        candidates.push(TopologyCandidate {
+            name: "periodic-unresolved".to_string(),
+            fit_mode: "spectral".to_string(),
+            intrinsic_dimensions: flat.dimensions,
+            score: f64::INFINITY,
+            viable: false,
+            reason: error.to_string(),
+        });
+    }
+
     let (
         winner_name,
         fit_mode,
@@ -2872,6 +2889,7 @@ pub fn prepare_rbf_fit_plan(
         return Ok(RbfFitPlan {
             geometry,
             lambdas,
+            gamma: Vec::new(),
             spectral_basis: Vec::new(),
             residual_ratios: Vec::new(),
             residual_traces: vec![0.0; RBF_GCV_GRID_POINTS],
@@ -2972,6 +2990,7 @@ pub fn prepare_rbf_fit_plan(
     Ok(RbfFitPlan {
         geometry,
         lambdas,
+        gamma,
         spectral_basis,
         residual_ratios,
         residual_traces,
@@ -3078,6 +3097,19 @@ pub fn restore_rbf_fit_plan(
             kernel_scale,
         },
         lambdas: lambdas.to_vec(),
+        // γ from the first grid row: r = λ₀/(γ+λ₀).
+        gamma: residual_ratios
+            .get(..null_dimensions)
+            .unwrap_or(&[])
+            .iter()
+            .map(|ratio| {
+                if *ratio > 0.0 {
+                    lambdas[0] * (1.0 - ratio) / ratio
+                } else {
+                    f64::INFINITY
+                }
+            })
+            .collect(),
         spectral_basis: spectral_basis.to_vec(),
         residual_ratios: residual_ratios.to_vec(),
         residual_traces: residual_traces.to_vec(),
@@ -3087,6 +3119,72 @@ pub fn restore_rbf_fit_plan(
 impl RbfFitPlan {
     pub fn node_count(&self) -> usize {
         self.geometry.node_count
+    }
+
+    /// The `λ` grid GCV searches (already scaled).
+    pub fn lambda_grid(&self) -> &[f64] {
+        &self.lambdas
+    }
+
+    /// `γ`, the Demmler-Reinsch eigenvalues of the reduced kernel.
+    pub fn gamma(&self) -> &[f64] {
+        &self.gamma
+    }
+
+    /// Effective degrees of freedom `tr S_λ = K − Σⱼ λ/(γⱼ+λ)` at an
+    /// already-scaled `λ`.
+    pub fn edf_at(&self, lambda: f64) -> f64 {
+        let k = self.geometry.node_count as f64;
+        if lambda == 0.0 || self.gamma.is_empty() {
+            return k;
+        }
+        k - self
+            .gamma
+            .iter()
+            .map(|g| lambda / (g + lambda))
+            .sum::<f64>()
+    }
+
+    /// The GCV score `K·‖(I − S_λ)Y‖²_F / tr(I − S_λ)²` at an
+    /// already-scaled `λ`; infinite at `λ = 0` or without a null space.
+    pub fn gcv_at(
+        &self,
+        values: &[f64],
+        output_dimensions: usize,
+        lambda: f64,
+    ) -> KernelResult<f64> {
+        checked_matrix(
+            "RBF values",
+            values,
+            self.geometry.node_count,
+            output_dimensions,
+        )?;
+        if self.gamma.is_empty() || lambda == 0.0 {
+            return Ok(f64::INFINITY);
+        }
+        let null_dimensions = self.gamma.len();
+        let mut trace = 0.0;
+        let mut residual = 0.0;
+        for (component, g) in self.gamma.iter().enumerate() {
+            let ratio = lambda / (g + lambda);
+            trace += ratio;
+            let mut energy = 0.0;
+            for output in 0..output_dimensions {
+                let projection = (0..self.geometry.node_count)
+                    .map(|row| {
+                        self.spectral_basis[row * null_dimensions + component]
+                            * values[row * output_dimensions + output]
+                    })
+                    .sum::<f64>();
+                energy += projection * projection;
+            }
+            residual += ratio * ratio * energy;
+        }
+        Ok(if trace > 0.0 {
+            self.geometry.node_count as f64 * residual / (trace * trace)
+        } else {
+            f64::INFINITY
+        })
     }
 
     pub fn input_dimensions(&self) -> usize {
@@ -4259,4 +4357,74 @@ fn restricted_softmax(values: &[f64], excluded: &[bool]) -> KernelResult<Vec<f64
         *value /= total;
     }
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn angular_harmonic_detects_multiples() {
+        let side = 6;
+        let grid: Vec<f64> = (0..side)
+            .map(|i| 2.0 * core::f64::consts::PI * i as f64 / side as f64)
+            .collect();
+        let mut theta_a = Vec::new();
+        let mut theta_b = Vec::new();
+        for a in &grid {
+            for b in &grid {
+                theta_a.push(*a);
+                theta_b.push(*b);
+            }
+        }
+        let second: Vec<f64> = theta_a
+            .iter()
+            .map(|a| (2.0 * a) % (2.0 * core::f64::consts::PI))
+            .collect();
+        assert!(is_angular_harmonic(&second, std::slice::from_ref(&theta_a)));
+        assert!(!is_angular_harmonic(
+            &theta_b,
+            std::slice::from_ref(&theta_a)
+        ));
+    }
+
+    #[test]
+    fn starved_triangle_budget_fails_instead_of_manufacturing_cycles() {
+        // A tight cluster plus one far outlier: every pair sits inside the
+        // window, so the complex is complete and its true H1 is zero.
+        let mut state = 7_u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((state >> 11) as f64 / (1_u64 << 53) as f64) - 0.5
+        };
+        let count = 110;
+        let dim = 6;
+        let mut points = vec![0.0; count * dim];
+        for value in points.iter_mut().take((count - 1) * dim) {
+            *value = 0.1 * next();
+        }
+        points[(count - 1) * dim] = 50.0;
+        let mut distances = vec![0.0; count * count];
+        let mut longest: f64 = 0.0;
+        for i in 0..count {
+            for j in 0..count {
+                let mut sum = 0.0;
+                for k in 0..dim {
+                    sum += math::square(points[i * dim + k] - points[j * dim + k]);
+                }
+                distances[i * count + j] = sum.sqrt();
+                longest = longest.max(sum.sqrt());
+            }
+        }
+        assert_eq!(
+            count_persistent_loops(&distances, count, 0.5, 8).unwrap(),
+            0
+        );
+        let error = rips_h1_persistence(&distances, count, 2.0 * longest, 150_000).unwrap_err();
+        assert!(error.to_string().contains("triangle budget exceeded"));
+        let ample = rips_h1_persistence(&distances, count, 2.0 * longest, 500_000).unwrap();
+        assert!(ample.iter().all(|(_, death)| death.is_finite()));
+    }
 }
