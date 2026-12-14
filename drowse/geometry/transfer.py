@@ -16,8 +16,6 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from drowse import _shadow
-
 from drowse import _core
 from drowse.geometry.coreconv import (
     manifold_to_core,
@@ -34,7 +32,6 @@ if TYPE_CHECKING:
     from drowse.geometry.whitener import LayerWhitener
 
 
-@_shadow.mirror("transfer", lambda: __import__("drowse._shadow.transfer", fromlist=["x"]).transfer_manifold_subspaces, _shadow.cmp_manifold)
 def transfer_manifold_subspaces(
     src: Manifold,
     alignment: Mapping[int, LayerAlignment],

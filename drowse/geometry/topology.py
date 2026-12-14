@@ -36,8 +36,6 @@ from typing import TYPE_CHECKING, Any
 
 import torch
 
-from drowse import _shadow
-
 from drowse import _core
 from drowse.errors import ManifoldSpecError
 from drowse.geometry.coreconv import np32, t32
@@ -146,7 +144,6 @@ def _square(gram: torch.Tensor, what: str) -> torch.Tensor:
     return gram
 
 
-@_shadow.mirror("topology.pca", lambda: __import__("drowse._shadow.topology", fromlist=["x"]).derive_pca_coords, _shadow.cmp_coords)
 def derive_pca_coords(
     gram: torch.Tensor,
     *,
@@ -183,7 +180,6 @@ def derive_pca_coords(
     return t32(coords), diagnostics
 
 
-@_shadow.mirror("topology.neutral_layout", lambda: __import__("drowse._shadow.topology", fromlist=["x"]).neutral_layout_coord, _shadow.cmp_values)
 def neutral_layout_coord(
     node_coords: torch.Tensor,
     neutral_cross_gram: torch.Tensor,
@@ -214,7 +210,6 @@ def neutral_layout_coord(
     ))
 
 
-@_shadow.mirror("topology.spectral", lambda: __import__("drowse._shadow.topology", fromlist=["x"]).derive_spectral_coords, _shadow.cmp_coords)
 def derive_spectral_coords(
     gram: torch.Tensor,
     *,
@@ -366,7 +361,6 @@ def _symmetric(distances: torch.Tensor) -> torch.Tensor:
     return d.fill_diagonal_(0.0)
 
 
-@_shadow.mirror("topology.ph_loops", lambda: __import__("drowse._shadow.topology", fromlist=["x"])._count_persistent_loops, _shadow.cmp_exact)
 def _count_persistent_loops(
     distances: torch.Tensor,
     *,
@@ -385,7 +379,6 @@ def _count_persistent_loops(
     ))
 
 
-@_shadow.mirror("topology.faint_cycle", lambda: __import__("drowse._shadow.topology", fromlist=["x"])._faint_cycle_coords, lambda n, o: _shadow.cmp_exact(n is None, o is None))
 def _faint_cycle_coords(distances: torch.Tensor) -> torch.Tensor | None:
     """The guarded faint single-cycle fallback: per-node angles, or ``None``.
 
@@ -398,7 +391,6 @@ def _faint_cycle_coords(distances: torch.Tensor) -> torch.Tensor | None:
     return None if angles is None else t32(angles)
 
 
-@_shadow.mirror("topology.select", lambda: __import__("drowse._shadow.topology", fromlist=["x"]).select_topology, _shadow.cmp_topology)
 def select_topology(
     stacks: dict[int, torch.Tensor],
     layer_grams: dict[int, torch.Tensor],

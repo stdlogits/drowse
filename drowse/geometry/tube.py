@@ -13,8 +13,6 @@ from __future__ import annotations
 
 import torch
 
-from drowse import _shadow
-
 from drowse import _core
 from drowse.geometry.coreconv import np32, subspace_to_core, t32
 from drowse.geometry.domains import ManifoldDomain
@@ -22,7 +20,6 @@ from drowse.geometry.rbf import RbfFitPlan, check_smoothing
 from drowse.geometry.subspace import LayerSubspace
 
 
-@_shadow.mirror("tube.off_surface", lambda: __import__("drowse._shadow.tube", fromlist=["x"]).off_surface_vars, _shadow.cmp_values)
 def off_surface_vars(
     covs: torch.Tensor, tangents: torch.Tensor, R: int, n: int,
 ) -> torch.Tensor:
@@ -50,7 +47,6 @@ def off_surface_vars(
     return t32(out)
 
 
-@_shadow.mirror("tube.sigma_field", lambda: __import__("drowse._shadow.tube", fromlist=["x"]).fit_sigma_field, _shadow.cmp_sigma, copy_args=True)
 def fit_sigma_field(
     layer_subs: "dict[int, LayerSubspace]",
     domain: "ManifoldDomain",

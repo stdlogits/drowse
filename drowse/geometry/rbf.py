@@ -31,8 +31,6 @@ from dataclasses import dataclass
 
 import torch
 
-from drowse import _shadow
-
 from drowse import _core
 from drowse.errors import ManifoldSpecError
 from drowse.geometry.coreconv import np32, t32
@@ -261,7 +259,6 @@ def _linear_part(poly_coeffs: torch.Tensor) -> torch.Tensor:
     return lin if poly_coeffs.ndim == 2 else lin.unsqueeze(-3)
 
 
-@_shadow.mirror("rbf.cardinal", lambda: __import__("drowse._shadow.rbf", fromlist=["x"]).rbf_cardinal_weights, _shadow.cmp_values)
 def rbf_cardinal_weights(
     node_coords: torch.Tensor, query: torch.Tensor,
 ) -> torch.Tensor:

@@ -15,8 +15,6 @@ from typing import TYPE_CHECKING, Any, Iterator, Sequence
 import numpy as np
 import torch
 
-from drowse import _shadow
-
 from drowse import _core
 from drowse.errors import is_out_of_memory_error, ManifoldSpecError
 from drowse.fit import capture
@@ -215,7 +213,6 @@ class StoreRows:
             yield np32(rows[start:min(start + self.row_chunk, total)])
 
 
-@_shadow.mirror("node_stats.covariances", lambda: __import__("drowse._shadow.fitold", fromlist=["x"]).compute_store_reduced_covariances, _shadow.cmp_covs)
 def compute_store_reduced_covariances(
     store: ActivationRowStore,
     layer_subs: "dict[int, LayerSubspace]",

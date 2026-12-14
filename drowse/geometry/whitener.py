@@ -55,12 +55,10 @@ covering every layer they touch (:meth:`LayerWhitener.covers_all`) and raise
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping
+from typing import Iterable, Mapping
 
 import numpy as np
 import torch
-
-from drowse import _shadow
 
 from drowse import _core
 from drowse.errors import WhitenerError
@@ -109,7 +107,6 @@ class LayerWhitener:
     # ---- construction --------------------------------------------------
 
     @classmethod
-    @_shadow.mirror("whitener.fit", lambda: _shadow_old_whitener(), _shadow.cmp_whitener)
     def from_neutral_activations(
         cls,
         neutral_activations: Mapping[int, torch.Tensor],
@@ -404,8 +401,3 @@ __all__ = [
     "LayerWhitener",
 ]
 
-
-def _shadow_old_whitener() -> Any:
-    from drowse._shadow.whitener import LayerWhitener as Old
-
-    return lambda _cls, *args, **kwargs: Old.from_neutral_activations(*args, **kwargs)

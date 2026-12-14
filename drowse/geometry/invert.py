@@ -11,8 +11,6 @@ from __future__ import annotations
 
 import torch
 
-from drowse import _shadow
-
 from drowse import _core
 from drowse.geometry.coreconv import np32, subspace_to_core, t32
 from drowse.geometry.domains import ManifoldDomain
@@ -246,7 +244,6 @@ def _foot_solve(
     return pos, dist
 
 
-@_shadow.mirror("invert.neutral_origin", lambda: __import__("drowse._shadow.invert", fromlist=["x"]).neutral_origin, _shadow.cmp_values)
 def neutral_origin(
     subspace: LayerSubspace,
     domain: ManifoldDomain,

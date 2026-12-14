@@ -37,8 +37,6 @@ from typing import TYPE_CHECKING, Any, Sequence, cast
 
 import torch
 
-from drowse import _shadow
-
 from drowse import _core
 from drowse.geometry.coreconv import np32, subspace_from_core, subspace_to_core, t32
 from drowse.geometry.rbf import RbfFit, RbfFitPlan, eval_rbf
@@ -476,7 +474,6 @@ def dual_read(basis: torch.Tensor, read: torch.Tensor) -> torch.Tensor:
     return torch.linalg.solve(gram, read).contiguous()
 
 
-@_shadow.mirror("subspace.pca_basis", lambda: __import__("drowse._shadow.subspace", fromlist=["x"]).pca_basis, _shadow.cmp_frame)
 def pca_basis(
     X: torch.Tensor,
     *,
@@ -555,7 +552,6 @@ def _frame_args(
     }
 
 
-@_shadow.mirror("subspace.fit_affine", lambda: __import__("drowse._shadow.subspace", fromlist=["x"]).fit_affine_subspace, _shadow.cmp_layer_fit)
 def fit_affine_subspace(
     centroids: torch.Tensor,
     *,
@@ -597,7 +593,6 @@ def fit_affine_subspace(
     )
 
 
-@_shadow.mirror("subspace.share", lambda: __import__("drowse._shadow.subspace", fromlist=["x"]).subspace_share, _shadow.cmp_scalar)
 def subspace_share(
     mu_coords: torch.Tensor,
     basis: torch.Tensor,
@@ -620,7 +615,6 @@ def subspace_share(
     return float(_core.subspace_share(np32(coords), np32(basis), whitener.core, layer))
 
 
-@_shadow.mirror("subspace.fit_curved", lambda: __import__("drowse._shadow.subspace", fromlist=["x"]).fit_curved_subspace, _shadow.cmp_layer_fit)
 def fit_curved_subspace(
     centroids: torch.Tensor,
     layout: "RbfFitPlan | torch.Tensor",

@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Any, Callable, Protocol
 import numpy as np
 import torch
 
-from drowse import _core, _shadow
+from drowse import _core
 from drowse.events import EventBus, ManifoldExtracted
 from drowse.fit import capture as _capture
 from drowse.fit.capture_cache import CaptureCache
@@ -477,15 +477,12 @@ class _SigmaRows:
         inputs: "FitInputs",
         captured: "_Captured",
         progress: Callable[[str], None],
-        *,
-        shadow: Any = None,
     ) -> None:
         self._pipeline = pipeline
         self._inputs = inputs
         self._captured = captured
         self._progress = progress
         self._source: Any = None
-        self._shadow = shadow
 
     def prepare(self, layers: list[int]) -> None:
         from drowse.fit.node_stats import StoreRows
@@ -503,8 +500,6 @@ class _SigmaRows:
         return self._source.stream(layer)
 
     def finish(self) -> None:
-        if self._shadow is not None and self._source is not None:
-            self._shadow.on_rows(self._source.store)
         self._source = None
         self._captured.close()
 
@@ -1077,21 +1072,13 @@ class ManifoldExtractionPipeline:
         # releases them before the row pass; no alias stays here.
         stacks = captured.take_stacks()
         core_stacks: dict[int, Any] = {}
-        shadow_stacks: dict[int, torch.Tensor] = {}
         for idx in fit_layers:
             stack = stacks.pop(idx)
             if backend is not None:
                 stack = _sae_reconstruct(backend, idx, stack, handle.device)
             core_stacks[idx] = np32(stack.reshape(n_nodes, -1))
-            if _shadow.ENABLED:
-                shadow_stacks[idx] = stack.reshape(n_nodes, -1).float().clone()
             del stack
         stacks.clear()
-        shadow = _shadow.pipeline(
-            mf, shadow_stacks, fit_layers, handle, dls=dls, node_count=n_nodes,
-            sae=backend is not None, monopolar=monopolar,
-        ) if _shadow.ENABLED else None
-        shadow_stacks.clear()
         request: dict[str, Any] = {
             **plan.knobs,
             "name": mf.name,
@@ -1107,20 +1094,13 @@ class ManifoldExtractionPipeline:
         }
         del core_stacks
         rows = (
-            _SigmaRows(self, inputs, captured, progress, shadow=shadow)
+            _SigmaRows(self, inputs, captured, progress)
             if backend is None and not monopolar else None
         )
-        try:
-            out = _core.fit_geometry(
-                request, handle.whitener.core, rows=rows, progress=progress,
-            )
-        except Exception as error:
-            if shadow is not None:
-                shadow.failed(error)
-            raise
+        out = _core.fit_geometry(
+            request, handle.whitener.core, rows=rows, progress=progress,
+        )
         manifold = manifold_from_core(out["manifold"])
-        if shadow is not None:
-            shadow.after(manifold, out)
 
         if monopolar:
             metadata = inputs.base_metadata(

@@ -16,8 +16,6 @@ from typing import Iterable, Mapping
 
 import torch
 
-from drowse import _shadow
-
 from drowse import _core
 from drowse.errors import DrowseError
 from drowse.geometry.coreconv import np32, np32_map, t32
@@ -104,7 +102,6 @@ class AlignmentError(ValueError, DrowseError):
         return (422, str(self) or self.__class__.__name__)
 
 
-@_shadow.mirror("procrustes.fit", lambda: __import__("drowse._shadow.procrustes", fromlist=["x"]).fit_alignment, _shadow.cmp_alignment)
 def fit_alignment(
     src_acts: dict[int, torch.Tensor],
     tgt_acts: dict[int, torch.Tensor],
@@ -150,7 +147,6 @@ def fit_alignment(
     }
 
 
-@_shadow.mirror("procrustes.quality", lambda: __import__("drowse._shadow.procrustes", fromlist=["x"]).alignment_quality, _shadow.cmp_quality)
 def alignment_quality(
     M: AlignmentMap,
     src_acts: dict[int, torch.Tensor],

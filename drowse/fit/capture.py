@@ -19,8 +19,6 @@ from typing import Any, Protocol
 
 import torch
 
-from drowse import _shadow
-
 from drowse import _core
 from drowse.geometry.coreconv import np32
 from drowse.model.chat import takes_enable_thinking
@@ -650,7 +648,6 @@ def compute_neutral_activations(
     }
 
 
-@_shadow.mirror("dls", lambda: __import__("drowse._shadow.fitold", fromlist=["x"]).compute_dls_axes, _shadow.cmp_exact)
 def compute_dls_axes(
     node_centroids: dict[int, torch.Tensor],
     bases: dict[int, torch.Tensor],

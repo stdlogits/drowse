@@ -18,8 +18,6 @@ from typing import Any
 
 import torch
 
-from drowse import _shadow
-
 from drowse import _core
 from drowse.errors import WhitenerError
 from drowse.geometry.coreconv import manifold_from_core, np32, t32
@@ -33,7 +31,6 @@ __all__ = [
 ]
 
 
-@_shadow.mirror("fold.fold", lambda: __import__("drowse._shadow.fold", fromlist=["x"]).fold_directions_to_subspace, _shadow.cmp_manifold)
 def fold_directions_to_subspace(
     name: str,
     directions: dict[int, torch.Tensor],
@@ -150,7 +147,6 @@ def folded_directions(manifold: Manifold) -> dict[int, torch.Tensor]:
     return out
 
 
-@_shadow.mirror("fold.project_profile", lambda: __import__("drowse._shadow.fold", fromlist=["x"]).project_profile, _shadow.cmp_profile)
 def project_profile(
     base: dict[int, torch.Tensor],
     onto: dict[int, torch.Tensor],
