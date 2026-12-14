@@ -17,6 +17,7 @@ import torch
 from drowse.geometry.domains import BoxDomain
 from drowse.geometry.invert import invert_parameterization, invert_stacked
 from drowse.geometry.manifold import Manifold
+from drowse.geometry.rbf import eval_rbf
 from drowse.geometry.subspace import LayerSubspace, StackedRbf
 from drowse.readout.monitor import Monitor, _mean_coordinate_space, _mean_domain_coordinates
 from tests.support.curved import DIM, curved_stack_manifold as _curved
@@ -166,9 +167,19 @@ def test_invert_stacked_matches_invert_parameterization() -> None:
                     sub, m.domain, query[i:i + 1], m.node_coords,
                     warm_start=None if warm is None else warm[i:i + 1],
                 )
-                gap = (pos[i] - p_ref.reshape(-1) + 3.0) % 6.0 - 3.0
-                assert float(gap.abs().max()) < 1e-4
                 assert float(dist[i]) == pytest.approx(float(d_ref), abs=1e-5)
+                # The stacked foot is a foot of this layer's own surface, as near
+                # the query as the per-layer one.
+                emb = (m.domain.embed(pos[i:i + 1]) - sub.coord_offset) / sub.coord_scale
+                reached = eval_rbf(*sub.rbf_params(), emb) - query[i:i + 1]
+                assert float(torch.linalg.vector_norm(reached)) == pytest.approx(float(d_ref), abs=1e-5)
+                # Where the distance is nearly flat along the surface, the solve's
+                # fixed iterations stop short of a sharp foot, and the batched and
+                # per-layer fp32 kernels (bitwise equal on Accelerate, not on x86
+                # BLAS) end it at nearby points of that valley: 1.5e-4 apart, at
+                # equal distance, on Linux. The same restart's basin is what holds.
+                gap = (pos[i] - p_ref.reshape(-1) + 3.0) % 6.0 - 3.0
+                assert float(gap.abs().max()) < 1e-3
 
 
 def test_a_surface_stack_holds_one_rank() -> None:
