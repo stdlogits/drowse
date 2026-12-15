@@ -337,6 +337,9 @@ class Program:
         self, layer: int, point: str, x: _Arr, frame: Sequence[bool],
         sink_column: int | None = None,
     ) -> _F64: ...
+    def pack_curved(
+        self, layer: int, index: int = 0,
+    ) -> tuple[str, str, _F32, int]: ...
 
 def trigger_fires(
     trigger: _Trigger, prefill: bool = False, thinking: bool = False, gen_step: int = 0,

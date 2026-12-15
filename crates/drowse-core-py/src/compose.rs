@@ -553,6 +553,37 @@ impl PyProgram {
         )?;
         out_mat(py, &rows)
     }
+
+    /// Pack the `index`-th residual write at `layer` (must be curved) into its
+    /// melatonin WGSL kernel `(source, entry_point, params, state_len)`.
+    #[pyo3(signature = (layer, index=0))]
+    fn pack_curved<'py>(
+        &self,
+        py: Python<'py>,
+        layer: u32,
+        index: usize,
+    ) -> PyResult<(&'static str, &'static str, Bound<'py, PyArray1<f32>>, usize)> {
+        let write = self
+            .inner
+            .layers
+            .get(&layer)
+            .and_then(|ops| ops.residual.get(index))
+            .ok_or_else(|| {
+                PyValueError::new_err(format!("no residual write {index} at layer {layer}"))
+            })?;
+        let ResidualWrite::Curved(curved) = write else {
+            return Err(PyValueError::new_err(format!(
+                "residual write {index} at layer {layer} is not curved"
+            )));
+        };
+        let packed = core(py, drowse_core::curved_wgsl::pack_curved(curved))?;
+        Ok((
+            packed.source,
+            packed.entry_point,
+            PyArray1::from_vec(py, packed.params),
+            packed.state_len,
+        ))
+    }
 }
 
 // -------------------------------------------------------------- functions ---
