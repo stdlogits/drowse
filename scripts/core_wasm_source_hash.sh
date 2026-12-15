@@ -13,7 +13,7 @@ cd "$ROOT"
   printf '%s\n' Cargo.toml Cargo.lock rust-toolchain.toml \
     scripts/build_core_wasm.sh scripts/core_wasm_source_hash.sh \
     crates/drowse-core/Cargo.toml crates/drowse-core-wasm/Cargo.toml
-  find crates/drowse-core/src crates/drowse-core-wasm/src -type f
+  find crates/drowse-core/src crates/drowse-core/wgsl crates/drowse-core-wasm/src -type f
 } | LC_ALL=C sort | while IFS= read -r file; do
   printf '%s\0' "$file"
   cat "$file"
