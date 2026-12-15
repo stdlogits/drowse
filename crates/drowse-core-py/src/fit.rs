@@ -1632,6 +1632,7 @@ fn fit_geometry<'py>(
         "authored" => FitMode::Authored {
             domain: domain_of(&item("domain")?)?,
             node_coords: mat_of(&item("node_coords")?)?,
+            max_subspace_dim: opt("max_subspace_dim")?.map(|v| v.extract()).transpose()?,
         },
         "auto" => FitMode::Auto(topology_request(
             max_dim,

@@ -53,7 +53,13 @@ use crate::pyfmt::str_repr;
 #[derive(Clone, Debug)]
 pub enum FitMode {
     /// The spec's own domain and coordinates; exact interpolation.
-    Authored { domain: Domain, node_coords: Matrix },
+    Authored {
+        domain: Domain,
+        node_coords: Matrix,
+        /// The PCA width cap (`max_subspace_dim`; `None` is 64): a host
+        /// whose runtime steers at a bounded rank fits within it.
+        max_subspace_dim: Option<usize>,
+    },
     /// Coordinates derived from the consensus Gram.
     Discover {
         method: DiscoverMethod,
@@ -256,6 +262,7 @@ fn resolve(request: &mut FitRequest<'_>, geometry: &WhitenedGeometry) -> crate::
         FitMode::Authored {
             domain,
             node_coords,
+            max_subspace_dim,
         } => {
             let mut params = Matrix::zeros(node_coords.rows, domain.embed_dim());
             for row in 0..node_coords.rows {
@@ -269,7 +276,7 @@ fn resolve(request: &mut FitRequest<'_>, geometry: &WhitenedGeometry) -> crate::
                 node_params: params,
                 effective_fit_mode: "authored".into(),
                 curved_smoothing: None,
-                max_subspace_dim: None,
+                max_subspace_dim: *max_subspace_dim,
                 rbf_plan: None,
                 fisher_bases: BTreeMap::new(),
                 topology: None,

@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use drowse_core::fit::domain::Domain;
 use drowse_core::fit::kernel::fit_mahalanobis_whitener;
 use drowse_core::fit::pipeline::{
     FitMode, FitRequest, FitResult, MemoryRows, SigmaRows, covariance_accumulator, fit_geometry,
@@ -318,4 +319,39 @@ fn streamed_covariances_give_the_sigma_field_the_rows_path_gives() {
 
 fn assert_same(left: &FitResult, right: &FitResult) {
     assert_eq!(format!("{left:?}"), format!("{right:?}"));
+}
+
+/// A host whose runtime steers at a bounded rank caps an authored fit's
+/// subspace, as it caps a curved discover fit's; without a cap the frame
+/// keeps every between-node direction.
+#[test]
+fn an_authored_fit_takes_the_subspace_rank_cap() {
+    let fixture = fixture();
+    let whitener = fitted_whitener(&fixture);
+    let means: BTreeMap<usize, Vec<f64>> = LAYERS
+        .iter()
+        .map(|layer| (*layer, fixture.mean.iter().map(|v| f64::from(*v)).collect()))
+        .collect();
+    let angles: Vec<f64> = (0..K)
+        .map(|k| 2.0 * std::f64::consts::PI * k as f64 / K as f64)
+        .collect();
+    let ranks = |max_subspace_dim: Option<usize>| -> Vec<usize> {
+        let mut progress = |_: &str| {};
+        let mut fit = request(&fixture, &whitener, &means, None, &mut progress);
+        fit.mode = FitMode::Authored {
+            domain: Domain::torus(1),
+            node_coords: Matrix::new(K, 1, angles.clone()).unwrap(),
+            max_subspace_dim,
+        };
+        let result = fit_geometry(fit).unwrap();
+        assert_eq!(result.effective_fit_mode, "authored");
+        result
+            .manifold
+            .layers
+            .values()
+            .map(|sub| sub.rank())
+            .collect()
+    };
+    assert_eq!(ranks(Some(3)), vec![3; LAYERS.len()]);
+    assert!(ranks(None).iter().all(|rank| *rank > 3));
 }

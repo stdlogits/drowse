@@ -447,6 +447,7 @@ fn mode_of(spec: &GeometrySpec, request: &JsValue) -> JsResult<FitMode> {
             FitMode::Authored {
                 domain: core(validate_domain_spec(&spec_of(&domain)?))?,
                 node_coords: core(Matrix::new(coords.len(), width, coords.concat()))?,
+                max_subspace_dim: spec.max_subspace_dim,
             }
         }
         "auto" => FitMode::Auto(TopologyRequest {

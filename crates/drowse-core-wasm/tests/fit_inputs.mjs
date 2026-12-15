@@ -147,3 +147,19 @@ test("a σ-field missing a layer's covariances throws and stays pending", () => 
   assert.throws(() => staged.fitSigmaField(new Map([[first, new Float64Array(0)]])));
   assert.deepEqual([...staged.sigmaLayers()], layers);
 });
+
+test("an authored fit takes the subspace rank cap", () => {
+  const authored = (cap) => core.fitGeometry({
+    name: "ring",
+    mode: "authored",
+    node_labels: request.node_labels,
+    domain: { type: "box", axes: [{ name: "theta", periodic: true, period: 2 * Math.PI, lo: 0, hi: 1 }] },
+    node_coords: Array.from({ length: K }, (_, k) => [(2 * Math.PI * k) / K]),
+    ...(cap === null ? {} : { max_subspace_dim: cap }),
+  }, circleInputs(false), rowWhitener());
+  const capped = authored(3);
+  assert.equal(capped.provenance.effective_fit_mode, "authored");
+  for (const layer of capped.layers()) assert.equal(capped.layer(layer).rank, 3);
+  const uncapped = authored(null);
+  for (const layer of uncapped.layers()) assert.ok(uncapped.layer(layer).rank > 3);
+});
