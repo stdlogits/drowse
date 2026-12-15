@@ -251,6 +251,12 @@ export class FitInputs {
 if (Symbol.dispose) FitInputs.prototype[Symbol.dispose] = FitInputs.prototype.free;
 
 export class GroupedReducedCovarianceAccumulator {
+    static __wrap(ptr) {
+        const obj = Object.create(GroupedReducedCovarianceAccumulator.prototype);
+        obj.__wbg_ptr = ptr;
+        GroupedReducedCovarianceAccumulatorFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
     __destroy_into_raw() {
         const ptr = this.__wbg_ptr;
         this.__wbg_ptr = 0;
@@ -526,7 +532,8 @@ export class MahalanobisWhitener {
 if (Symbol.dispose) MahalanobisWhitener.prototype[Symbol.dispose] = MahalanobisWhitener.prototype.free;
 
 /**
- * A fitted manifold, held in wasm memory.
+ * A fitted manifold, held in wasm memory, with the σ-field stage a curved
+ * fit leaves pending when `fitGeometry` had no rows.
  */
 export class Manifold {
     static __wrap(ptr) {
@@ -553,6 +560,26 @@ export class Manifold {
         return ret >>> 0;
     }
     /**
+     * The accumulator of one fitted layer's per-node reduced covariances,
+     * for its rows grouped node by node (`nodeSizes`, in node order): append
+     * the layer's rows in order (`append(rows, startRow, count)`), then pass
+     * its `finalize()` to `fitSigmaField`. The rows path in drowse-core
+     * builds the same one.
+     * @param {number} layer
+     * @param {Uint32Array | number[]} node_sizes
+     * @returns {GroupedReducedCovarianceAccumulator}
+     */
+    covarianceAccumulator(layer, node_sizes) {
+        const val2 = +layer;
+        const ptr0 = passArray32ToWasm0(node_sizes, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.manifold_covarianceAccumulator(this.__wbg_ptr, val2, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return GroupedReducedCovarianceAccumulator.__wrap(ret[0]);
+    }
+    /**
      * The domain spec, as `manifold.json` stores it.
      * @returns {object}
      */
@@ -573,6 +600,17 @@ export class Manifold {
             return getStringFromWasm0(ret[0], ret[1]);
         } finally {
             wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * The σ-field stage from every pending layer's finalized covariances
+     * (`Map<layer, Float64Array>`, `nodes × R × R`). Runs once.
+     * @param {Map<number, Float64Array>} covariances
+     */
+    fitSigmaField(covariances) {
+        const ret = wasm.manifold_fitSigmaField(this.__wbg_ptr, covariances);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
         }
     }
     /**
@@ -651,7 +689,10 @@ export class Manifold {
      */
     get provenance() {
         const ret = wasm.manifold_provenance(this.__wbg_ptr);
-        return ret;
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
     }
     /**
      * The layer's Mahalanobis share of node variance.
@@ -661,6 +702,18 @@ export class Manifold {
     share(layer) {
         const ret = wasm.manifold_share(this.__wbg_ptr, layer);
         return ret[0] === 0 ? undefined : ret[1];
+    }
+    /**
+     * The layers whose σ-field is pending, ascending: a curved fit run
+     * without rows. Empty once [`fitSigmaField`](Self::fit_sigma_field)
+     * has run, and for flat and monopolar fits.
+     * @returns {Uint32Array}
+     */
+    sigmaLayers() {
+        const ret = wasm.manifold_sigmaLayers(this.__wbg_ptr);
+        var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
     }
 }
 if (Symbol.dispose) Manifold.prototype[Symbol.dispose] = Manifold.prototype.free;
@@ -1951,6 +2004,70 @@ export class Whitener {
 if (Symbol.dispose) Whitener.prototype[Symbol.dispose] = Whitener.prototype.free;
 
 /**
+ * Low-rank factors gathered layer by layer, then built into a
+ * [`JsWhitener`]: the form a hosted core pack stores, `Σ = Σᵢ λᵢ·bᵢbᵢᵀ +
+ * ridge·I` (drowse-core's `Whitener::from_low_rank`).
+ */
+export class WhitenerFactors {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        WhitenerFactorsFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_whitenerfactors_free(ptr, 0);
+    }
+    /**
+     * One layer's neutral mean (`D`), basis (`R × D`, row-major), its `R`
+     * eigenvalues and the ridge.
+     * @param {number} layer
+     * @param {Float32Array | number[]} mean
+     * @param {Float64Array | number[]} basis
+     * @param {Float64Array | number[]} eigenvalues
+     * @param {number} ridge
+     */
+    addLayer(layer, mean, basis, eigenvalues, ridge) {
+        const val4 = +layer;
+        const val5 = +ridge;
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passArrayF32ToWasm0(mean, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArrayF64ToWasm0(basis, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArrayF64ToWasm0(eigenvalues, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 8, 8); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 8, 8); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 4, 4); }
+            throw e;
+        }
+        wasm.whitenerfactors_addLayer(this.__wbg_ptr, val4, ptr0, len0, ptr1, len1, ptr2, len2, val5);
+    }
+    /**
+     * The whitener; throws `WhitenerError` on a malformed layer.
+     * @returns {Whitener}
+     */
+    finish() {
+        const ret = wasm.whitenerfactors_finish(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return Whitener.__wrap(ret[0]);
+    }
+    constructor() {
+        const ret = wasm.whitenerfactors_new();
+        this.__wbg_ptr = ret;
+        WhitenerFactorsFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+}
+if (Symbol.dispose) WhitenerFactors.prototype[Symbol.dispose] = WhitenerFactors.prototype.free;
+
+/**
  * Neutral activations gathered layer by layer, then fitted into a [`JsWhitener`].
  */
 export class WhitenerFit {
@@ -3136,6 +3253,10 @@ function __wbg_get_imports() {
             const ret = arg0.done;
             return ret;
         },
+        __wbg_entries_54196278ac45dd71: function(arg0) {
+            const ret = arg0.entries();
+            return ret;
+        },
         __wbg_entries_7bb1459bd9b5c2b9: function(arg0) {
             const ret = Object.entries(arg0);
             return ret;
@@ -3168,6 +3289,16 @@ function __wbg_get_imports() {
             let result;
             try {
                 result = arg0 instanceof ArrayBuffer;
+            } catch (_) {
+                result = false;
+            }
+            const ret = result;
+            return ret;
+        },
+        __wbg_instanceof_Float64Array_4acace5b49aaf791: function(arg0) {
+            let result;
+            try {
+                result = arg0 instanceof Float64Array;
             } catch (_) {
                 result = false;
             }
@@ -3207,6 +3338,10 @@ function __wbg_get_imports() {
             return ret;
         },
         __wbg_length_186163212ffe79c3: function(arg0) {
+            const ret = arg0.length;
+            return ret;
+        },
+        __wbg_length_5a8bb8abe1e54e15: function(arg0) {
             const ret = arg0.length;
             return ret;
         },
@@ -3252,6 +3387,9 @@ function __wbg_get_imports() {
         }, arguments); },
         __wbg_prototypesetcall_13162965d1fe7aa3: function(arg0, arg1, arg2) {
             Uint8Array.prototype.set.call(getArrayU8FromWasm0(arg0, arg1), arg2);
+        },
+        __wbg_prototypesetcall_a366c038a3918afa: function(arg0, arg1, arg2) {
+            Float64Array.prototype.set.call(getArrayF64FromWasm0(arg0, arg1), arg2);
         },
         __wbg_push_c9f4893fc209f768: function(arg0, arg1) {
             const ret = arg0.push(arg1);
@@ -3367,6 +3505,9 @@ const TopologySelectionFinalization = (typeof FinalizationRegistry === 'undefine
 const WhitenerFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_whitener_free(ptr, 1));
+const WhitenerFactorsFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_whitenerfactors_free(ptr, 1));
 const WhitenerFitFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_whitenerfit_free(ptr, 1));

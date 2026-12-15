@@ -11,8 +11,15 @@
 //!    consensus Gram) or chosen by [`select_topology`] (`auto`);
 //! 3. per layer, a flat neutral-anchored subspace pruned by DLS, or a
 //!    curved RBF surface over the shared layout, with its budget share;
-//! 4. for a curved raw fit, the σ-field from the retained rows, and every
-//!    curved layer's neutral origin.
+//! 4. every curved layer's neutral origin, and for a curved raw fit the
+//!    σ-field from the retained rows.
+//!
+//! The σ-field is its own stage ([`fit_sigma`]) over per-node reduced
+//! covariances, which [`fit_geometry`] computes from a [`SigmaRows`] source.
+//! A host that streams its rows itself (the browser, from its activation
+//! spool) runs the geometry without rows, accumulates each layer's
+//! covariances with [`covariance_accumulator`], and calls [`fit_sigma`]: the
+//! same accumulator and the same stage as the rows path.
 //!
 //! A one-node `pca` fit is the monopolar fold: the concept's displacement
 //! from neutral, folded into a one-node ray.
@@ -23,8 +30,10 @@ use super::dls::compute_dls_axes;
 use super::domain::Domain;
 use super::fold::fold_directions_to_subspace;
 use super::invert::neutral_origin;
+use super::kernel::GroupedReducedCovarianceAccumulator;
 use super::kernel::{TopologyCandidate, TopologyDiagnostics};
 use super::manifold::Manifold;
+use super::subspace::Subspace;
 use super::subspace::{
     DEFAULT_N_COMPONENTS, FrameRequest, Matrix, Metric, RbfInfo, RbfPlan, Smoothing, Whitened,
     fit_affine_subspace, fit_curved_subspace, spec_error, subspace_share,
@@ -32,7 +41,10 @@ use super::subspace::{
 use super::topology::{
     DiscoverMethod, TopologyRequest, discover_coords, neutral_layout_coord, select_topology,
 };
-use super::tube::{RowSource, SigmaInfo, fit_sigma_field, reduced_covariances};
+use super::tube::{
+    RowSource, SigmaInfo, covariance_accumulator as tube_accumulator, fit_sigma_field,
+    reduced_covariances,
+};
 use super::whitener::Whitener;
 use crate::error::{CoreError, ErrorKind};
 use crate::pyfmt::str_repr;
@@ -105,6 +117,64 @@ pub struct FitResult {
     pub diagnostics: Option<TopologyDiagnostics>,
     /// Discover fits: the knobs actually used (`k_nn`, `bandwidth`).
     pub spectral_knobs: Option<(usize, f64)>,
+}
+
+/// The σ-field stage a curved fit leaves pending when the geometry runs
+/// without rows ([`fit_geometry_staged`]): the fitted layers, the layout's
+/// RBF plan and the surface smoothing, which the `log σ` surface reuses.
+#[derive(Clone, Debug)]
+pub struct SigmaStage {
+    layers: Vec<usize>,
+    plan: RbfPlan,
+    smoothing: Smoothing,
+}
+
+impl SigmaStage {
+    /// The layers whose σ-field is pending, ascending.
+    pub fn layers(&self) -> &[usize] {
+        &self.layers
+    }
+}
+
+/// The floor on per-node off-surface variance, as a fraction of its median.
+const SIGMA_FLOOR_FRACTION: f64 = 1e-3;
+
+/// The streaming accumulator of one fitted layer's per-node reduced
+/// covariances `(x − mean)·readᵀ`, for rows grouped node by node
+/// (`node_sizes`, in node order). [`fit_geometry`]'s rows path builds the
+/// same one per layer.
+pub fn covariance_accumulator(
+    result: &FitResult,
+    layer: usize,
+    node_sizes: &[usize],
+) -> crate::Result<GroupedReducedCovarianceAccumulator> {
+    let sub: &Subspace =
+        result.manifold.layers.get(&layer).ok_or_else(|| {
+            CoreError::new(ErrorKind::Value, format!("layer {layer} is not fitted"))
+        })?;
+    tube_accumulator(sub, node_sizes)
+}
+
+/// The σ-field stage: fits each curved layer's `log σ` surface from its
+/// per-node reduced covariances (`covariances[layer][node]`, `R × R`) and
+/// records the summary. Every layer of [`SigmaStage::layers`] needs its
+/// covariances.
+pub fn fit_sigma(
+    result: &mut FitResult,
+    stage: SigmaStage,
+    covariances: &BTreeMap<usize, Vec<Matrix>>,
+) -> crate::Result<()> {
+    let manifold = &mut result.manifold;
+    result.sigma_field = fit_sigma_field(
+        &mut manifold.layers,
+        &manifold.domain,
+        &manifold.node_coords,
+        covariances,
+        stage.smoothing,
+        SIGMA_FLOOR_FRACTION,
+        &stage.plan,
+    )?;
+    Ok(())
 }
 
 struct WhitenedGeometry {
@@ -334,7 +404,16 @@ fn layer_mean(means: &BTreeMap<usize, Vec<f64>>, layer: usize) -> crate::Result<
 }
 
 /// Run the geometry stage.
-pub fn fit_geometry(mut request: FitRequest<'_>) -> crate::Result<FitResult> {
+pub fn fit_geometry(request: FitRequest<'_>) -> crate::Result<FitResult> {
+    fit_geometry_staged(request).map(|(result, _)| result)
+}
+
+/// [`fit_geometry`], also returning the σ-field stage a curved fit leaves
+/// pending when `request.rows` is `None` (with rows, the stage has run and
+/// this is `None`).
+pub fn fit_geometry_staged(
+    mut request: FitRequest<'_>,
+) -> crate::Result<(FitResult, Option<SigmaStage>)> {
     if request.stacks.is_empty() {
         return Err(CoreError::new(ErrorKind::Value, "the fit has no layers"));
     }
@@ -354,7 +433,7 @@ pub fn fit_geometry(mut request: FitRequest<'_>) -> crate::Result<FitResult> {
             }
         )
     {
-        return monopolar(request);
+        return monopolar(request).map(|result| (result, None));
     }
     let whitener = request.whitener;
     let means = request.layer_means;
@@ -479,43 +558,30 @@ pub fn fit_geometry(mut request: FitRequest<'_>) -> crate::Result<FitResult> {
     // this point; release them before the row pass.
     drop(geometry);
     request.stacks = BTreeMap::new();
-    let mut sigma_field = BTreeMap::new();
+    // Every curved layer's neutral origin (the foot solve reads the mean
+    // surface only, so it does not wait for the σ-field).
     let mut origins = BTreeMap::new();
-    if let Some(plan) = plan_used {
-        if let Some(rows) = request.rows.take()
-            && !layers.is_empty()
-        {
-            let roster: Vec<usize> = layers.keys().copied().collect();
-            rows.prepare(&roster)?;
-            (request.progress)(&format!(
-                "Fitting within-node σ-field across {} layers ({k} nodes, retained activation rows)...",
-                layers.len()
-            ));
-            let covariances = reduced_covariances(&layers, rows)?;
-            rows.finish();
-            let smoothing = resolved.curved_smoothing.unwrap_or(Smoothing::Auto);
-            sigma_field = fit_sigma_field(
-                &mut layers,
-                &resolved.domain,
-                &node_coords,
-                &covariances,
-                smoothing,
-                1e-3,
-                &plan,
-            )?;
+    let sigma_stage = match plan_used {
+        Some(plan) => {
+            for (layer, sub) in &layers {
+                origins.insert(
+                    *layer,
+                    neutral_origin(
+                        sub,
+                        &resolved.domain,
+                        layer_mean(means, *layer)?,
+                        &node_coords,
+                    )?,
+                );
+            }
+            (!layers.is_empty()).then(|| SigmaStage {
+                layers: layers.keys().copied().collect(),
+                plan,
+                smoothing: resolved.curved_smoothing.unwrap_or(Smoothing::Auto),
+            })
         }
-        for (layer, sub) in &layers {
-            origins.insert(
-                *layer,
-                neutral_origin(
-                    sub,
-                    &resolved.domain,
-                    layer_mean(means, *layer)?,
-                    &node_coords,
-                )?,
-            );
-        }
-    }
+        None => None,
+    };
     let manifold = Manifold {
         name: request.name,
         domain: resolved.domain,
@@ -528,16 +594,31 @@ pub fn fit_geometry(mut request: FitRequest<'_>) -> crate::Result<FitResult> {
         shares,
         origins,
     };
-    Ok(FitResult {
+    let mut result = FitResult {
         manifold,
         effective_fit_mode: resolved.effective_fit_mode,
         node_spread,
         rbf_smoothing,
-        sigma_field,
+        sigma_field: BTreeMap::new(),
         topology: resolved.topology,
         diagnostics: resolved.diagnostics,
         spectral_knobs: resolved.spectral_knobs,
-    })
+    };
+    let Some(stage) = sigma_stage else {
+        return Ok((result, None));
+    };
+    let Some(rows) = request.rows.take() else {
+        return Ok((result, Some(stage)));
+    };
+    rows.prepare(stage.layers())?;
+    (request.progress)(&format!(
+        "Fitting within-node σ-field across {} layers ({k} nodes, retained activation rows)...",
+        stage.layers().len()
+    ));
+    let covariances = reduced_covariances(&result.manifold.layers, rows)?;
+    rows.finish();
+    fit_sigma(&mut result, stage, &covariances)?;
+    Ok((result, None))
 }
 
 fn monopolar(request: FitRequest<'_>) -> crate::Result<FitResult> {

@@ -1,6 +1,13 @@
 //! The fit surface `drowse._core` gives Python, for the browser: a
-//! [`JsWhitener`] fitted from neutral activations, the geometry stage as
+//! [`JsWhitener`] fitted from neutral activations or built from a hosted
+//! pack's low-rank factors (`WhitenerFactors`), the geometry stage as
 //! `fitGeometry`, and the fitted [`JsManifold`] as a handle.
+//!
+//! The σ-field takes rows either way the core does: `FitInputs.setRows`
+//! hands them over whole, or, without rows, a curved manifold leaves its
+//! σ-field pending (`sigmaLayers`) and the host streams each layer's rows
+//! through `covarianceAccumulator` into `fitSigmaField`, the same accumulator
+//! and stage the rows path runs.
 //!
 //! Arrays cross as typed arrays, one copy in per artifact: activations,
 //! centroids and σ rows go in as `Float32Array`, metric operations take and
@@ -16,16 +23,20 @@ use drowse_core::fit::domain::{SpecValue, validate_domain_spec};
 use drowse_core::fit::fixtures::fixture_hash;
 use drowse_core::fit::kernel::{TopologyCandidate, TopologyDiagnostics};
 use drowse_core::fit::manifold::Manifold;
-use drowse_core::fit::pipeline::{self, FitMode, FitRequest, FitResult, MemoryRows, SigmaRows};
+use drowse_core::fit::pipeline::{
+    self, FitMode, FitRequest, FitResult, MemoryRows, SigmaRows, SigmaStage,
+};
 use drowse_core::fit::subspace::{Matrix, Smoothing, Subspace};
 use drowse_core::fit::topology::{DiscoverMethod, TopologyRequest};
-use drowse_core::fit::whitener::Whitener;
+use drowse_core::fit::tube::covariances_of;
+use drowse_core::fit::whitener::{LowRankLayer, Whitener};
 use drowse_core::{CoreError, ErrorKind};
-use js_sys::{Array, Float32Array, Function, Object, Reflect};
+use js_sys::{Array, Float32Array, Float64Array, Function, Map, Object, Reflect};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
+use crate::kernel::GroupedReducedCovarianceAccumulator;
 use crate::{JsResult, core, from_js, to_js, type_error};
 
 #[wasm_bindgen(typescript_custom_section)]
@@ -112,6 +123,73 @@ impl JsWhitenerFit {
             &means,
             ridge_scale.unwrap_or(1.0),
         ))?))
+    }
+}
+
+/// Low-rank factors gathered layer by layer, then built into a
+/// [`JsWhitener`]: the form a hosted core pack stores, `Σ = Σᵢ λᵢ·bᵢbᵢᵀ +
+/// ridge·I` (drowse-core's `Whitener::from_low_rank`).
+#[wasm_bindgen(js_name = WhitenerFactors)]
+#[derive(Default)]
+pub struct JsWhitenerFactors {
+    layers: BTreeMap<usize, OwnedFactors>,
+}
+
+/// One layer's factors as `addLayer` took them.
+struct OwnedFactors {
+    mean: Vec<f32>,
+    basis: Vec<f64>,
+    eigenvalues: Vec<f64>,
+    ridge: f64,
+}
+
+#[wasm_bindgen(js_class = WhitenerFactors)]
+impl JsWhitenerFactors {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// One layer's neutral mean (`D`), basis (`R × D`, row-major), its `R`
+    /// eigenvalues and the ridge.
+    #[wasm_bindgen(js_name = addLayer)]
+    pub fn add_layer(
+        &mut self,
+        layer: u32,
+        mean: Vec<f32>,
+        basis: Vec<f64>,
+        eigenvalues: Vec<f64>,
+        ridge: f64,
+    ) {
+        self.layers.insert(
+            layer_index(layer),
+            OwnedFactors {
+                mean,
+                basis,
+                eigenvalues,
+                ridge,
+            },
+        );
+    }
+
+    /// The whitener; throws `WhitenerError` on a malformed layer.
+    pub fn finish(&self) -> JsResult<JsWhitener> {
+        let layers = self
+            .layers
+            .iter()
+            .map(|(layer, factors)| {
+                (
+                    *layer,
+                    LowRankLayer {
+                        mean: &factors.mean,
+                        basis: &factors.basis,
+                        eigenvalues: &factors.eigenvalues,
+                        ridge: factors.ridge,
+                    },
+                )
+            })
+            .collect();
+        Ok(JsWhitener(core(Whitener::from_low_rank(&layers))?))
     }
 }
 
@@ -425,7 +503,7 @@ pub fn fit_geometry(
             let _ = callback.call1(&JsValue::NULL, &JsValue::from_str(message));
         }
     };
-    let fit = core(pipeline::fit_geometry(FitRequest {
+    let (fit, sigma) = core(pipeline::fit_geometry_staged(FitRequest {
         name: spec.name,
         mode,
         stacks,
@@ -439,11 +517,7 @@ pub fn fit_geometry(
         rows: rows.as_mut().map(|r| r as &mut dyn SigmaRows),
         progress: &mut report,
     }))?;
-    let provenance = to_js(&Provenance::of(&fit))?;
-    Ok(JsManifold {
-        manifold: fit.manifold,
-        provenance,
-    })
+    Ok(JsManifold { fit, sigma })
 }
 
 #[derive(Serialize)]
@@ -611,50 +685,57 @@ fn optional(matrix: Option<&Matrix>) -> JsValue {
     matrix.map_or(JsValue::NULL, |m| f32_array(&m.data))
 }
 
-/// A fitted manifold, held in wasm memory.
+/// A fitted manifold, held in wasm memory, with the σ-field stage a curved
+/// fit leaves pending when `fitGeometry` had no rows.
 #[wasm_bindgen(js_name = Manifold)]
 pub struct JsManifold {
-    manifold: Manifold,
-    provenance: JsValue,
+    fit: FitResult,
+    sigma: Option<SigmaStage>,
+}
+
+impl JsManifold {
+    fn manifold(&self) -> &Manifold {
+        &self.fit.manifold
+    }
 }
 
 #[wasm_bindgen(js_class = Manifold)]
 impl JsManifold {
     #[wasm_bindgen(getter)]
     pub fn name(&self) -> String {
-        self.manifold.name.clone()
+        self.manifold().name.clone()
     }
 
     #[wasm_bindgen(getter, js_name = featureSpace)]
     pub fn feature_space(&self) -> String {
-        self.manifold.feature_space.clone()
+        self.manifold().feature_space.clone()
     }
 
     #[wasm_bindgen(getter, js_name = nodeLabels)]
     pub fn node_labels(&self) -> Vec<String> {
-        self.manifold.node_labels.clone()
+        self.manifold().node_labels.clone()
     }
 
     /// The domain spec, as `manifold.json` stores it.
     #[wasm_bindgen(getter, unchecked_return_type = "object")]
     pub fn domain(&self) -> JsValue {
-        spec_out(&self.manifold.domain.to_spec())
+        spec_out(&self.manifold().domain.to_spec())
     }
 
     /// Authoring coordinates, `nodeCount × coordDim`.
     #[wasm_bindgen(js_name = nodeCoords)]
     pub fn node_coords(&self) -> Float32Array {
-        f32_array(&self.manifold.node_coords.data).into()
+        f32_array(&self.manifold().node_coords.data).into()
     }
 
     #[wasm_bindgen(getter, js_name = coordDim)]
     pub fn coord_dim(&self) -> usize {
-        self.manifold.node_coords.cols
+        self.manifold().node_coords.cols
     }
 
     /// The fitted layers, ascending.
     pub fn layers(&self) -> Vec<u32> {
-        self.manifold
+        self.manifold()
             .layers
             .keys()
             .map(|layer| *layer as u32)
@@ -663,12 +744,12 @@ impl JsManifold {
 
     /// The layer's Mahalanobis share of node variance.
     pub fn share(&self, layer: u32) -> Option<f64> {
-        self.manifold.shares.get(&layer_index(layer)).copied()
+        self.manifold().shares.get(&layer_index(layer)).copied()
     }
 
     /// A curved layer's neutral foot in authoring coordinates.
     pub fn origin(&self, layer: u32) -> Option<Vec<f32>> {
-        let origin = self.manifold.origins.get(&layer_index(layer))?;
+        let origin = self.manifold().origins.get(&layer_index(layer))?;
         Some(origin.iter().map(|v| *v as f32).collect())
     }
 
@@ -676,7 +757,7 @@ impl JsManifold {
     #[wasm_bindgen(unchecked_return_type = "ManifoldLayer")]
     pub fn layer(&self, layer: u32) -> JsResult<JsValue> {
         let sub: &Subspace = self
-            .manifold
+            .manifold()
             .layers
             .get(&layer_index(layer))
             .ok_or_else(|| value_error(format!("layer {layer} is not fitted")))?;
@@ -727,8 +808,83 @@ impl JsManifold {
     /// `rbf_smoothing`, `sigma_field`, `topology_winner`,
     /// `topology_candidates`, `diagnostics`, `spectral_knobs`.
     #[wasm_bindgen(getter, unchecked_return_type = "object")]
-    pub fn provenance(&self) -> JsValue {
-        self.provenance.clone()
+    pub fn provenance(&self) -> JsResult<JsValue> {
+        to_js(&Provenance::of(&self.fit))
+    }
+
+    /// The layers whose σ-field is pending, ascending: a curved fit run
+    /// without rows. Empty once [`fitSigmaField`](Self::fit_sigma_field)
+    /// has run, and for flat and monopolar fits.
+    #[wasm_bindgen(js_name = sigmaLayers)]
+    pub fn sigma_layers(&self) -> Vec<u32> {
+        self.sigma.as_ref().map_or_else(Vec::new, |stage| {
+            stage.layers().iter().map(|layer| *layer as u32).collect()
+        })
+    }
+
+    /// The accumulator of one fitted layer's per-node reduced covariances,
+    /// for its rows grouped node by node (`nodeSizes`, in node order): append
+    /// the layer's rows in order (`append(rows, startRow, count)`), then pass
+    /// its `finalize()` to `fitSigmaField`. The rows path in drowse-core
+    /// builds the same one.
+    #[wasm_bindgen(js_name = covarianceAccumulator)]
+    pub fn covariance_accumulator(
+        &self,
+        layer: u32,
+        node_sizes: Vec<u32>,
+    ) -> JsResult<GroupedReducedCovarianceAccumulator> {
+        let sizes: Vec<usize> = node_sizes.into_iter().map(|n| n as usize).collect();
+        Ok(GroupedReducedCovarianceAccumulator(core(
+            pipeline::covariance_accumulator(&self.fit, layer_index(layer), &sizes),
+        )?))
+    }
+
+    /// The σ-field stage from every pending layer's finalized covariances
+    /// (`Map<layer, Float64Array>`, `nodes × R × R`). Runs once.
+    #[wasm_bindgen(js_name = fitSigmaField)]
+    pub fn fit_sigma_field(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "Map<number, Float64Array>")] covariances: Map,
+    ) -> JsResult<()> {
+        let stage = self
+            .sigma
+            .take()
+            .ok_or_else(|| value_error("this manifold has no pending σ-field"))?;
+        let mut by_layer = BTreeMap::new();
+        for entry in covariances.entries() {
+            let pair: Array = entry?.unchecked_into();
+            let layer = pair
+                .get(0)
+                .as_f64()
+                .filter(|value| value.fract() == 0.0 && *value >= 0.0)
+                .ok_or_else(|| type_error("covariance keys must be layer indices"))?;
+            let flat: Float64Array = pair
+                .get(1)
+                .dyn_into()
+                .map_err(|_| type_error("covariances must be Float64Arrays"))?;
+            let layer = layer as usize;
+            let rank = self
+                .fit
+                .manifold
+                .layers
+                .get(&layer)
+                .ok_or_else(|| value_error(format!("layer {layer} is not fitted")))?
+                .rank();
+            let flat = flat.to_vec();
+            if rank == 0 || !flat.len().is_multiple_of(rank * rank) {
+                return Err(value_error(format!(
+                    "layer {layer}: {} covariance values do not split into {rank} × {rank} blocks",
+                    flat.len()
+                )));
+            }
+            by_layer.insert(layer, covariances_of(&flat, rank));
+        }
+        let result = core(pipeline::fit_sigma(&mut self.fit, stage.clone(), &by_layer));
+        if result.is_err() {
+            // A failed stage stays pending, so the host can report and retry.
+            self.sigma = Some(stage);
+        }
+        result
     }
 }
 

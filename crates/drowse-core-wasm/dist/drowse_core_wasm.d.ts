@@ -162,12 +162,26 @@ export class MahalanobisWhitener {
 }
 
 /**
- * A fitted manifold, held in wasm memory.
+ * A fitted manifold, held in wasm memory, with the σ-field stage a curved
+ * fit leaves pending when `fitGeometry` had no rows.
  */
 export class Manifold {
     private constructor();
     free(): void;
     [Symbol.dispose](): void;
+    /**
+     * The accumulator of one fitted layer's per-node reduced covariances,
+     * for its rows grouped node by node (`nodeSizes`, in node order): append
+     * the layer's rows in order (`append(rows, startRow, count)`), then pass
+     * its `finalize()` to `fitSigmaField`. The rows path in drowse-core
+     * builds the same one.
+     */
+    covarianceAccumulator(layer: number, node_sizes: Uint32Array | number[]): GroupedReducedCovarianceAccumulator;
+    /**
+     * The σ-field stage from every pending layer's finalized covariances
+     * (`Map<layer, Float64Array>`, `nodes × R × R`). Runs once.
+     */
+    fitSigmaField(covariances: Map<number, Float64Array>): void;
     /**
      * One layer's stored arrays.
      */
@@ -188,6 +202,12 @@ export class Manifold {
      * The layer's Mahalanobis share of node variance.
      */
     share(layer: number): number | undefined;
+    /**
+     * The layers whose σ-field is pending, ascending: a curved fit run
+     * without rows. Empty once [`fitSigmaField`](Self::fit_sigma_field)
+     * has run, and for flat and monopolar fits.
+     */
+    sigmaLayers(): Uint32Array;
     readonly coordDim: number;
     /**
      * The domain spec, as `manifold.json` stores it.
@@ -397,6 +417,26 @@ export class Whitener {
 }
 
 /**
+ * Low-rank factors gathered layer by layer, then built into a
+ * [`JsWhitener`]: the form a hosted core pack stores, `Σ = Σᵢ λᵢ·bᵢbᵢᵀ +
+ * ridge·I` (drowse-core's `Whitener::from_low_rank`).
+ */
+export class WhitenerFactors {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * One layer's neutral mean (`D`), basis (`R × D`, row-major), its `R`
+     * eigenvalues and the ridge.
+     */
+    addLayer(layer: number, mean: Float32Array | number[], basis: Float64Array | number[], eigenvalues: Float64Array | number[], ridge: number): void;
+    /**
+     * The whitener; throws `WhitenerError` on a malformed layer.
+     */
+    finish(): Whitener;
+    constructor();
+}
+
+/**
  * Neutral activations gathered layer by layer, then fitted into a [`JsWhitener`].
  */
 export class WhitenerFit {
@@ -573,6 +613,7 @@ export interface InitOutput {
     readonly __wbg_templatescoreprobabilities_free: (a: number, b: number) => void;
     readonly __wbg_topologyselection_free: (a: number, b: number) => void;
     readonly __wbg_whitener_free: (a: number, b: number) => void;
+    readonly __wbg_whitenerfactors_free: (a: number, b: number) => void;
     readonly __wbg_whitenerfit_free: (a: number, b: number) => void;
     readonly affinefisherfit_basis: (a: number) => [number, number];
     readonly affinefisherfit_centroidMean: (a: number) => [number, number];
@@ -644,16 +685,19 @@ export interface InitOutput {
     readonly mahalanobiswhitener_transform: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly manifoldPosition: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
     readonly manifold_coordDim: (a: number) => number;
+    readonly manifold_covarianceAccumulator: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly manifold_domain: (a: number) => any;
     readonly manifold_featureSpace: (a: number) => [number, number];
+    readonly manifold_fitSigmaField: (a: number, b: any) => [number, number];
     readonly manifold_layer: (a: number, b: number) => [number, number, number];
     readonly manifold_layers: (a: number) => [number, number];
     readonly manifold_name: (a: number) => [number, number];
     readonly manifold_nodeCoords: (a: number) => any;
     readonly manifold_nodeLabels: (a: number) => [number, number];
     readonly manifold_origin: (a: number, b: number) => [number, number];
-    readonly manifold_provenance: (a: number) => any;
+    readonly manifold_provenance: (a: number) => [number, number, number];
     readonly manifold_share: (a: number, b: number) => [number, number];
+    readonly manifold_sigmaLayers: (a: number) => [number, number];
     readonly mergeTerms: (a: number, b: number) => [number, number, number];
     readonly normalizeTemplateScores: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly normalizedlaplacian_bandwidth: (a: number) => number;
@@ -775,6 +819,9 @@ export interface InitOutput {
     readonly whitener_mean: (a: number, b: number) => [number, number, number, number];
     readonly whitener_ridge: (a: number, b: number) => [number, number, number];
     readonly whitener_whiten: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly whitenerfactors_addLayer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
+    readonly whitenerfactors_finish: (a: number) => [number, number, number];
+    readonly whitenerfactors_new: () => number;
     readonly whitenerfit_addLayer: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
     readonly whitenerfit_finish: (a: number, b: number, c: number) => [number, number, number];
     readonly whitenerfit_new: () => number;

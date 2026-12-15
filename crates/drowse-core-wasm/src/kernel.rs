@@ -69,7 +69,9 @@ pub fn group_row_means(
 }
 
 #[wasm_bindgen]
-pub struct GroupedReducedCovarianceAccumulator(NativeGroupedReducedCovarianceAccumulator);
+pub struct GroupedReducedCovarianceAccumulator(
+    pub(crate) NativeGroupedReducedCovarianceAccumulator,
+);
 
 #[wasm_bindgen]
 impl GroupedReducedCovarianceAccumulator {

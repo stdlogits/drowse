@@ -192,6 +192,45 @@ pub trait RowSource {
     ) -> crate::Result<()>;
 }
 
+/// The streaming accumulator of one layer's per-node covariances of its
+/// rows' reduced coordinates `(x − mean)·readᵀ`, for rows grouped node by
+/// node (`node_sizes`, in node order): append the layer's rows in order,
+/// then [`covariances_of`] its `finalize()`.
+pub fn covariance_accumulator(
+    sub: &Subspace,
+    node_sizes: &[usize],
+) -> crate::Result<GroupedReducedCovarianceAccumulator> {
+    let mut offsets = Vec::with_capacity(node_sizes.len() + 1);
+    let mut total = 0u32;
+    offsets.push(0);
+    for size in node_sizes {
+        total = u32::try_from(*size)
+            .ok()
+            .and_then(|size| total.checked_add(size))
+            .ok_or_else(|| value_error("row store too large"))?;
+        offsets.push(total);
+    }
+    GroupedReducedCovarianceAccumulator::new(
+        sub.dim(),
+        &sub.mean,
+        &sub.read.data,
+        sub.rank(),
+        &offsets,
+    )
+}
+
+/// A finalized accumulator's flat `nodes × R × R` covariances, one matrix
+/// per node.
+pub fn covariances_of(flat: &[f64], rank: usize) -> Vec<Matrix> {
+    flat.chunks_exact(rank * rank)
+        .map(|block| Matrix {
+            rows: rank,
+            cols: rank,
+            data: block.to_vec(),
+        })
+        .collect()
+}
+
 /// Each node's within-node covariance of its rows' reduced coordinates
 /// `(x − mean)·readᵀ` (`N − 1` denominator, zeros for a single row), per
 /// layer: `out[layer][node]` is `R × R`.
@@ -200,39 +239,16 @@ pub fn reduced_covariances(
     rows: &mut dyn RowSource,
 ) -> crate::Result<BTreeMap<usize, Vec<Matrix>>> {
     let sizes = rows.node_sizes();
-    let mut offsets = Vec::with_capacity(sizes.len() + 1);
-    let mut total = 0u32;
-    offsets.push(0);
-    for size in &sizes {
-        total += u32::try_from(*size).map_err(|_| value_error("row store too large"))?;
-        offsets.push(total);
-    }
     let mut out = BTreeMap::new();
     for (layer, sub) in layers {
-        let r = sub.rank();
-        let mut accumulator = GroupedReducedCovarianceAccumulator::new(
-            sub.dim(),
-            &sub.mean,
-            &sub.read.data,
-            r,
-            &offsets,
-        )?;
+        let mut accumulator = covariance_accumulator(sub, &sizes)?;
         let mut next = 0;
         rows.stream(*layer, &mut |chunk, count| {
             accumulator.append(chunk, next, count)?;
             next += count;
             Ok(())
         })?;
-        let flat = accumulator.finalize()?;
-        let covs = flat
-            .chunks_exact(r * r)
-            .map(|block| Matrix {
-                rows: r,
-                cols: r,
-                data: block.to_vec(),
-            })
-            .collect();
-        out.insert(*layer, covs);
+        out.insert(*layer, covariances_of(&accumulator.finalize()?, sub.rank()));
     }
     Ok(out)
 }

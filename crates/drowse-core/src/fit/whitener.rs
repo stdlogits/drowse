@@ -419,6 +419,16 @@ fn column_gram(x: &[f32], rows: usize, dim: usize) -> Vec<f64> {
     gram
 }
 
+/// One layer's low-rank factors (see [`Whitener::from_low_rank`]): the
+/// neutral mean, an `R × D` row-major basis, its `R` eigenvalues and the ridge.
+#[derive(Clone, Copy, Debug)]
+pub struct LowRankLayer<'a> {
+    pub mean: &'a [f32],
+    pub basis: &'a [f64],
+    pub eigenvalues: &'a [f64],
+    pub ridge: f64,
+}
+
 /// Per-layer metrics over the layers whose neutral activations were usable.
 #[derive(Debug, Default)]
 pub struct Whitener {
@@ -519,6 +529,63 @@ impl Whitener {
             layers.insert(*layer, built);
         }
         Ok(Self { layers })
+    }
+
+    /// A whitener from low-rank factors per layer, `Σ = Σᵢ λᵢ·bᵢbᵢᵀ + ridge·I`:
+    /// the form a hosted core pack stores (the kernel's
+    /// `fit_mahalanobis_whitener`, a truncated eigenbasis of the centered
+    /// neutral rows with drowse's ridge). Each factor becomes one pseudo-row
+    /// `√(R·λᵢ)·bᵢ`, so `XᵀX/R = Σᵢ λᵢ·bᵢbᵢᵀ` and the layer goes through the
+    /// same Woodbury construction as [`Whitener::fit`]. A rank-0 layer is one
+    /// zero row (`Σ = ridge·I`). Its `centered` rows are these pseudo-rows,
+    /// not data.
+    pub fn from_low_rank(layers: &BTreeMap<usize, LowRankLayer<'_>>) -> crate::Result<Self> {
+        if layers.is_empty() {
+            return Err(whitener_error("LayerWhitener requires at least one layer"));
+        }
+        let mut built = BTreeMap::new();
+        for (layer, factors) in layers {
+            let dim = factors.mean.len();
+            let rank = factors.eigenvalues.len();
+            if dim == 0 || factors.basis.len() != rank * dim {
+                return Err(whitener_error(format!(
+                    "layer {layer}: basis of {} values is not {rank} × {dim}",
+                    factors.basis.len()
+                )));
+            }
+            if !factors.ridge.is_finite() || factors.ridge <= 0.0 {
+                return Err(whitener_error(format!(
+                    "layer {layer}: ridge must be finite and positive"
+                )));
+            }
+            if factors
+                .eigenvalues
+                .iter()
+                .any(|value| !value.is_finite() || *value < 0.0)
+            {
+                return Err(whitener_error(format!(
+                    "layer {layer}: eigenvalues must be finite and non-negative"
+                )));
+            }
+            let rows = rank.max(1);
+            let mut pseudo = vec![0.0f32; rows * dim];
+            for (index, eigenvalue) in factors.eigenvalues.iter().enumerate() {
+                let scale = (rank as f64 * eigenvalue).sqrt();
+                for (slot, value) in pseudo[index * dim..(index + 1) * dim]
+                    .iter_mut()
+                    .zip(&factors.basis[index * dim..(index + 1) * dim])
+                {
+                    *slot = (scale * value) as f32;
+                }
+            }
+            let layer_whitener =
+                WhitenerLayer::build(pseudo, rows, dim, factors.ridge, factors.mean.to_vec())?
+                    .ok_or_else(|| {
+                        whitener_error(format!("layer {layer}: Woodbury factor is not finite"))
+                    })?;
+            built.insert(*layer, layer_whitener);
+        }
+        Ok(Self { layers: built })
     }
 
     pub fn layers(&self) -> impl Iterator<Item = usize> + '_ {
