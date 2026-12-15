@@ -48,8 +48,10 @@ kernels, throughput).
 
 Tiny sessions (`tests/support/tiny_models.py`, `sessions.py`) are genuine
 `transformers` architectures from config (4 layers × 32 hidden, `llama`,
-`qwen3`, `gemma3_text` with their real chat formats) and a byte-level tokenizer,
-so the loader, scene grammar, capture, hooks and decode loop run unmodified.
+`qwen3`, `gemma3_text` with their real chat formats; the base architectures
+`gpt2` and `gpt_neox` in ChatML, with no scene grammar) and a byte-level
+tokenizer, so the loader, scene grammar, capture, hooks and decode loop run
+unmodified.
 Helpers: `register_vectors(session, *names)`, `forward_logits(session, text)`,
 `baseline_corpus(response)`, `drowse_home(path)`.
 

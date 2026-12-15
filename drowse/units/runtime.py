@@ -138,9 +138,9 @@ class UnitsRuntime:
     def spec(self) -> ModelSpec:
         """The model's dense block description, discovered once: what the
         reads that model a whole attention block need (a head's OV map and
-        inputs; the loom's token anatomy and unit activity).  A model it
-        refuses raises :class:`~drowse.errors.UnsupportedBlockError` (422)
-        every time."""
+        inputs).  A model it refuses raises
+        :class:`~drowse.errors.UnsupportedBlockError` (422) every time.  The
+        loom's token anatomy and unit activity read the :meth:`anatomy`."""
         spec = self._spec
         if spec is not None:
             return spec

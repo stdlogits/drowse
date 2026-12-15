@@ -353,6 +353,8 @@ def _score_wire_reads(
         ("gemma3_text", None),
         ("gemma3_text", "!neuron/L1n3 + 0.5 !head/L1h1 + !a"),
         ("gemma3_text", "0.6 a@when:head/L1h1>0.3 + !neuron/L2n5@when:neuron/L1n3>0.1 + 0.3 b@after:3"),
+        ("gpt2", None),
+        ("gpt2", "!neuron/L1n3 + !head/L1h1 + 0.4 a"),
     ],
 )
 def test_live_steered_replay_matches_native_unit_activity(
@@ -360,8 +362,9 @@ def test_live_steered_replay_matches_native_unit_activity(
 ) -> None:
     """Compare ``build_activity_wire`` / ``Program.to_activity_wire`` on
     melatonin against native ``DrowseSession.unit_activity`` on a real loom
-    node (including self-ablated units, sandwich-norm head ablation, windowed
-    and probe-gated multi-segment replays, and ``Session.reset()`` reuse)."""
+    node (including self-ablated units, sandwich-norm head ablation, GPT-2's
+    LayerNorm-centred head writes, windowed and probe-gated multi-segment
+    replays, and ``Session.reset()`` reuse)."""
     session, m_model = parity_rigs[family]
     session.tree.reset()
     sampling = SamplingConfig(temperature=0.0, max_tokens=10)
@@ -452,11 +455,7 @@ def test_live_steered_replay_matches_native_unit_activity(
         m_res = wire.decode(sess.read_state(wire.state_slot), top=16)
 
     # Compare top-16 neurons + top-16 heads against native session.unit_activity.
-    m_top = m_res["top"]
-    n_top = native["top"]
-    assert [(p["unit"], p["raw_index"]) for p in m_top] == [(p["unit"], p["raw_index"]) for p in n_top]
-    for mp, np_entry in zip(m_top, n_top, strict=True):
-        assert abs(round(mp["peak"], 6) - np_entry["peak"]) <= max(1e-4, 2e-5 * abs(np_entry["peak"]))
+    _assert_same_peaks(m_res["top"], native["top"])
 
     # Compare traces (including self-ablated units: pre-write read order!).
     for idx, name in enumerate(trace_units):
@@ -477,6 +476,25 @@ def test_live_steered_replay_matches_native_unit_activity(
         n_h = decode_population(n_pl["heads"]).numpy()
         assert _rel(m_n_f16, n_n) <= 2e-3  # float16 step tolerance (~1e-3)
         assert _rel(m_h_f16, n_h) <= 2e-3
+
+
+def _assert_same_peaks(m_top: list[dict[str, Any]], n_top: list[dict[str, Any]]) -> None:
+    """Melatonin's top peaks are native's, rank by rank. Units whose peaks tie
+    (GPT-2's GELU floors many tiny-model neurons at the same value) may come
+    in either order, and at a kind's cut either of them may be kept."""
+    def close(a: float, b: float) -> bool:
+        return abs(round(a, 6) - b) <= max(1e-4, 2e-5 * abs(b))
+
+    assert [p["kind"] for p in m_top] == [p["kind"] for p in n_top]
+    native = {p["unit"]: p for p in n_top}
+    last = {p["kind"]: p for p in n_top}
+    for mp, np_entry in zip(m_top, n_top, strict=True):
+        assert close(mp["peak"], np_entry["peak"]), (mp, np_entry)
+        mine = native.get(mp["unit"])
+        if mine is None:
+            assert close(abs(mp["peak"]), abs(last[mp["kind"]]["peak"])), mp
+        else:
+            assert mine["raw_index"] == mp["raw_index"] and close(mp["peak"], mine["peak"]), (mp, mine)
 
 
 def test_gpt2_steered_replay_matches_torch_hooks(parity_rigs: dict[str, Any]) -> None:

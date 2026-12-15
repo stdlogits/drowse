@@ -508,10 +508,13 @@ the GPU suite is one smoke test plus the throughput gates (`tests/AGENTS.md`).
 
 - `BlockSpec` describes dense decoders only (no MoE, fused projections,
   linear attention, attention sinks or KV sharing); lens transport, local lens
-  fits, a head's OV and input reads, token anatomy and unit activity refuse
-  other models (`UnsupportedBlockError`, 422). Units, residual capture and
-  lens reads run on `model/anatomy.py`, which describes every family
-  neuron-lens catalogs (MoE, gated attention, Gated DeltaNet, GPT-NeoX).
+  fits and a head's OV and input reads refuse other models
+  (`UnsupportedBlockError`, 422). Units, residual capture and lens reads run
+  on `model/anatomy.py`, which describes every family neuron-lens catalogs
+  (MoE, gated attention, Gated DeltaNet, GPT-NeoX, GPT-2); token anatomy and
+  unit activity read it too, on every model whose layers are softmax
+  attention and a dense MLP (GPT-2 and GPT-NeoX included), and refuse
+  DeltaNet and MoE layers.
 - A query neuron's activation lives inside its DeltaNet's recurrence: it is
   read from its weights and the catalog, and is not tapped, gated on or
   ablated.

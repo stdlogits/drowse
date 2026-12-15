@@ -72,7 +72,7 @@ import torch
 import torch.nn as nn
 from typing_extensions import TypedDict
 
-from drowse.errors import RequestError
+from drowse.errors import RequestError, UnsupportedBlockError
 from drowse.lens.read import LensRead, VectorRead
 from drowse.loom.ops import resolve_prompt_anchor, resolve_token_anchor
 from drowse.loom.replay import (
@@ -83,9 +83,9 @@ from drowse.loom.replay import (
     TokenReplayer,
     drive_segments,
 )
-from drowse.model.anatomy import layer_anatomy
-from drowse.model.blocks import BlockSpec, ModelSpec
+from drowse.model.anatomy import Anatomy, DenseMLP, LayerAnatomy, Norm, SparseMLP, proj_weight
 from drowse.model.layers import LayerSelector, resolve_model_layers
+from drowse.model.readout import get_logit_softcap, get_unembedding
 from drowse.model.units import head_write_matrix
 from drowse.naming import HeadRef, NeuronRef, UnitRef
 from drowse.readout.measurements import (
@@ -210,11 +210,52 @@ def _row(x: torch.Tensor, position: int) -> torch.Tensor:
     return x[0, position].to(dtype=torch.float32, copy=True)
 
 
+def replay_anatomy(anatomy: Anatomy) -> Anatomy:
+    """``anatomy``, after checking the replay can read every layer of it.
+
+    The replay reads a layer through its anatomy
+    (:mod:`drowse.model.anatomy`), the description the units family's reads
+    already use, so RMSNorm and LayerNorm blocks, rotary and learned
+    positions, gated and ungated MLPs, ``nn.Linear`` and GPT-2's ``Conv1D``
+    projections, and sequential and parallel (GPT-NeoX) residuals all read
+    alike.  It needs softmax attention, whose heads it ranks and whose
+    patterns it returns, and a dense MLP, whose neurons are the down
+    projection's input: a Gated DeltaNet mixer or a mixture-of-experts MLP
+    raises :class:`~drowse.errors.UnsupportedBlockError` (422) naming the
+    layer.
+    """
+    for lay in anatomy.layers:
+        if lay.mixer.deltanet:
+            raise UnsupportedBlockError(
+                "Gated DeltaNet mixer ('linear_attn'); the node replay reads softmax "
+                "attention layers",
+                layer=lay.layer,
+            )
+        if isinstance(lay.mlp, SparseMLP):
+            raise UnsupportedBlockError(
+                "mixture-of-experts MLP ('mlp.experts'); the node replay reads dense MLPs",
+                layer=lay.layer,
+            )
+        if lay.parallel and lay.mixer_out_norm is not None:
+            raise UnsupportedBlockError(
+                "a parallel block with a norm on its attention output; the replay "
+                "reads a parallel block's attention write as its output projection's",
+                layer=lay.layer,
+            )
+    return anatomy
+
+
+def _down(lay: LayerAnatomy) -> nn.Module:
+    """The layer's down projection, whose input is its neurons
+    (:func:`replay_anatomy` admits dense MLPs only)."""
+    return cast(DenseMLP, lay.mlp).down
+
+
 @contextmanager
-def eager_attention(spec: ModelSpec, enabled: bool) -> Iterator[None]:
+def eager_attention(anatomy: Anatomy, enabled: bool) -> Iterator[None]:
     """Run the forward under eager attention (whose modules return their
     probabilities), restoring the model's implementation after."""
-    config = getattr(spec.blocks[0].attn.module, "config", None) if enabled else None
+    config = getattr(anatomy.layers[0].mixer.module, "config", None) if enabled else None
     current = getattr(config, "_attn_implementation", None)
     if config is None or current == "eager":
         yield
@@ -240,8 +281,10 @@ class TokenTaps:
     """What one forward carries at one position ``p``, fp32 on the device.
 
     ``block_in[L]`` is the residual entering block ``L``; ``mid[L]`` the
-    residual after its attention; ``out_pre[L]`` its output before the
-    steering hooks and ``out[L]`` after them (what block ``L + 1`` reads).
+    residual after its attention (a parallel block's input plus its
+    attention's write, since its MLP reads the input); ``out_pre[L]`` its
+    output before the steering hooks and ``out[L]`` after them (what block
+    ``L + 1`` reads).
     ``acts[L]`` is the down projection's input (the neurons), ``mlp_out[L]``
     its output; ``z[L]`` the output projection's input (the heads' ``z``),
     ``attn_out[L]`` its output.  ``patterns[L]`` is ``[n_heads, p + 1]``,
@@ -265,8 +308,8 @@ class TokenTaps:
 
     @property
     def mlp_write(self) -> torch.Tensor:
-        """``out_pre − mid``: what the MLP added (with Gemma 4's per-layer
-        scalar, the block's whole change after ``mid``), ``[L, d]``."""
+        """``out_pre − mid``: what the MLP added (the block's whole change
+        after ``mid``, with Gemma 4's per-layer scalar), ``[L, d]``."""
         return self.out_pre - self.mid
 
     @property
@@ -276,7 +319,7 @@ class TokenTaps:
 
 
 def tap_token(
-    model: nn.Module, spec: ModelSpec, ids: torch.Tensor, position: int,
+    model: nn.Module, anatomy: Anatomy, ids: torch.Tensor, position: int,
     *, patterns: bool,
     segments: Sequence[ReplaySegment] | None = None,
     steering: "SteeringManager | None" = None,
@@ -293,8 +336,8 @@ def tap_token(
     did, driving ``steering``; ``position`` lies in the last one, the only
     one tapped.
     """
-    blocks = spec.blocks
-    n = len(blocks)
+    layers = anatomy.layers
+    n = len(layers)
     p = int(position)
     plan = (
         tuple(segments) if segments is not None
@@ -360,26 +403,36 @@ def tap_token(
         return hook
 
     handles: list[Any] = [
-        blocks[0].module.register_forward_pre_hook(block_input, with_kwargs=True),
+        layers[0].module.register_forward_pre_hook(block_input, with_kwargs=True),
     ]
     with _registered(handles):
-        for block in blocks:
-            L = block.layer
-            handles.append(block.module.register_forward_hook(tap(L, pre, out=True), prepend=True))
-            handles.append(block.module.register_forward_hook(
+        for lay in layers:
+            L = lay.layer
+            handles.append(lay.module.register_forward_hook(tap(L, pre, out=True), prepend=True))
+            handles.append(lay.module.register_forward_hook(
                 tap(L, post, out=True, stop=L == n - 1),
             ))
-            handles.append(block.mlp_in_norm.module.register_forward_hook(tap(L, mid)))
-            handles.append(block.mlp.down.register_forward_hook(pair(L, acts, mlp_out)))
-            handles.append(block.attn.o.register_forward_hook(pair(L, zs, attn_out)))
+            if not lay.parallel:
+                handles.append(lay.mid_point.register_forward_hook(tap(L, mid)))
+            handles.append(_down(lay).register_forward_hook(pair(L, acts, mlp_out)))
+            handles.append(lay.mixer.out.register_forward_hook(pair(L, zs, attn_out)))
             if patterns:
-                handles.append(block.attn.module.register_forward_hook(pattern(L)))
+                handles.append(lay.mixer.module.register_forward_hook(pattern(L)))
         drive_segments(model, ids, plan, steering, window)
-    if "h" not in first or len(post) != n or len(mid) != n:
+    if "h" not in first or len(post) != n or len(attn_out) != n:
         raise RuntimeError("the replay forward did not reach every block")
     out = torch.stack([post[L] for L in range(n)])
+    block_in = torch.cat([first["h"][None], out[:-1]])
+    for lay in layers:
+        if lay.parallel:
+            # Both sublayers read the block's input: the residual after the
+            # attention is the input plus the attention's write (its output
+            # projection's output, bias included).
+            mid[lay.layer] = block_in[lay.layer] + attn_out[lay.layer]
+    if len(mid) != n:
+        raise RuntimeError("the replay forward did not reach every block")
     return TokenTaps(
-        block_in=torch.cat([first["h"][None], out[:-1]]),
+        block_in=block_in,
         mid=torch.stack([mid[L] for L in range(n)]),
         out_pre=torch.stack([pre[L] for L in range(n)]),
         out=out,
@@ -392,12 +445,13 @@ def tap_token(
 
 
 # --------------------------------------------------------------------------
-# Unit math on the description
+# Unit math on the anatomy
 # --------------------------------------------------------------------------
 
 def _vec_mat(v: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
-    """``v @ weight`` in fp32 for a model-dtype ``weight`` ``[d, n]``, chunked
-    over columns so the fp32 copy stays small."""
+    """``v @ weight`` in fp32 for a model-dtype ``weight`` ``[d, n]`` (a
+    ``Conv1D``'s transposed view too), chunked over columns so the fp32 copy
+    stays small."""
     v = v.to(device=weight.device, dtype=torch.float32)
     out = torch.empty(int(weight.shape[1]), dtype=torch.float32, device=weight.device)
     for start in range(0, int(weight.shape[1]), _COLUMN_CHUNK):
@@ -406,93 +460,111 @@ def _vec_mat(v: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
     return out
 
 
-def _norm_scale(norm: Any, row: torch.Tensor) -> torch.Tensor:
-    """A sandwich norm's per-position scale ``rsqrt(mean(x²) + eps)`` (held
-    constant: the LN rule), or 1 without one."""
+def _norm_scale(norm: Norm | None, row: torch.Tensor) -> torch.Tensor:
+    """An output norm's per-position scale (its ``rsqrt``, held constant:
+    the LN rule), or 1 without one."""
     if norm is None:
         return torch.ones((), dtype=torch.float32, device=row.device)
-    return torch.rsqrt(row.float().pow(2).mean() + float(norm.eps))
+    return norm.rscale(row)
+
+
+def _write_cotangent(lay: LayerAnatomy, g: torch.Tensor, norm: Norm | None) -> torch.Tensor:
+    """``g`` as it reads a write landing through ``norm`` (its gain; none:
+    1), centred under LayerNorms, where the mean of a write reaches no
+    reader (:func:`drowse.model.units.neuron_writes`' convention)."""
+    g = g.float()
+    if norm is not None:
+        g = g * norm.gain(device=g.device)
+    return g - g.mean() if lay.centred else g
 
 
 def neuron_contributions(
-    block: BlockSpec, g_out: torch.Tensor, acts: torch.Tensor, mlp_out: torch.Tensor,
+    lay: LayerAnatomy, g_out: torch.Tensor, acts: torch.Tensor, mlp_out: torch.Tensor,
 ) -> torch.Tensor:
     """Each neuron's direct contribution to a logit through ``g_out``, ``[d_ff]``.
 
-    ``act_n · (g · write_n)`` with ``write_n = s · γ_out ⊙ W_down[:, n] · r``:
-    ``s`` the per-layer scalar, ``γ_out``/``r`` the MLP output norm's gain and
-    per-position scale (Gemma's sandwich; absent: 1).  ``g_out`` is the
-    logit's cotangent at the block's output (``J_Lᵀ u``).
+    ``act_n · (g · write_n)`` with ``write_n = s · γ_out ⊙ W_down[:, n] · r``
+    (centred under LayerNorms): ``s`` the per-layer scalar, ``γ_out``/``r``
+    the MLP output norm's gain and per-position scale (Gemma's sandwich;
+    absent: 1).  ``g_out`` is the logit's cotangent at the block's output
+    (``J_Lᵀ u``).
     """
-    g = g_out.float()
-    if block.mlp_out_norm is not None:
-        g = g * block.mlp_out_norm.gain(device=g.device)
-    r = _norm_scale(block.mlp_out_norm, mlp_out) * block.scale()
-    return acts.float() * _vec_mat(g, block.mlp.down.weight) * r
+    g = _write_cotangent(lay, g_out, lay.mlp_out_norm)
+    r = _norm_scale(lay.mlp_out_norm, mlp_out) * lay.scale()
+    return acts.float() * _vec_mat(g, proj_weight(_down(lay))) * r
 
 
 def head_contributions(
-    block: BlockSpec, g_mid: torch.Tensor, z: torch.Tensor, attn_out: torch.Tensor,
+    lay: LayerAnatomy, g_mid: torch.Tensor, z: torch.Tensor, attn_out: torch.Tensor,
 ) -> torch.Tensor:
     """Each head's direct contribution through ``g_mid`` (the logit's
     cotangent at the block's ``mid``), ``[n_heads]``:
-    ``Σ_i (γ ⊙ g · W_O)[h·hd + i] · z[h·hd + i] · r``."""
-    attn = block.attn
-    g = g_mid.float()
-    if block.attn_out_norm is not None:
-        g = g * block.attn_out_norm.gain(device=g.device)
-    per = _vec_mat(g, attn.o.weight) * z.float()
-    r = _norm_scale(block.attn_out_norm, attn_out)
-    return per.reshape(attn.n_heads, attn.head_dim).sum(dim=1) * r
+    ``Σ_i (γ ⊙ g · W_O)[h·hd + i] · z[h·hd + i] · r`` (centred under
+    LayerNorms)."""
+    mixer = lay.mixer
+    g = _write_cotangent(lay, g_mid, lay.mixer_out_norm)
+    per = _vec_mat(g, proj_weight(mixer.out)) * z.float()
+    r = _norm_scale(lay.mixer_out_norm, attn_out)
+    return per.reshape(mixer.n_heads, mixer.head_dim).sum(dim=1) * r
 
 
-def head_write_norms(block: BlockSpec, z: torch.Tensor, attn_out: torch.Tensor) -> torch.Tensor:
+def head_write_norms(lay: LayerAnatomy, z: torch.Tensor, attn_out: torch.Tensor) -> torch.Tensor:
     """``‖W_O^h z_h‖`` per head (times the sandwich scale), ``[n_heads]``: the
     units family's head firing (a deliberate Euclidean read of a scalar)."""
-    attn = block.attn
-    grams = _grams(block, z.device)
-    zh = z.float().reshape(attn.n_heads, attn.head_dim)
+    mixer = lay.mixer
+    grams = _grams(lay, z.device)
+    zh = z.float().reshape(mixer.n_heads, mixer.head_dim)
     norm = torch.einsum("hi,hij,hj->h", zh, grams, zh).clamp_min(0.0).sqrt()
-    return norm * _norm_scale(block.attn_out_norm, attn_out)
+    return norm * _norm_scale(lay.mixer_out_norm, attn_out)
 
 
 _GRAMS: "weakref.WeakKeyDictionary[nn.Module, dict[str, torch.Tensor]]" = weakref.WeakKeyDictionary()
 
 
-def _grams(block: BlockSpec, device: torch.device) -> torch.Tensor:
+def _grams(lay: LayerAnatomy, device: torch.device) -> torch.Tensor:
     """``[n_heads, hd, hd]`` write grams ``W_O^hᵀ W_O^h`` (with the sandwich
-    gain), fp32 on ``device``, built once per output projection and device."""
-    per_device = _GRAMS.setdefault(block.attn.o, {})
+    gain, centred under LayerNorms: :func:`~drowse.model.units.head_write_matrix`),
+    fp32 on ``device``, built once per output projection and device."""
+    per_device = _GRAMS.setdefault(lay.mixer.out, {})
     cached = per_device.get(str(device))
     if cached is None:
-        lay = layer_anatomy(block.module, block.layer, block.d_model)
         cached = torch.stack([
             (lambda m: m.T @ m)(head_write_matrix(lay, h))
-            for h in range(block.attn.n_heads)
+            for h in range(lay.mixer.n_heads)
         ]).to(device=device, dtype=torch.float32)
         per_device[str(device)] = cached
     return cached
 
 
 def unembed_cotangent(
-    spec: ModelSpec, h_final: torch.Tensor, token_id: int,
+    model: nn.Module, anatomy: Anatomy, h_final: torch.Tensor, token_id: int,
 ) -> torch.Tensor:
     """The cotangent of ``token_id``'s logit at the final residual, ``[d]``.
 
     ``u = c' · r · γ ⊙ W_U[v]``: the final norm linearized at ``h_final``
-    with its scale ``r = rsqrt(mean(h²) + eps)`` held constant (the LN rule
-    the RelP lenses read under), ``γ`` its gain, and ``c' = 1 − tanh²(z/c)``
-    the final softcap's slope at the token's logit (1 without a cap).
+    with its scale ``r`` held constant (the LN rule the RelP lenses read
+    under), ``γ`` its gain, centred under a LayerNorm final norm (which
+    removes the residual's mean), and ``c' = 1 − tanh²(z/c)`` the final
+    softcap's slope at the token's logit (1 without a cap).
     """
     h = h_final.float()
-    norm = spec.final_norm
-    row = spec.unembed[int(token_id)].detach().to(device=h.device, dtype=torch.float32)
+    norm = anatomy.final_norm
+    row = get_unembedding(cast(Any, model))[int(token_id)].detach().to(
+        device=h.device, dtype=torch.float32,
+    )
     gain = norm.gain(device=h.device)
-    r = torch.rsqrt(h.pow(2).mean() + float(norm.eps))
+    r = norm.rscale(h)
     u = r * gain * row
-    cap = spec.final_logit_softcap
+    if norm.centred:
+        u = u - u.mean()
+    cap = get_logit_softcap(cast(Any, model))
     if cap is not None:
-        logit = (h * r * gain) @ row
+        x = h - h.mean() if norm.centred else h
+        normed = x * r * gain
+        bias = getattr(norm.module, "bias", None)
+        if isinstance(bias, torch.Tensor):
+            normed = normed + bias.detach().to(device=h.device, dtype=torch.float32)
+        logit = normed @ row
         u = u * (1.0 - torch.tanh(logit / float(cap)).pow(2))
     return u
 
@@ -669,7 +741,7 @@ class NodeReplayer:
     Dependencies: the session's :class:`TokenReplayer` (anchor, render,
     steering scope, exclusive section), the model, the lens instrument (its
     resident R and S lenses, its read planning and neutral means), the units
-    runtime (the block description and the neutral unit statistics), the
+    runtime (the anatomy and the neutral unit statistics), the
     tokenizer, the loom tree getter, the chat facts (whether the family can
     think), the steering manager and the triggers of every open steering
     term (read inside the replay's scope).
@@ -746,8 +818,8 @@ class NodeReplayer:
         ``slens/`` probes' readings of the same residual (as a live token
         scores them; a loom row keeps only their values).  The
         forward runs as generation's triggers ran it (:func:`~drowse.loom.replay.replay_segments`).
-        Raises ``UnsupportedBlockError`` (422) for a model the block
-        description refuses and ``SteeringCompositionError`` (422) for
+        Raises ``UnsupportedBlockError`` (422) for a layer the replay cannot
+        read (:func:`replay_anatomy`) and ``SteeringCompositionError`` (422) for
         steering whose firing the node does not record; without an R lens the
         contributions are absent (``units_absent`` says why).
         """
@@ -757,7 +829,7 @@ class NodeReplayer:
             raise RequestError("units must be in [1, 64]")
         if not 0 <= int(patterns) <= 16:
             raise RequestError("patterns must be in [0, 16]")
-        spec = self._units.spec()
+        parts = replay_anatomy(self._units.anatomy())
         if self._lens.resident_input() is not None:
             # The centring mean is resident before the steering scope opens
             # (a neutral build refuses inside one).
@@ -775,14 +847,14 @@ class NodeReplayer:
             # Eager attention and the pattern taps only when a pattern can be
             # returned (a head ranked through the R lens at ``mid``).
             tapped = patterns > 0 and self._patterns_readable()
-            with eager_attention(spec, tapped):
+            with eager_attention(parts, tapped):
                 taps = tap_token(
-                    self._model, spec, forward.ids, forward.position, patterns=tapped,
+                    self._model, parts, forward.ids, forward.position, patterns=tapped,
                     segments=segments, steering=self._steering,
                 )
             with torch.inference_mode():
                 anatomy = self._anatomy(
-                    spec, taps, forward, k=int(k), units=int(units), patterns=int(patterns),
+                    parts, taps, forward, k=int(k), units=int(units), patterns=int(patterns),
                     unit_scales=unit_scales,
                 )
                 # The lens probes read the residual each block wrote (after
@@ -805,10 +877,10 @@ class NodeReplayer:
         )}
 
     def _anatomy(
-        self, spec: ModelSpec, taps: TokenTaps, forward: ReplayForward,
+        self, parts: Anatomy, taps: TokenTaps, forward: ReplayForward,
         *, k: int, units: int, patterns: int, unit_scales: UnitScales | None,
     ) -> TokenAnatomy:
-        n = len(spec.blocks)
+        n = parts.n_layers
         device = taps.out.device
         token_id = int(forward.raw_ids[forward.raw_index])
         lens = self._lens
@@ -825,7 +897,7 @@ class NodeReplayer:
         logits = lens.runtime.readout_modules()[1](taps.out[-1][None])[0].float()
         prob_slot = pack.add(logits.log_softmax(-1)[token_id].exp().reshape(1))
 
-        contributions = self._contributions(spec, taps, token_id)
+        contributions = self._contributions(parts, taps, token_id)
         absent: str | None = None
         # (contribution, index, raw activation[, over the soft scale]) per layer.
         neuron_slots: dict[int, tuple[_Slot, ...]] = {}
@@ -850,9 +922,8 @@ class NodeReplayer:
                     slots.append(pack.add(act / pole.clamp_min(SCALE_FLOOR)))
                 neuron_slots[L] = tuple(slots)
             for L, c in head_c.items():
-                block = spec.blocks[L]
                 idx = c.abs().topk(min(units, int(c.numel()))).indices
-                norms = head_write_norms(block, taps.z[L], taps.attn_out[L])[idx].float()
+                norms = head_write_norms(parts.layers[L], taps.z[L], taps.attn_out[L])[idx].float()
                 slots = [pack.add(c[idx]), pack.add(idx), pack.add(norms)]
                 if unit_scales is not None:
                     scale = unit_scales.layer(L).head.to(norms.device)[idx]
@@ -941,7 +1012,7 @@ class NodeReplayer:
         )
 
     def _contributions(
-        self, spec: ModelSpec, taps: TokenTaps, token_id: int,
+        self, parts: Anatomy, taps: TokenTaps, token_id: int,
     ) -> "tuple[dict[int, torch.Tensor], dict[int, torch.Tensor]] | str":
         """``({layer: neuron contributions}, {layer: head contributions})`` at
         the layers the R lens reads (neurons through ``J`` at ``out``, heads
@@ -952,9 +1023,9 @@ class NodeReplayer:
                 "no R-family lens is selected: the units that pushed the token "
                 "are read through it (fetch or fit one)"
             )
-        n = len(spec.blocks)
+        n = parts.n_layers
         device = taps.out.device
-        u = unembed_cotangent(spec, taps.out[-1], token_id)
+        u = unembed_cotangent(self._model, parts, taps.out[-1], token_id)
         sites = set(getattr(lens, "sites", ("out",)))
 
         def cotangents(site: str) -> dict[int, torch.Tensor]:
@@ -978,11 +1049,11 @@ class NodeReplayer:
                 for layer in lens.logit_layers(site, n):
                     cot[layer] = u
         neuron_c = {
-            L: neuron_contributions(spec.blocks[L], g, taps.acts[L], taps.mlp_out[L])
+            L: neuron_contributions(parts.layers[L], g, taps.acts[L], taps.mlp_out[L])
             for L, g in sorted(g_out.items())
         }
         head_c = {
-            L: head_contributions(spec.blocks[L], g, taps.z[L], taps.attn_out[L])
+            L: head_contributions(parts.layers[L], g, taps.z[L], taps.attn_out[L])
             for L, g in sorted(g_mid.items())
         }
         if not neuron_c and not head_c:
@@ -1019,9 +1090,10 @@ class NodeReplayer:
         prompt capture, under the capture's steering (the token readouts'
         replay); an earlier turn edited since the capture refuses it (400).
         Raises ``UnitsUnavailableError`` (422)
-        when the model has no unit statistics, ``SteeringCompositionError``
-        (422) for steering whose firing the node does not record, and a 400
-        for a malformed or out-of-range unit.
+        when the model has no unit statistics, ``UnsupportedBlockError``
+        (422) for a layer the replay cannot read (:func:`replay_anatomy`),
+        ``SteeringCompositionError`` (422) for steering whose firing the node
+        does not record, and a 400 for a malformed or out-of-range unit.
         """
         if not 1 <= int(top) <= 1024:
             raise RequestError("top must be in [1, 1024]")
@@ -1031,15 +1103,15 @@ class NodeReplayer:
         if len({ref.qualified for ref in refs}) != len(refs):
             raise RequestError("units names a unit twice")
         last = self._last_row(node_id, raw_index)
-        spec = self._units.spec()
+        parts = replay_anatomy(self._units.anatomy())
         scales = self._units.scales()
         pop_layers = (
-            resolve_model_layers(layers, len(spec.blocks)) if raw_index is not None else []
+            resolve_model_layers(layers, parts.n_layers) if raw_index is not None else []
         )
 
         def run(forward: ReplayForward) -> UnitActivityJSON:
             return self._activity(
-                spec, scales, forward, self._segments(forward), top=int(top), refs=refs,
+                parts, scales, forward, self._segments(forward), top=int(top), refs=refs,
                 population=None if raw_index is None else int(raw_index),
                 pop_layers=pop_layers,
             )
@@ -1073,13 +1145,13 @@ class NodeReplayer:
         return (min(stops) if stops else len(prompt.token_ids)) - 1
 
     def _activity(
-        self, spec: ModelSpec, scales: UnitScales, forward: ReplayForward,
+        self, parts: Anatomy, scales: UnitScales, forward: ReplayForward,
         segments: Sequence[ReplaySegment],
         *, top: int, refs: Sequence[UnitRef], population: int | None,
         pop_layers: Sequence[int],
     ) -> UnitActivityJSON:
-        blocks = spec.blocks
-        n = len(blocks)
+        layers = parts.layers
+        n = len(layers)
         ids = forward.ids
         device = ids.device
         count = len(forward.raw_ids)
@@ -1152,35 +1224,35 @@ class NodeReplayer:
         # live tap does (``drowse.units.capture``): the activations come from
         # pre-hooks registered ahead of the steering's unit ablations; a
         # head's sandwich-norm scale comes from the projection's output.
-        def neuron_hook(block: BlockSpec) -> Any:
-            layer_scales = scales.layer(block.layer)
+        def neuron_hook(lay: LayerAnatomy) -> Any:
+            layer_scales = scales.layer(lay.layer)
             plus = layer_scales.neuron[0].to(device)
             minus = layer_scales.neuron[1].to(device)
-            last = block.layer == n - 1
+            last = lay.layer == n - 1
 
             def hook(_m: nn.Module, args: tuple[Any, ...]) -> None:
                 for r0, r1, col in rows_here():
                     act = args[0][0, col:col + r1 - r0].float()                  # [rows, d_ff]
                     scale = torch.where(act >= 0, plus, minus)
-                    reduce(("neuron", block.layer), act / scale.clamp_min(SCALE_FLOOR), r0)
+                    reduce(("neuron", lay.layer), act / scale.clamp_min(SCALE_FLOOR), r0)
                 if last and window.final:   # the last tap: nothing after it is read
                     raise _ReplayStop()
             return hook
 
-        def head_hooks(block: BlockSpec) -> tuple[Any, Any]:
-            attn = block.attn
-            scale = scales.layer(block.layer).head.to(device).clamp_min(SCALE_FLOOR)
-            grams = _grams(block, device)
-            out_norm = block.attn_out_norm
+        def head_hooks(lay: LayerAnatomy) -> tuple[Any, Any]:
+            mixer = lay.mixer
+            scale = scales.layer(lay.layer).head.to(device).clamp_min(SCALE_FLOOR)
+            grams = _grams(lay, device)
+            out_norm = lay.mixer_out_norm
             pending: list[tuple[int, int, int, torch.Tensor]] = []
 
             def read(_m: nn.Module, args: tuple[Any, ...]) -> None:
                 for r0, r1, col in rows_here():
                     z = args[0][0, col:col + r1 - r0].float()
-                    zh = z.reshape(-1, attn.n_heads, attn.head_dim)
+                    zh = z.reshape(-1, mixer.n_heads, mixer.head_dim)
                     norm = torch.einsum("nhi,hij,nhj->nh", zh, grams, zh).clamp_min(0.0).sqrt()
                     if out_norm is None:
-                        reduce(("head", block.layer), norm / scale, r0)
+                        reduce(("head", lay.layer), norm / scale, r0)
                     else:
                         pending.append((r0, r1, col, norm))
 
@@ -1188,20 +1260,20 @@ class NodeReplayer:
                 assert out_norm is not None
                 for r0, r1, col, norm in pending:
                     o = _first(output)[0, col:col + r1 - r0].float()
-                    norm = norm * torch.rsqrt(o.pow(2).mean(-1, keepdim=True) + float(out_norm.eps))
-                    reduce(("head", block.layer), norm / scale, r0)
+                    norm = norm * out_norm.rscale(o)[:, None]
+                    reduce(("head", lay.layer), norm / scale, r0)
                 pending.clear()
 
             return read, (None if out_norm is None else rescale)
 
         handles: list[Any] = []
         with _registered(handles), torch.inference_mode():
-            for block in blocks:
-                handles.append(block.mlp.down.register_forward_pre_hook(neuron_hook(block), prepend=True))
-                read, rescale = head_hooks(block)
-                handles.append(block.attn.o.register_forward_pre_hook(read, prepend=True))
+            for lay in layers:
+                handles.append(_down(lay).register_forward_pre_hook(neuron_hook(lay), prepend=True))
+                read, rescale = head_hooks(lay)
+                handles.append(lay.mixer.out.register_forward_pre_hook(read, prepend=True))
                 if rescale is not None:
-                    handles.append(block.attn.o.register_forward_hook(rescale))
+                    handles.append(lay.mixer.out.register_forward_hook(rescale))
             drive_segments(self._model, ids, segments, self._steering, window)
             for key in list(peaks):
                 width = int(peaks[key][0].numel())
@@ -1317,6 +1389,7 @@ __all__ = [
     "head_contributions",
     "head_write_norms",
     "neuron_contributions",
+    "replay_anatomy",
     "tap_token",
     "token_anatomy_record",
     "unembed_cotangent",

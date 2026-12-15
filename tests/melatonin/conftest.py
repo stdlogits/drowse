@@ -37,13 +37,13 @@ _MOE = {
 
 
 #: Parity families that wear qwen3's chat format on another architecture.
-_ON_QWEN3 = ("qwen3_moe", "gpt2")
+_ON_QWEN3 = ("qwen3_moe",)
 
 
 def parity_family(name: str, **overrides: Any) -> ChatFamily:
     """A tiny chat family for live parity: ``qwen3``, ``gemma3_text``,
-    ``qwen3_moe`` or ``gpt2`` (qwen3's chat format on the MoE and GPT-2
-    architectures)."""
+    ``qwen3_moe`` (qwen3's chat format on the MoE architecture) or
+    ``gpt2``."""
     base = FAMILIES["qwen3" if name in _ON_QWEN3 else name]
     config = {**base.config_overrides, "initializer_range": 0.2}
     if name == "qwen3_moe":

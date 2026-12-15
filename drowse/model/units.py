@@ -79,13 +79,6 @@ def _pole_sign(pole: Pole) -> float:
     raise ValueError(f"pole must be '+' or '-', got {pole!r}")
 
 
-def _centred(lay: LayerAnatomy) -> bool:
-    return any(
-        norm is not None and norm.centred
-        for norm in (lay.mixer_in_norm, lay.mixer_out_norm, lay.mlp_in_norm, lay.mlp_out_norm)
-    )
-
-
 def _gain(norm: Norm | None) -> torch.Tensor | None:
     return None if norm is None else norm.gain(device="cpu")
 
@@ -97,7 +90,7 @@ def _unit(rows: torch.Tensor) -> torch.Tensor:
 def _as_written(lay: LayerAnatomy, write: torch.Tensor, gain: torch.Tensor | None, *, scalar: bool) -> torch.Tensor:
     """Columns ``[d, n]`` as the residual sees them: centred under
     LayerNorms, times an output norm's gain and the layer scalar."""
-    if _centred(lay):
+    if lay.centred:
         write = write - write.mean(0, keepdim=True)
     if gain is not None:
         write = gain[:, None] * write
@@ -110,7 +103,7 @@ def _as_read(lay: LayerAnatomy, rows: torch.Tensor, norm: Norm | None) -> torch.
     gain = _gain(norm)
     if gain is not None:
         rows = rows * gain
-    return rows - rows.mean(-1, keepdim=True) if _centred(lay) else rows
+    return rows - rows.mean(-1, keepdim=True) if lay.centred else rows
 
 
 # -- neurons ----------------------------------------------------------------------

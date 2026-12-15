@@ -10,6 +10,7 @@ readings at the same tokens.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Any, cast
 
 import pytest
@@ -22,10 +23,13 @@ from drowse.loom.node_replay import (
     POPULATION_ENCODING,
     decode_population,
     eager_attention,
+    head_contributions,
+    neuron_contributions,
     tap_token,
     unembed_cotangent,
 )
-from drowse.model.blocks import model_spec
+from drowse.model.anatomy import DenseMLP, model_anatomy
+from drowse.model.readout import get_unembedding
 
 pytestmark = pytest.mark.usefixtures("isolated_home")
 
@@ -66,12 +70,12 @@ def test_the_taps_decompose_each_block_output(tiny_session: Any) -> None:
     from tests.support.sessions import register_vectors
 
     session = tiny_session
-    spec = model_spec(session.model)
+    anatomy = model_anatomy(session.model)
     ids = session.tokenizer("the cat sat", return_tensors="pt")["input_ids"]
     p = int(ids.shape[1]) - 1
-    taps = tap_token(session.model, spec, ids, p, patterns=False)
+    taps = tap_token(session.model, anatomy, ids, p, patterns=False)
     hidden = _capture_all_hidden_states(session.model, session.layers, ids)
-    for L in range(len(spec.blocks)):
+    for L in range(anatomy.n_layers):
         torch.testing.assert_close(taps.out[L], hidden[L][0, p].float(), rtol=1e-5, atol=1e-6)
     whole = taps.block_in + taps.attention_write + taps.mlp_write + taps.steering_write
     torch.testing.assert_close(whole, taps.out, rtol=0, atol=1e-6)
@@ -79,12 +83,12 @@ def test_the_taps_decompose_each_block_output(tiny_session: Any) -> None:
     # The block input is the previous block's output (and the scaled
     # embedding at block 0).
     torch.testing.assert_close(taps.block_in[1:], taps.out[:-1])
-    embed = spec.embed.weight[ids[0, p]].float() * spec.embed_scale
+    embed = anatomy.embed.weight[ids[0, p]].float() * anatomy.embed_scale
     torch.testing.assert_close(taps.block_in[0], embed)
     # Steering lands between the two block-output taps, nowhere else.
     register_vectors(session, "probe.axis")
     with session.steering("0.5 probe.axis"):
-        steered = tap_token(session.model, spec, ids, p, patterns=False)
+        steered = tap_token(session.model, anatomy, ids, p, patterns=False)
     injected = steered.steering_write.abs().amax(dim=1)
     assert bool((injected > 0).any())
     whole = steered.block_in + steered.attention_write + steered.mlp_write + steered.steering_write
@@ -93,22 +97,22 @@ def test_the_taps_decompose_each_block_output(tiny_session: Any) -> None:
 
 def test_patterns_are_the_attention_probabilities_under_eager(tiny_session: Any) -> None:
     session = tiny_session
-    spec = model_spec(session.model)
-    config: Any = cast(Any, spec.blocks[0].attn.module).config
+    anatomy = model_anatomy(session.model)
+    config: Any = cast(Any, anatomy.layers[0].mixer.module).config
     ids = session.tokenizer("abcdef", return_tensors="pt")["input_ids"]
     p = int(ids.shape[1]) - 1
     before = config._attn_implementation
     config._attn_implementation = "sdpa"
     try:
-        with eager_attention(spec, True):
+        with eager_attention(anatomy, True):
             assert config._attn_implementation == "eager"
-            taps = tap_token(session.model, spec, ids, p, patterns=True)
+            taps = tap_token(session.model, anatomy, ids, p, patterns=True)
         assert config._attn_implementation == "sdpa"
     finally:
         config._attn_implementation = before
     assert taps.patterns is not None
     for rows in taps.patterns:
-        assert rows.shape == (spec.blocks[0].attn.n_heads, p + 1)
+        assert rows.shape == (anatomy.layers[0].mixer.n_heads, p + 1)
         torch.testing.assert_close(rows.sum(dim=1), torch.ones(rows.shape[0]))
 
 
@@ -120,10 +124,10 @@ def _brute_neurons(
 ) -> torch.Tensor:
     """``act ⊙ ∂(u · J (mid + down(act)))/∂act`` by autograd through the
     model's own down projection."""
-    block = model_spec(session.model).blocks[L]
+    lay = model_anatomy(session.model).layers[L]
     act = taps.acts[L].clone().requires_grad_(True)
     with torch.enable_grad():
-        out = taps.mid[L] + block.mlp.down(act)
+        out = taps.mid[L] + cast(DenseMLP, lay.mlp).down(act)
         f = u @ (matrix @ out)
         (grad,) = torch.autograd.grad(f, act)
     return (grad * taps.acts[L]).detach()
@@ -132,14 +136,14 @@ def _brute_neurons(
 def _brute_heads(
     session: Any, L: int, taps: Any, matrix: torch.Tensor, u: torch.Tensor,
 ) -> torch.Tensor:
-    block = model_spec(session.model).blocks[L]
+    lay = model_anatomy(session.model).layers[L]
     z = taps.z[L].clone().requires_grad_(True)
     with torch.enable_grad():
-        mid = taps.block_in[L] + block.attn.o(z)
+        mid = taps.block_in[L] + lay.mixer.out(z)
         f = u @ (matrix @ mid)
         (grad,) = torch.autograd.grad(f, z)
     per = (grad * taps.z[L]).detach()
-    return per.reshape(block.attn.n_heads, block.attn.head_dim).sum(dim=1)
+    return per.reshape(lay.mixer.n_heads, lay.mixer.head_dim).sum(dim=1)
 
 
 def _spy_taps(monkeypatch: pytest.MonkeyPatch) -> list[tuple[torch.Tensor, Any]]:
@@ -149,8 +153,8 @@ def _spy_taps(monkeypatch: pytest.MonkeyPatch) -> list[tuple[torch.Tensor, Any]]
     seen: list[tuple[torch.Tensor, Any]] = []
     original = node_replay.tap_token
 
-    def spy(model: Any, spec: Any, ids: torch.Tensor, position: int, **kwargs: Any) -> Any:
-        taps = original(model, spec, ids, position, **kwargs)
+    def spy(model: Any, anatomy: Any, ids: torch.Tensor, position: int, **kwargs: Any) -> Any:
+        taps = original(model, anatomy, ids, position, **kwargs)
         seen.append((ids.clone(), taps))
         return taps
 
@@ -185,7 +189,7 @@ def test_token_anatomy_reads_every_layer_and_its_units(
     # the token; every row is held to a plain read of the tapped vectors.
     from drowse.lens.read import VectorRead
 
-    spec = model_spec(session.model)
+    model_layers = model_anatomy(session.model)
     (ids, taps), = seen
     assert int(ids.shape[1]) == token["prompt_length"] + raw_index == token["position"] + 1
     assert ids[0, token["prompt_length"]:].tolist() == list(node.raw_token_ids[:raw_index])
@@ -223,11 +227,11 @@ def test_token_anatomy_reads_every_layer_and_its_units(
     v = int(token["token_id"])
     h = taps.out[-1].clone().requires_grad_(True)
     with torch.enable_grad():
-        norm = spec.final_norm
+        norm = model_layers.final_norm
         r = torch.rsqrt(h.pow(2).mean() + norm.eps).detach()
-        logit = (h * r * norm.gain()) @ spec.unembed[v].float()
+        logit = (h * r * norm.gain()) @ get_unembedding(session.model)[v].float()
         (u_brute,) = torch.autograd.grad(logit, h)
-    u = unembed_cotangent(spec, taps.out[-1], v)
+    u = unembed_cotangent(session.model, model_layers, taps.out[-1], v)
     torch.testing.assert_close(u, u_brute)
     unit_scales = session.units.runtime.scales()
     for L, layer in enumerate(anatomy["layers"]):
@@ -279,31 +283,31 @@ def test_sandwich_blocks_hold_their_output_norms_scale(tmp_path: Any, monkeypatc
     factory = TinySessionFactory(TinyCheckpoint.write(tmp_path, "gemma3_text"), tmp_path / "seed")
     try:
         session = factory()
-        spec = model_spec(session.model)
-        assert spec.blocks[0].mlp_out_norm is not None and spec.blocks[0].attn_out_norm is not None
+        anatomy_ = model_anatomy(session.model)
+        assert anatomy_.layers[0].mlp_out_norm is not None and anatomy_.layers[0].mixer_out_norm is not None
         r_lens = _install_lens(session, "R", seed=4)
         session.add_probe("head/L1h0")
         node = _node(session, max_tokens=4)
         seen = _spy_taps(monkeypatch)
         anatomy = session.token_anatomy(node.id, 1, units=3, patterns=0)["measurements"]["anatomy"]
         (_ids, taps), = seen
-        u = unembed_cotangent(spec, taps.out[-1], int(anatomy["token"]["token_id"]))
+        u = unembed_cotangent(session.model, anatomy_, taps.out[-1], int(anatomy["token"]["token_id"]))
         for L, layer in enumerate(anatomy["layers"]):
-            block = spec.blocks[L]
+            lay = anatomy_.layers[L]
             act = taps.acts[L].clone().requires_grad_(True)
             z = taps.z[L].clone().requires_grad_(True)
             with torch.enable_grad():
-                x = block.mlp.down(act)
-                r = torch.rsqrt(x.pow(2).mean() + block.mlp_out_norm.eps).detach()  # type: ignore[union-attr]
-                out = (taps.mid[L] + x * r * block.mlp_out_norm.gain()) * block.scale()  # type: ignore[union-attr]
-                J_out = torch.eye(u.shape[0]) if L == len(spec.blocks) - 1 else r_lens.matrix(L, "out")
+                x = cast(DenseMLP, lay.mlp).down(act)
+                r = torch.rsqrt(x.pow(2).mean() + lay.mlp_out_norm.eps).detach()  # type: ignore[union-attr]
+                out = (taps.mid[L] + x * r * lay.mlp_out_norm.gain()) * lay.scale()  # type: ignore[union-attr]
+                J_out = torch.eye(u.shape[0]) if L == anatomy_.n_layers - 1 else r_lens.matrix(L, "out")
                 (g_act,) = torch.autograd.grad(u @ (J_out @ out), act)
-                o = block.attn.o(z)
-                r = torch.rsqrt(o.pow(2).mean() + block.attn_out_norm.eps).detach()  # type: ignore[union-attr]
-                mid = taps.block_in[L] + o * r * block.attn_out_norm.gain()  # type: ignore[union-attr]
+                o = lay.mixer.out(z)
+                r = torch.rsqrt(o.pow(2).mean() + lay.mixer_out_norm.eps).detach()  # type: ignore[union-attr]
+                mid = taps.block_in[L] + o * r * lay.mixer_out_norm.gain()  # type: ignore[union-attr]
                 (g_z,) = torch.autograd.grad(u @ (r_lens.matrix(L, "mid") @ mid), z)
             neurons = (g_act * taps.acts[L]).detach()
-            heads = (g_z * taps.z[L]).detach().reshape(block.attn.n_heads, -1).sum(dim=1)
+            heads = (g_z * taps.z[L]).detach().reshape(lay.mixer.n_heads, -1).sum(dim=1)
             for unit in layer["neurons"]:
                 assert unit["contribution"] == pytest.approx(float(neurons[unit["index"]]), abs=1e-5)
             for unit in layer["heads"]:
@@ -610,13 +614,13 @@ def test_unit_activity_equals_the_unit_probes_at_the_same_tokens(tiny_session: A
         assert mine == sorted(mine, reverse=True)
     population = activity["population"]
     assert population is not None and population["encoding"] == POPULATION_ENCODING
-    spec = model_spec(session.model)
-    assert [layer["layer"] for layer in population["layers"]] == list(range(len(spec.blocks)))
+    anatomy = model_anatomy(session.model)
+    assert [layer["layer"] for layer in population["layers"]] == list(range(anatomy.n_layers))
     full = {
         layer["layer"]: (decode_population(layer["neurons"]), decode_population(layer["heads"]))
         for layer in population["layers"]
     }
-    assert full[1][0].shape == (spec.blocks[1].d_ff,) and full[2][1].shape == (spec.blocks[2].n_heads,)
+    assert full[1][0].shape == (anatomy.layers[1].d_ff,) and full[2][1].shape == (anatomy.layers[2].mixer.n_heads,)
     assert float(full[1][0][3]) == pytest.approx(traces["neuron/L1n3"][2], rel=2e-3, abs=2e-3)
     assert float(full[2][1][1]) == pytest.approx(traces["head/L2h1"][2], rel=2e-3, abs=2e-3)
     listed = {(p["kind"], p["layer"], p["index"]) for p in top}
@@ -702,3 +706,215 @@ def test_unit_activity_needs_unit_statistics(tiny_session: Any, monkeypatch: pyt
     with pytest.raises(UnitsUnavailableError) as info:
         session.unit_activity(node.id)
     assert info.value.user_message()[0] == 422
+
+
+# -- LayerNorm families: GPT-2 and GPT-NeoX (Pythia) -------------------------------
+
+
+@pytest.fixture(params=["gpt2", "gpt_neox"])
+def layernorm_session(request: pytest.FixtureRequest, tmp_path: Any) -> Iterator[Any]:
+    """A warmed tiny session on GPT-2 (Conv1D projections, learned positions,
+    sequential blocks) or GPT-NeoX (parallel blocks, partial rotary), both
+    with LayerNorms and an ungated GELU MLP."""
+    from tests.support.sessions import TinyCheckpoint, TinySessionFactory
+
+    factory = TinySessionFactory(TinyCheckpoint.write(tmp_path, request.param), tmp_path / "seed")
+    try:
+        yield factory()
+    finally:
+        factory.close()
+
+
+def _centre(x: torch.Tensor) -> torch.Tensor:
+    return x - x.mean(-1, keepdim=True)
+
+
+def test_layernorm_taps_decompose_each_block_output(layernorm_session: Any) -> None:
+    """The taps hold on GPT-2's and GPT-NeoX's blocks: the block input is the
+    embedding (with GPT-2's learned position), and the attention and MLP
+    writes are their output projections' outputs, on a parallel block too
+    (where ``mid`` is the input plus the attention's write)."""
+    from drowse.fit.capture import _capture_all_hidden_states
+
+    session = layernorm_session
+    anatomy = model_anatomy(session.model)
+    assert anatomy.final_norm.centred and all(lay.centred for lay in anatomy.layers)
+    parallel = session.model.config.model_type == "gpt_neox"
+    assert all(lay.parallel == parallel for lay in anatomy.layers)
+    ids = session.tokenizer("the cat sat", return_tensors="pt")["input_ids"]
+    p = int(ids.shape[1]) - 1
+    taps = tap_token(session.model, anatomy, ids, p, patterns=False)
+    hidden = _capture_all_hidden_states(session.model, session.layers, ids)
+    with torch.no_grad():
+        embedded = session.model(ids, output_hidden_states=True).hidden_states[0]
+    torch.testing.assert_close(taps.block_in[0], embedded[0, p].float())
+    for L in range(anatomy.n_layers):
+        torch.testing.assert_close(taps.out[L], hidden[L][0, p].float(), rtol=1e-5, atol=1e-6)
+    whole = taps.block_in + taps.attention_write + taps.mlp_write + taps.steering_write
+    torch.testing.assert_close(whole, taps.out, rtol=0, atol=1e-6)
+    torch.testing.assert_close(taps.attention_write, torch.stack(taps.attn_out), rtol=0, atol=1e-6)
+    torch.testing.assert_close(taps.mlp_write, torch.stack(taps.mlp_out), rtol=0, atol=1e-5)
+
+
+def test_layernorm_contributions_match_autograd_through_the_model(
+    layernorm_session: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Contributions on LayerNorm blocks equal autograd through the model's
+    own projections (GPT-2's ``Conv1D`` included) of the R-linearized logit,
+    with the final LayerNorm's scale held and every write centred (a
+    LayerNorm removes the mean before any reader sees it); a head's
+    activation is its centred write's norm."""
+    session = layernorm_session
+    anatomy_ = model_anatomy(session.model)
+    r_lens = _install_lens(session, "R", seed=5)
+    node = _node(session, max_tokens=5)
+    seen = _spy_taps(monkeypatch)
+    anatomy = session.token_anatomy(node.id, 2, units=4, patterns=2)["measurements"]["anatomy"]
+    assert anatomy["units_absent"] is None
+    (_ids, taps), = seen
+    v = int(anatomy["token"]["token_id"])
+    ln_f = cast(Any, anatomy_.final_norm.module)
+    h = taps.out[-1].clone().requires_grad_(True)
+    with torch.enable_grad():
+        x = _centre(h)
+        r = torch.rsqrt(x.pow(2).mean() + ln_f.eps).detach()
+        logit = (x * r * ln_f.weight + ln_f.bias) @ get_unembedding(session.model)[v].float()
+        (u_brute,) = torch.autograd.grad(logit, h)
+    with torch.no_grad():  # the linearization is taken at the model's own logit
+        real = session.model.get_output_embeddings()(ln_f(taps.out[-1]))[v]
+    assert float(logit.detach()) == pytest.approx(float(real), abs=1e-4)
+    u = unembed_cotangent(session.model, anatomy_, taps.out[-1], v)
+    torch.testing.assert_close(u, u_brute)
+    n = anatomy_.n_layers
+    for L, layer in enumerate(anatomy["layers"]):
+        lay = anatomy_.layers[L]
+        act = taps.acts[L].clone().requires_grad_(True)
+        z = taps.z[L].clone().requires_grad_(True)
+        J_out = torch.eye(u.shape[0]) if L == n - 1 else r_lens.matrix(L, "out")
+        with torch.enable_grad():
+            out = taps.mid[L] + cast(DenseMLP, lay.mlp).down(act)
+            (g_act,) = torch.autograd.grad(u @ (J_out @ _centre(out)), act)
+            mid = taps.block_in[L] + lay.mixer.out(z)
+            (g_z,) = torch.autograd.grad(u @ (r_lens.matrix(L, "mid") @ _centre(mid)), z)
+        neurons = (g_act * taps.acts[L]).detach()
+        hd = lay.mixer.head_dim
+        heads = (g_z * taps.z[L]).detach().reshape(lay.mixer.n_heads, hd).sum(dim=1)
+        assert [unit["index"] for unit in layer["neurons"]] == neurons.abs().topk(len(layer["neurons"])).indices.tolist()
+        for unit in layer["neurons"]:
+            assert unit["contribution"] == pytest.approx(float(neurons[unit["index"]]), abs=1e-5)
+        for unit in layer["heads"]:
+            i = unit["index"]
+            assert unit["contribution"] == pytest.approx(float(heads[i]), abs=1e-5)
+            only = torch.zeros_like(taps.z[L])
+            only[i * hd:(i + 1) * hd] = taps.z[L][i * hd:(i + 1) * hd]
+            with torch.no_grad():
+                write = lay.mixer.out(only) - lay.mixer.out(torch.zeros_like(only))
+            assert unit["activation"] == pytest.approx(float(_centre(write).norm()), rel=1e-4, abs=1e-5)
+    patterns = anatomy["patterns"]
+    assert patterns is not None and len(patterns) == 2
+    for pattern in patterns:
+        assert sum(pattern["weights"]) == pytest.approx(1.0, abs=1e-4)
+
+
+def test_layernorm_unit_activity_equals_the_unit_probes(layernorm_session: Any) -> None:
+    """Unit activity on GPT-2 and GPT-NeoX reads what the live unit probes
+    read at the same tokens (an ungated neuron's one pole, a head's centred
+    write norm)."""
+    session = layernorm_session
+    session.add_probe("neuron/L1n3")
+    session.add_probe("head/L2h1")
+    node = _node(session, max_tokens=5)
+    activity = session.unit_activity(
+        node.id, top=4, units=["neuron/L1n3", "head/L2h1"], raw_index=2, layers=[1, 2],
+    )
+    traces = activity["traces"]
+    for raw_index in range(len(node.raw_token_ids)):
+        replay = session.units.token_readout(node.id, raw_index)["measurements"]
+        readings = replay["instruments"]["units"]["readings"]
+        for name in traces:
+            assert traces[name][raw_index] == pytest.approx(readings[name]["value"], abs=1e-5)
+    assert [p["kind"] for p in activity["top"]] == ["neuron"] * 4 + ["head"] * 4
+    population = activity["population"]
+    assert population is not None
+    anatomy = model_anatomy(session.model)
+    assert [(layer["n_neurons"], layer["n_heads"]) for layer in population["layers"]] == [
+        (anatomy.layers[L].d_ff, anatomy.layers[L].mixer.n_heads) for L in (1, 2)
+    ]
+
+
+@pytest.mark.parametrize(("model_type", "found"), [
+    ("qwen3_moe", "mixture-of-experts MLP"),
+    ("qwen3_5_text", "Gated DeltaNet mixer"),
+])
+def test_the_replay_refuses_layers_it_cannot_read(model_type: str, found: str) -> None:
+    """The units family describes these layers, but the replay's neurons are a
+    dense down projection's input and its heads are softmax attention's."""
+    from drowse.errors import UnsupportedBlockError
+    from drowse.loom.node_replay import replay_anatomy
+    from tests.support.anatomy import tiny_model
+
+    anatomy = model_anatomy(tiny_model(model_type))
+    with pytest.raises(UnsupportedBlockError, match=found) as info:
+        replay_anatomy(anatomy)
+    assert info.value.layer is not None
+
+
+def _held(norm: Any, x: torch.Tensor) -> torch.Tensor:
+    """``norm`` applied to ``x`` with its scale held constant (the LN rule)."""
+    if norm is None:
+        return x
+    centred = x - x.mean(-1, keepdim=True) if norm.centred else x
+    return centred * norm.rscale(x).detach() * norm.gain()
+
+
+@pytest.mark.parametrize("model_type", ["gpt2", "gpt_neox", "olmo3"])
+def test_the_replay_reads_every_layout_the_anatomy_admits(model_type: str) -> None:
+    """On bare tiny models of each layout the replay admits beyond pre-norm
+    and sandwich blocks (GPT-2's ``Conv1D``, GPT-NeoX's parallel blocks,
+    OLMo 3's outputs-only norms): the taps decompose each block's output,
+    the patterns are distributions, and the contributions through any
+    cotangent equal autograd through the model's own modules with the output
+    norms' scales held, centred under LayerNorms."""
+    from drowse.fit.capture import _capture_all_hidden_states
+    from drowse.loom.node_replay import replay_anatomy
+    from drowse.model.arch import get_layers
+    from tests.support.anatomy import tiny_model as unit_tiny_model
+
+    model = unit_tiny_model(model_type)
+    parts = replay_anatomy(model_anatomy(model))
+    ids = torch.randint(3, 64, (1, 9), generator=torch.Generator().manual_seed(1))
+    p = 8
+    with eager_attention(parts, True):
+        taps = tap_token(model, parts, ids, p, patterns=True)
+    hidden = _capture_all_hidden_states(model, get_layers(model), ids)
+    gen = torch.Generator().manual_seed(2)
+    for lay in parts.layers:
+        L = lay.layer
+        torch.testing.assert_close(taps.out[L], hidden[L][0, p].float(), rtol=1e-5, atol=1e-5)
+        out_norm = lay.mixer_out_norm
+        attn_write = taps.attn_out[L] if out_norm is None else cast(Any, out_norm.module)(taps.attn_out[L])
+        torch.testing.assert_close(taps.mid[L], taps.block_in[L] + attn_write, rtol=0, atol=1e-5)
+        assert taps.patterns is not None
+        rows = taps.patterns[L]
+        assert rows.shape == (lay.mixer.n_heads, p + 1)
+        torch.testing.assert_close(rows.sum(-1), torch.ones(lay.mixer.n_heads))
+
+        def written(x: torch.Tensor) -> torch.Tensor:
+            return x - x.mean(-1, keepdim=True) if lay.centred else x
+
+        g = torch.randn(taps.out.shape[-1], generator=gen)
+        act = taps.acts[L].clone().requires_grad_(True)
+        z = taps.z[L].clone().requires_grad_(True)
+        with torch.enable_grad():
+            out = (taps.mid[L] + _held(lay.mlp_out_norm, cast(DenseMLP, lay.mlp).down(act))) * lay.scale()
+            (g_act,) = torch.autograd.grad(g @ written(out), act)
+            mid = taps.block_in[L] + _held(out_norm, lay.mixer.out(z))
+            (g_z,) = torch.autograd.grad(g @ written(mid), z)
+        torch.testing.assert_close(
+            neuron_contributions(lay, g, taps.acts[L], taps.mlp_out[L]),
+            (g_act * taps.acts[L]).detach(), rtol=1e-4, atol=1e-5,
+        )
+        torch.testing.assert_close(
+            head_contributions(lay, g, taps.z[L], taps.attn_out[L]),
+            (g_z * taps.z[L]).detach().reshape(lay.mixer.n_heads, -1).sum(1), rtol=1e-4, atol=1e-5,
+        )

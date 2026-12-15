@@ -14,7 +14,7 @@ import pytest
 
 from drowse import SamplingConfig, TokenEvent
 from tests.support.sessions import TinyCheckpoint, TinySessionFactory
-from tests.support.tiny_models import FAMILIES, byte_tokenizer
+from tests.support.tiny_models import BASE_FAMILIES, FAMILIES, byte_tokenizer
 
 
 def test_tiny_session_is_real_and_warm(tiny_session: Any) -> None:
@@ -103,14 +103,14 @@ def test_app_client_serves_the_real_session(tiny_session: Any, app_client: Any) 
 
 
 @pytest.mark.parametrize("family", sorted(set(FAMILIES) - {"llama"}))
-def test_other_chat_families_load_and_generate(
+def test_other_families_load_and_generate(
     family: str, tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
     checkpoint = TinyCheckpoint.write(tmp_path_factory.mktemp(family), family)
     factory = TinySessionFactory(checkpoint, tmp_path_factory.mktemp(f"{family}-seed"))
     try:
         session, _script = factory.scripted("ok", warm=False)
-        assert session.scene_grammar is not None
+        assert (session.scene_grammar is None) == (family in BASE_FAMILIES)
         assert session.generate("hi").first.text == "ok"
     finally:
         factory.close()

@@ -217,8 +217,8 @@ RMSNorms before RoPE, scores `q.k * scaling` capped by
 
 ## Anatomy (`anatomy.py`)
 
-`BlockSpec` is exact enough for transport and refuses everything else; units
-and residual capture need less. `model_anatomy(model)` reads every decoder
+`BlockSpec` is exact enough for transport and refuses everything else; units,
+residual capture and the node replay need less. `model_anatomy(model)` reads every decoder
 layer's parts from the module tree, following neuron-lens's `anatomy.parts`,
 for every family neuron-lens catalogs (memoized like `model_spec`; norm gains
 probe, so the first call is model work):
@@ -228,7 +228,7 @@ probe, so the first call is model work):
 | `mixer_in_norm`, `mixer_out_norm`, `mlp_in_norm`, `mlp_out_norm` | `Norm` (module, `centred` for GPT-NeoX's and GPT-2's LayerNorms, `offset`, `gain()`, `rscale(x)`) or `None`, by layout: pre-norm (`input_layernorm`, `post_attention_layernorm` before the MLP; GPT-2's `ln_1`, `ln_2`), sandwich (`pre_feedforward_layernorm` present), outputs-only (no `input_layernorm`: OLMo 3, Olmo Hybrid's attention layers) |
 | `mixer` (`Mixer`) | `kind` `attention` or `deltanet`, `out` (the output projection, whose input is the heads' outputs side by side; GPT-2's `attn.c_proj`), `n_heads` (a DeltaNet's value heads), `head_dim`, `n_kv_heads` (a DeltaNet's key heads), `key_dim`, `gated` (each `out` input coordinate gated: Qwen3.5's attention with the gate in `q_proj`, every DeltaNet), `query_width` |
 | `mlp` | `DenseMLP` (`gate`, `up`, `down`, `act`, `d_ff`; GPT-NeoX's ungated `dense_h_to_4h` and GPT-2's `c_fc` have `up=None`, one pole) or `SparseMLP` (`router`, `experts` with `gate_up_proj` `[E, 2I, d]` and `down_proj` `[E, d, I]`, `top_k`, `shared` and `shared_gate`; `d_ff = E·I + I_shared`) |
-| `scalar`, `parallel` | Gemma 4's `layer_scalar`; GPT-NeoX's parallel residual |
+| `scalar`, `parallel`, `centred` | Gemma 4's `layer_scalar`; GPT-NeoX's parallel residual; whether the layer's norms are LayerNorms |
 
 `mid_point` is the module whose input is the residual the MLP reads (its input
 norm, or the MLP where it has none): the lens's `mid` capture, the neutral mid
@@ -261,7 +261,8 @@ before the scalar; `attn_neuron_write(lay, n)` is its column `n`;
 own, its convolution's taps summed) and gate rows (`q_proj`'s gate half; a
 DeltaNet's `z`), and `query_neuron_rows(lay)` a DeltaNet's key and query rows
 (taps summed), each times the mixer input norm's gain. Under LayerNorms
-(GPT-NeoX) writes and read rows are centred, as neuron-lens's `centre`.
+(GPT-NeoX, GPT-2; `LayerAnatomy.centred`) writes and read rows are centred,
+as neuron-lens's `centre`.
 `head_read_rows(spec, h)` gives a dense block's query rows and the KV head's key
 and value rows (keys as values when `v` is absent), each times the attention
 input norm's gain. An index outside the layer, or a kind the layer lacks,
