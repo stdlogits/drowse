@@ -228,9 +228,9 @@ term's identity and restricts its fragments before grouping.
 
 Composition groups terms by trigger. Within a group, vectors and `~`/`|`
 results fold to rank-1 frames, ablations contribute collapse axes and affine
-`%` terms their basis and target, and all of them become one
-`SynthesizedSubspace` per layer (`geometry/inject.py::synthesize_subspace`),
-so terms sharing a layer superpose rather than collide. Orthonormalization
+`%` terms their basis and target, and all of them become one merged affine
+subspace per layer (drowse-core's `compose::synth`), so terms sharing a layer
+superpose rather than collide. Orthonormalization
 runs on (write, read) pairs in the Mahalanobis metric, push first, and the
 leftover ablation operator is diagonalized, so partial, repeated, negative and
 non-orthogonal ablations get exact per-axis coefficients. Each curved `%` term
@@ -240,7 +240,11 @@ span is orthogonalized against them. The one term that is not a residual
 injection is unit ablation: a `UnitOp` pre-hook blends a unit's activation
 toward its neutral mean (a sparse layer's neurons and experts: a
 `SparseUnitOp` forward hook adds the change times the unit's write to its
-experts' output).
+experts' output). Composition ends in one backend-neutral `Program`
+(drowse-core's `program`): the controls, per-layer residual writes (curved,
+then affine) and unit writes, and one foot slot per curved write; the torch
+hooks in `steering/hooks.py` run it, and the core's f64 `reference` runs it
+too, as the conformance oracle.
 
 ### 6.3 The kernel
 
@@ -271,7 +275,7 @@ extrapolation.
 The kernel applies no gain. Two decisions make one coefficient scale mean the
 same across very different fits:
 
-- **Whitened-unit targets.** `synthesize_subspace` makes each push target a
+- **Whitened-unit targets.** The synthesis makes each push target a
   whitened unit direction and sets the share to the whitened displacement. Raw
   node distance cannot be the knob: a tight pole and a far persona centroid
   sit orders of magnitude apart in distance from neutral.
@@ -280,17 +284,20 @@ same across very different fits:
   lands in one α band. Affine `along` is unclamped: a high-share layer
   overshoots by design, bounded by the whitened-unit target.
 
-The constants live in `steering/hooks.py` with their calibration notes: affine
-`eff_along_L = share_L · _SUBSPACE_GAIN` (8), with α ≈ 0.5 expressive and 1.0
-strong; curved `eff_along_L = along · share_L · _MANIFOLD_ALONG_GAIN` (2),
+The constants live in drowse-core's `compose/lower.rs` (calibration notes in
+`drowse/steering/AGENTS.md`): affine `eff_along_L = share_L · SUBSPACE_GAIN`
+(8), with α ≈ 0.5 expressive and 1.0 strong; curved `eff_along_L = along ·
+share_L · MANIFOLD_ALONG_GAIN` (2),
 where `eff_along = 1` lands on the node (periodic fits clamp it there, so no
 layer wraps to another node). An ablation's κ is divided by `eff_along`, so
 its strength is exactly the user's coefficient.
 
 ### 6.5 Triggers and gates
 
-`TriggerContext` carries the phase, thinking state, generation step and latest
-gate scalars; only dynamic terms read it. A gate key names a probe plus a
+Each driver tells the steering manager what every forward is
+(`begin_forward`: phase, thinking state, generation step, sink column, latest
+gate scalars); the program's controls are evaluated once there into a frame
+of booleans, and only dynamic writes read it. A gate key names a probe plus a
 channel: geometry produces every channel (axis, `:fraction`, `:membership`,
 `@label`, `~label`), lens, SAE and unit probes one strength axis. A unit gate
 needs no attached probe; any other gate naming no attached probe is inactive.

@@ -26,10 +26,11 @@ narrow protocols (`render.ConversationHistory`).
 ## Decode loop
 
 `generate_steered` runs on a worker thread under `torch.inference_mode()`. Each
-iteration: stop check, `step_id = len(generated_ids)`, write `TriggerContext`
-(`is_prefill`, `thinking`, `gen_step`), forward, `step_callback(step_id)`,
-`score_callback(step_id)` into `trigger_ctx.probe_scores`, sample,
-thinking/stop bookkeeping, `on_token(..., step_id)`.
+iteration: stop check, `step_id = len(generated_ids)`,
+`steering.begin_forward(prefill=, thinking=, gen_step=, sink_column=,
+scores=)` (the scores the previous forward's `score_callback` read), forward,
+`step_callback(step_id)`, `score_callback(step_id)`, sample, thinking/stop
+bookkeeping, `on_token(..., step_id)`; `steering.reset()` in the `finally`.
 
 - Sink, gate callback and tap share one `step_id`, and instrument runs key
   per-forward stashes on it, so gate and display reads of one forward pair

@@ -2,18 +2,21 @@
 
 The steering language and its lowering: the expression grammar and its IR
 (`Steering`), triggers and probe gates, the composer that turns a steering
-stack into a `SteeringPlan`, and the forward hooks that run it. The kernel
-math (`subspace_inject`, `synthesize_subspace`, fold and projection) lives in
-`drowse/geometry/`; this package decides what is injected, where, when and how
-strongly.
+stack into a `SteeringPlan`, and the forward hooks that run it. Composition
+and lowering (the per-group synthesis, gains, κ compensation, curved overlap
+and orthogonalization, unit lowering, per-forward control evaluation) are
+drowse-core's `compose` and `program` modules, which produce one
+backend-neutral `_core.Program`; the curved kernel (`subspace_inject`), fold
+and projection live in `drowse/geometry/`. This package resolves artifacts,
+decides what is injected, where and when, and runs the program in torch.
 
 | Module | Owns |
 |---|---|
 | `grammar.py` | The Python surface of drowse-core's grammar (`crates/drowse-core/src/grammar/`: lexer, parser, fold, formatter): `parse_expr`, `format_expr`, `referenced_selectors` and the conversion between the core's tuples and the IR dataclasses; `TermPart` (one term with its trigger as clause text and as `phase`/`first_n`/`after_n`/`gate`, and a projection's `(base, operator, onto)`, for `POST .../steering/validate`); term types `ProjectedTerm`, `AblationTerm`, `UnitAblationTerm`, `ManifoldTerm`; `LayerScope`, `format_layer_clause`, `split_layer_clause`; `DEFAULT_COEFF = 0.5`, `DEFAULT_ABLATION_COEFF = 1.0` |
 | `terms.py` | `Steering` (frozen IR), `AlphaEntry`, `SteeringStackEntry`, `term_entry` / `entry_trigger` / `entry_coeff` |
-| `triggers.py` | `Trigger` + presets, `ProbeGate`, `TriggerContext` |
-| `composer.py` | `SteeringComposer` (stack, scopes, resolution, composition, plan cache, stack queries, `term_layers`), `SteeringScope`, `TermLayers`, `resolve_scope_role`, `select_term_layers`, `affine_manifold_push`, the `ArtifactSource` / `NeutralSource` / `UnitSource` protocols |
-| `hooks.py` | `SteeringPlan`, `_lower_affine_subspaces`, `AffineOp`, `SteeringHook`, `UnitTerm` / `UnitOp` / `UnitHook` and `SparseUnitOp` / `SparseUnitHook` (unit ablation), `SteeringManager`, `install_persistent_offset_hooks`, the gain constants |
+| `triggers.py` | `Trigger` + presets, `ProbeGate`, `TriggerWire` (`Trigger.wire` / `from_wire`, the core's `Control`), `Trigger.fires` (drowse-core's `Control::fires`, for code that asks one trigger directly) |
+| `composer.py` | `SteeringComposer` (stack, scopes, resolution, composition, plan cache, stack queries, `term_layers`), `SteeringScope`, `PlanBuilder` (the torch side of `_core.Composer`: `add_vector` / `add_ablation` / `add_manifold` / `add_unit_ablation`, raw `add_push` / `add_ablate`, `build`), `TermLayers`, and thin wrappers over the core's `resolve_scope_role`, `select_term_layers`, `affine_manifold_push`, `term_layers`; the `ArtifactSource` / `NeutralSource` / `UnitSource` protocols |
+| `hooks.py` | the torch executor: `SteeringPlan` (a `_core.Program` plus the unit sites it hooks), `AffineOp` / `CurvedOp` / `UnitOp` / `SparseUnitOp` built from program writes, `SteeringHook` / `UnitHook` / `SparseUnitHook`, `SteeringManager` (`begin_forward` / `reset`), `install_persistent_offset_hooks` |
 
 Layering: `grammar`/`terms`/`triggers` sit above `store` (parsing resolves bare
 atoms against installed manifolds: `store.selectors.selector_index` hands the
@@ -25,9 +28,12 @@ Lower layers that must refuse work under steering take
 
 Flow: text → `parse_expr` → `Steering` → `SteeringComposer.open_scope`
 (`resolve` + role policy) → `SteeringScope.__enter__` → `push` →
-`rebuild_hooks` → `plan_for` (cache) → `compose` → `SteeringPlan` →
-`SteeringManager.install` → `SteeringPlan.lower` → `AffineOp` / curved groups
-on `SteeringHook`s, or the compiled offset buffers.
+`rebuild_hooks` → `plan_for` (cache) → `compose` (`PlanBuilder` over
+`_core.Composer`) → `SteeringPlan` → `SteeringManager.install` →
+`SteeringPlan.lower` → `CurvedOp` / `AffineOp` on `SteeringHook`s, or the
+compiled offset buffers. Each driver tells the manager what every forward is
+(`begin_forward`), which evaluates the program's controls once into the frame
+the hooks read.
 
 ## Expression grammar (authoritative)
 
@@ -148,7 +154,7 @@ positions from 0, thinking included. A gate cannot fire during prefill, so
 ### Probe gates
 
 The gate's probe string is stored verbatim in `ProbeGate.probe` and equals a
-scalar key the read side writes into `TriggerContext.probe_scores`: the
+scalar key of the scores a driver hands `SteeringManager.begin_forward`: the
 attached probe's exact name plus a channel suffix (a probe attached as
 `default/emotions` is gated as `default/emotions@happy`).
 
@@ -161,10 +167,10 @@ attached probe's exact name plus a channel suffix (a probe attached as
 | `p~label` | `Assignment` | geometry: soft-assignment probability, [0, 1] |
 
 Channel semantics and units are in `drowse/readout/AGENTS.md`. A dotted probe
-name takes only the axis forms. `Trigger.active` treats a missing key as
-inactive, never an error. The decode loop replaces `probe_scores` after every
-forward, so a gate on forward t reads the reading scored after forward t−1
-(the prefill for the first decode step). Validation is at generation preflight
+name takes only the axis forms. `Control::fires` treats a missing key or a
+NaN score as inactive, never an error. The decode loop passes the scores read
+after forward t−1 to forward t's `begin_forward` (the prefill's for the first
+decode step). Validation is at generation preflight
 in `ReadPlane.resolve_gates` (`generation/read_plane.py`): a gate naming a
 lens/SAE probe on a channel its family cannot produce raises
 `UnsupportedProbeChannelError` (400); geometry accepts every channel; a unit
@@ -279,9 +285,9 @@ layer (`WhitenerError` otherwise).
 | `(α, trigger)` vector | profile → `fold_directions_to_subspace` (neutral-anchored rank-1 ray, + pole at `‖d_L‖`) → `affine_manifold_push(folded, "+")`, coefficient α |
 | `ProjectedTerm` | `project_profile(base, onto, op, whitener=…)`, memoized on the identities of base, onto and whitener under the clause-free key (one projection serves every clause), never registered → folded and pushed like a vector |
 | `AblationTerm` | target profile's per-layer direction(s) → ablate fragment with its coefficient |
-| `UnitAblationTerm` | `resolve` checks the unit against the model (`UnitIndexError` 400); `compose` takes its `UnitSite` (module, coordinate span, neutral mean) from `UnitSource.site` and registers `SteeringPlan.add_unit_ablation(…, coeff, trigger)`; it joins no affine group. The plan cache records the neutral unit statistics it read. Without unit statistics: `UnitsUnavailableError` (422); on a model the anatomy refuses: `UnsupportedBlockError` (422); on a query neuron: `UnitsUnavailableError` (422) |
+| `UnitAblationTerm` | `resolve` checks the unit against the model (`UnitIndexError` 400); `compose` takes its `UnitSite` (module, coordinate span, neutral mean) from `UnitSource.site` and registers `PlanBuilder.add_unit_ablation(name, site, coeff, trigger=…)`; it joins no affine group. The plan cache records the neutral unit statistics it read. Without unit statistics: `UnitsUnavailableError` (422); on a model the anatomy refuses: `UnsupportedBlockError` (422); on a query neuron: `UnitsUnavailableError` (422) |
 | affine `ManifoldTerm` | `affine_manifold_push(manifold, position)`, coefficient `along` (`onto` is vacuous and dropped) |
-| curved `ManifoldTerm` | `SteeringPlan.add_manifold(…, layers=…)` (its own term) |
+| curved `ManifoldTerm` | `PlanBuilder.add_manifold(…, layers=…)` (its own term; `validate_runtime_geometry` runs first, in Python) |
 
 **Layer scoping.** Before grouping, `select_term_layers(key, fitted, scope,
 n_layers=…)` turns each term's `LayerScope` into layers: `fitted` is a
@@ -303,9 +309,9 @@ and the layers its clause selects. Each term is weighed alone and unscoped: a
 push by its whitened displacement `‖Δ_L‖_M`, a curved `%` by its baked share,
 an ablation evenly, a unit at its own layer.
 
-Push and ablate fragments group by trigger equality; each group becomes one
-`synthesize_subspace` call (one merged affine subspace per layer, push wins a
-direction shared with an ablation) registered as `__affine__<i>`. Distinct
+Push and ablate fragments group by trigger equality (the core's `Control`);
+drowse-core synthesizes each group (`compose::synth`) into one merged affine
+subspace per layer, push winning a direction shared with an ablation. Distinct
 triggers make distinct groups, each normalizing shares over the union of its
 terms' layers, so a scoped term sharing a trigger with an unscoped one is
 normalized over the union, and a scoped term alone in its group over its
@@ -329,32 +335,37 @@ iff `trigger.prompt and trigger.gate is None`) gates prefix-cache reuse;
 `ConcurrentExtractionError` for artifact-producing work inside a scope, whose
 hooks would bake into the artifact.
 
-## Lowering and hooks (`hooks.py`)
+## Lowering (drowse-core) and the torch executor (`hooks.py`)
 
-`SteeringPlan.lower(device, dtype)` places curved groups first at each layer (a
-curved term lowers only at the layers of its `shares`). Two curved spans
-sharing a layer with max Mahalanobis |cosine| (`B_new · P_prevᵀ`) above
-`_CURVED_ORTHO_TOL = 1e-3` raise `OverlappingManifoldError` (422); disjoint
-layer clauses let one curved manifold appear twice (`m%a{0-3} + m%b{4-7}`).
-Each affine term then goes through `_lower_affine_subspaces`, the single
-affine lowering: mean-1 share normalization, orthogonalization against the
+`_core.Composer.finish` lowers everything into one `Program` (DESIGN.md
+§2.1): the used controls (`controls[0]` always-on), the gate keys, per layer
+the residual writes (curved first, then affine) and the unit writes, and one
+state slot per curved write (its foot). Two curved spans sharing a layer with
+max Mahalanobis |cosine| (`B_new · P_prevᵀ`) above `CURVED_ORTHO_TOL = 1e-3`
+raise `OverlappingManifoldError` (422) at composition; disjoint layer clauses
+let one curved manifold appear twice (`m%a{0-3} + m%b{4-7}`). Each affine
+group then gets mean-1 share normalization, orthogonalization against the
 curved span at that layer (Mahalanobis-orthogonally through the curved frames'
 `read` rows; the curved term owns shared directions; κ is carried through the
-re-orthonormalization; a fully contained span drops the layer),
-`eff_along = share_L · _SUBSPACE_GAIN`, and `kappa = requested_κ / eff_along`,
-so `eff_along · κ` is exactly the user's ablation coefficient and ablation
-strength is independent of share and gain. The transient `AffineOp` and the
-compiled offsets (`LoweredAffine.offset`) both consume this result.
+re-orthonormalization and snapped to 0 below 1e-9; a fully contained span
+drops the layer), `eff_along = share_L · SUBSPACE_GAIN`, and `kappa =
+requested_κ / eff_along`, so the program's ablation `scale` is exactly the
+user's ablation coefficient. An affine write is a fixed `push` (`eff_along ·
+target @ B`) plus an optional ablation (`read`, `write`, `scale`,
+`mean_proj`), with `eff_along` kept as a diagnostic; `Program.static_offsets`
+sums the always-on pure pushes for the compiled path. `SteeringPlan.lower`
+turns writes into ops for a device/dtype (memoized); `Program.residual(L)` /
+`units(L)` show what a plan lowered to.
 
 ### Gains
 
 `_normalize_shares_mean1` makes `Σ_L share_L = n_layers`, so a 1-layer or
 30-layer fit, 4-dim or 16-dim, lands in the same α band; `n_layers` counts the
 layers a group or curved term acts on. The raw share is
-`SynthesizedSubspace.share` (the whitened push displacement `‖Δ_L‖_M`; a
+synthesis's share (the whitened push displacement `‖Δ_L‖_M`; a
 positive proxy on pure-ablation layers) or a curved fit's baked
 `mahalanobis_share`, which covers exactly its fitted layers and is normalized
-over the term's selected layers. `synthesize_subspace` makes each push target
+over the term's selected layers. The synthesis makes each push target
 whitened-unit, so every target gets the same whitened budget (`Σ_L eff_along_L
 = gain · n_layers`; rationale in `ARCHITECTURE.md` §6.4). Affine `along` has no
 clamp or water-fill: a high-share layer overshoots by design, bounded by the
@@ -362,9 +373,9 @@ whitened-unit target.
 
 | Constant | Value | Applies as | Calibration |
 |---|---|---|---|
-| `_SUBSPACE_GAIN` | 8.0 | affine: `eff_along_L = share_L · 8`, α already folded into the target | gemma-4-12b α sweeps (`formal.casual%formal`, `personas%caveman`, `personas%hacker`): α ≈ 0.5 expressive, α ≈ 1.0 strong / over-steer. Re-fit when frames began writing along `δ` rather than `Σ⁻¹δ`, matching neutral-text NLL cost at α ∈ {0.25, 0.5, 1} (six bipolar concepts on SmolLM2-360M, gemma-3-4b, Llama-3.1-8B, gemma-4-12b). |
-| `_MANIFOLD_ALONG_GAIN` | 2.0 | curved: `eff_along_L = along · share_L · 2`; periodic `BoxDomain`: `min(1, along · 2)` on every layer | `months_loop%january` on gemma-4-12b (`along = 1.0` vivid and coherent), and equal-cost `along` on spectral `emotions` (SmolLM2-360M, gemma-4-12b). `eff_along = 1` lands on the node. |
-| `_MANIFOLD_ONTO_GAIN` | 0.5 | curved: `eff_onto_L = min(1, onto · share_L · 0.5)` | gemma-4-12b `emotions%dominant` at along 0.3: onto ≈ 0.5 sweet spot, 1.0 strong but coherent. Too much `onto` erases per-token variation and loops. |
+| `SUBSPACE_GAIN` | 8.0 | affine: `eff_along_L = share_L · 8`, α already folded into the target | gemma-4-12b α sweeps (`formal.casual%formal`, `personas%caveman`, `personas%hacker`): α ≈ 0.5 expressive, α ≈ 1.0 strong / over-steer. Re-fit when frames began writing along `δ` rather than `Σ⁻¹δ`, matching neutral-text NLL cost at α ∈ {0.25, 0.5, 1} (six bipolar concepts on SmolLM2-360M, gemma-3-4b, Llama-3.1-8B, gemma-4-12b). |
+| `MANIFOLD_ALONG_GAIN` | 2.0 | curved: `eff_along_L = along · share_L · 2`; periodic `BoxDomain`: `min(1, along · 2)` on every layer | `months_loop%january` on gemma-4-12b (`along = 1.0` vivid and coherent), and equal-cost `along` on spectral `emotions` (SmolLM2-360M, gemma-4-12b). `eff_along = 1` lands on the node. |
+| `MANIFOLD_ONTO_GAIN` | 0.5 | curved: `eff_onto_L = min(1, onto · share_L · 0.5)` | gemma-4-12b `emotions%dominant` at along 0.3: onto ≈ 0.5 sweet spot, 1.0 strong but coherent. Too much `onto` erases per-token variation and loops. |
 
 Curved `along` and `onto` are fractions, capped at 1 before gain; a negative
 value raises `SteeringCompositionError` (422) in `add_manifold` because a
@@ -385,33 +396,31 @@ ablation is a dot plus `addcmul_` (cheaper than a tiny GEMM under MPS
 dispatch). Constants are built in fp32 and cast once to the residual dtype.
 There is no norm cap on this path (a flat fit has no RBF to extrapolate).
 
-`SteeringHook.recompose` arms a layer. One always-active `AffineGroup` makes
-the hook static: `hook_fn` is a single `AffineOp.apply` with no `TriggerContext`
-read. Otherwise it walks the groups, skipping inactive triggers
-(`_trigger_active` short-circuits on `is Trigger.BOTH`, and
-`_canonical_trigger` interns equal-to-BOTH triggers at registration so that
-identity holds). Curved groups run `subspace_inject` in fp32 with a
-warm-started foot: the previous token's foot seeds one Gauss-Newton step; a
-cold foot (first fire, or a shape change from a re-prefill or batch change)
-seeds at the origin with `_MANIFOLD_COLD_GN_STEPS = 4`. The last position's
-foot carries from prefill into decode; `reset_manifold_feet()` cold-starts
-every generation.
+`SteeringHook.recompose` arms a layer with its ops. One always-on `AffineOp`
+(control 0) makes the hook static: `hook_fn` is a single `AffineOp.apply`
+with no frame read. Otherwise it walks the ops in program order, skipping an
+op whose control is off in the frame (a list index). A `CurvedOp` runs
+`subspace_inject` in fp32 with a warm-started foot held in the manager's
+state at the write's slot: the carried foot seeds `warm_steps` (1)
+Gauss-Newton steps on a one-row forward; a multi-row forward, or a cold slot,
+seeds at the origin for `cold_steps` (4). The last position's foot carries
+from prefill into decode; `reset()` cold-starts every slot.
 
-**Unit ablation.** `SteeringPlan.add_unit_ablation` records a `UnitTerm`
-(module, input coordinate span, neutral mean, coefficient, trigger);
-`lower_units` groups terms by module and trigger into one `UnitOp`: fp32
-`keep` (1, and `1 − α` on the units' coordinates) and `bias` (0, and `α·mean`)
-constants, composed in registration order when spans overlap. `UnitOp.apply` is
+**Unit ablation.** `PlanBuilder.add_unit_ablation` registers the unit with
+the core, which composes every dense write at one site and control per
+coordinate (`keep ← keep·(1 − α)`, `shift ← shift·(1 − α) + α·mean`, in
+registration order when spans overlap); `UnitOp` scatters that into
+full-width fp32 `keep` / `bias`, and `UnitOp.apply` is
 `x.mul_(keep).add_(bias)` on the projection's input at every position the
 forward carries except the attention sink: the unit means count positions from
-1, so position 0 keeps its own activation. `TriggerContext.sink_column` names
-the column holding absolute position 0 (0 for a forward from the start, `None`
-on incremental decode steps), and the `UnitHook` holds that column aside and
-writes it back. A left-padded batch has per-row sink columns, so
-`session/batch.py` sends a batch with a unit ablation to the serial loop. A
-`UnitHook` is a forward pre-hook on the down or output projection; unit terms
-make `static_offsets()` `None`, since the compiled graph was not traced with a
-module pre-hook.
+1, so position 0 keeps its own activation. The manager's `sink_column` (set
+by `begin_forward`) names the column holding absolute position 0 (0 for a
+forward from the start, `None` on incremental decode steps), and the
+`UnitHook` holds that column aside and writes it back. A left-padded batch has
+per-row sink columns, so `session/batch.py` sends a batch with a unit ablation
+to the serial loop. A `UnitHook` is a forward pre-hook on the down or output
+projection; unit writes make `static_offsets()` `None`, since the compiled
+graph was not traced with a module pre-hook.
 
 `SteeringManager.install(plan, …)`: when the session adopted compiled offset
 buffers (`install_persistent_offset_hooks` runs before `torch.compile` on
@@ -428,14 +437,21 @@ transient or unit hook, so the compiled graph is valid) and `static_steerable()`
 session any transient hook, a unit hook or the units read tap routes to the
 eager original module.
 
-`TriggerContext` is `SteeringManager.ctx`. `generation/decode.py::generate_steered`
-sets `is_prefill`, `thinking` and `gen_step` before each forward and replaces
-`probe_scores` after it; hooks only read it. Hooks write the layer output in
-place and do no host sync (the throughput gate is in the root `AGENTS.md`);
-validation, overlap checks and constant preparation belong in compose or lower.
+Every driver calls `SteeringManager.begin_forward(prefill=, thinking=,
+gen_step=, sink_column=, scores=)` before each steered forward and `reset()`
+at its rest points (decode's `finally`, the replay drivers, joint logprobs,
+the engine and batch paths); `begin_forward` evaluates the program's controls
+once (`Program.frame`; skipped when the plan has only the always-on control),
+and hooks only read the frame. No Rust call runs inside a hook. Hooks write
+the layer output in place and do no host sync (the throughput gate is in the
+root `AGENTS.md`); validation, overlap checks and constant preparation belong
+in compose or lower.
 
 ## Tests
 
 `tests/steering/` is CPU-only. `tests/support/composer.py::SteeringRig` drives
-the composer without a session; `tests/units/test_unit_steering.py` checks unit
+the composer without a session; `tests/support/program.py` builds plans from
+raw push/ablate fragments and reads lowered writes back;
+`test_program_conformance.py` runs the torch executor against the core's f64
+reference on every domain; `tests/units/test_unit_steering.py` checks unit
 ablation and neuron pushes against hand-patched forwards.

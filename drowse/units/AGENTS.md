@@ -229,8 +229,8 @@ through the R lens. Details: `drowse/loom/AGENTS.md`.
   inside the recurrence. Position 0 is skipped, since the unit means count
   from position 1 and substituting there would put an out-of-distribution value
   at the sink; every other position is ablated, prefill included. The driver
-  names the sink column (`TriggerContext.sink_column`: 0 at rest and on a prefill,
-  `None` on an incremental step); a left-padded batch puts it in a different
+  names the sink column (`SteeringManager.begin_forward(sink_column=…)`: 0 at
+  rest and on a prefill, `None` on an incremental step); a left-padded batch puts it in a different
   column per row, so a batch with a unit ablation runs serially. Routing:
   `drowse/steering/AGENTS.md`.
 

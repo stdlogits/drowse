@@ -25,7 +25,7 @@ Internal order: `domains`, `rbf` → `subspace` → `invert`, `manifold`, `tube`
 | `subspace.py` | `LayerSubspace`, `StackedRbf`, `pca_basis`, `dual_read`, `fit_affine_subspace`, `fit_curved_subspace`, `subspace_share`, `DEFAULT_N_COMPONENTS = 64` |
 | `manifold.py`, `packing.py` | `Manifold`, `MANIFOLD_FIT_POLICY_VERSION`; `pack_to_device` (one buffer per dtype) |
 | `invert.py`, `tube.py` | foot solve (`_gn_step`, `invert_parameterization`, `invert_stacked`, `neutral_origin`); the σ-field |
-| `inject.py` | `synthesize_subspace`, `_ortho_frame`, `subspace_inject` (the kernel) |
+| `inject.py` | `subspace_inject` (the curved kernel; its affine branch is the algebra `AffineOp` splits) |
 | `topology.py` | `derive_pca_coords`, `derive_spectral_coords`, `neutral_layout_coord`, `select_topology` |
 | `whitener.py` | `LayerWhitener` (over `_core.Whitener`) |
 | `coreconv.py` | `np32`/`t32`, `LayerSubspace` and `Manifold` to and from core dicts |
@@ -75,8 +75,8 @@ Internal order: `domains`, `rbf` → `subspace` → `invert`, `manifold`, `tube`
   PCA/Fisher selection, topology choice, RBF or σ fitting, DLS or share
   allocation changes incompatibly: fitted tensors then refuse to load and the
   fit caches miss.
-- drowse.ai reimplements the kernel and `synthesize_subspace` in its WebGPU
-  runtime; its fit (the Fisher fit, `subspace_share`, `RbfFitPlan`, topology)
+- drowse.ai reimplements the kernel and the synthesis in its WebGPU
+  runtime (until stage 5b moves it onto drowse-core's `Program`); its fit (the Fisher fit, `subspace_share`, `RbfFitPlan`, topology)
   is moving onto drowse-core's wasm build, which exports this surface.
 
 ## Frames: `LayerSubspace` and `Manifold`
@@ -180,9 +180,11 @@ must already be in the right basin.
 
 ## Composition and the kernel
 
-`synthesize_subspace(push, ablate, neutral_means, *, whitener)` composes every
-affine term of one trigger group (vectors, poles, `~`/`|` results, `!`, affine
-`%`) into one `SynthesizedSubspace` per layer, on CPU fp32:
+Composition is drowse-core's (`crates/drowse-core/src/compose/synth.rs`,
+reached as `_core.synthesize_subspace` and through
+`steering.composer.PlanBuilder`): every affine term of one trigger group
+(vectors, poles, `~`/`|` results, `!`, affine `%`) becomes one merged affine
+subspace per layer, in f64 on the host:
 
 - Push rows `(basis_rows, coord_target, coeff)` and ablation rows `(dirs,
   coeff)` are write vectors; their reads come from one batched Woodbury `Σ⁻¹`,
@@ -230,12 +232,14 @@ off-subspace residual) and works in reduced coordinates (`read` rows read,
 
 The kernel returns fp32 plus this token's refined pre-slide foot, which seeds
 the next token. It applies no gain and no clamp: per-layer `eff_along` and
-`eff_onto`, share normalization, `_SUBSPACE_GAIN` (8.0), `_MANIFOLD_ALONG_GAIN`
-(2.0), `_MANIFOLD_ONTO_GAIN` (0.5), the periodic clamp and the cold-start step
-count are in `steering/hooks.py`. At runtime only curved terms call
-`subspace_inject`; affine terms run `steering/hooks.py::AffineOp`, a split of
-the affine branch that `tests/steering/test_hooks_triggers.py` pins equal to
-the kernel.
+`eff_onto`, share normalization, `SUBSPACE_GAIN` (8.0), `MANIFOLD_ALONG_GAIN`
+(2.0), `MANIFOLD_ONTO_GAIN` (0.5), the periodic clamp and the cold/warm step
+counts are drowse-core's lowering (`compose/lower.rs`), carried on each
+program write. At runtime only curved writes call `subspace_inject`
+(`steering/hooks.py::CurvedOp`); affine writes run `AffineOp`, a split of the
+affine branch that `tests/steering/test_hooks_triggers.py` pins equal to the
+kernel. drowse-core's `reference` module is the kernel's f64 twin;
+`tests/steering/test_program_conformance.py` runs both on every domain.
 
 ## Discover coordinates and topology
 
