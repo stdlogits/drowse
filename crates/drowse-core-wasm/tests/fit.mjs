@@ -1,7 +1,7 @@
 // The fit surface of the committed wasm build: a whitener from neutral
 // activations, fitGeometry on a noisy circle (the auto contest, the RBF
 // surface, the σ-field, the neutral origin) and a flat pole pair, the
-// manifold handle's arrays, typed errors, and the carried kernel exports.
+// manifold handle's arrays, typed errors, and the two kernel exports drowse.ai calls.
 // Run: node --test crates/drowse-core-wasm/tests/
 
 import assert from "node:assert/strict";
@@ -144,7 +144,7 @@ test("fit failures throw the typed errors", () => {
   assert.throws(() => fit.finish(-1), (error) => error.name === "WhitenerError");
 });
 
-test("the carried kernel exports run and throw typed errors", () => {
+test("the kernel exports drowse.ai calls run and throw typed errors", () => {
   const values = Float64Array.from([1, 2, 3, 4, 5, 6]);
   const means = core.groupRowMeans(values, 3, 2, Uint32Array.from([0, 1, 3]));
   assert.deepEqual([...means], [1, 2, 4, 5]);

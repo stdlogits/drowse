@@ -224,8 +224,8 @@ this repo as a submodule, runs `webui/src` with a WebGPU runtime (the
 `RuntimeClient` contract in `webui/src/lib/runtime/contracts.ts` and the
 `@runtime-*` aliases), reimplements the grammar, sampler, lowering and fit in
 the browser; drowse-core's wasm build exports the grammar (stage 1) and the
-fit surface with fitting-wasm's kernel exports (stage 2) for it to switch
-onto, and later stages move the rest (composition and the `Program` are
+fit surface (stage 2, keeping the two fitting-wasm kernel exports it still
+calls, `groupRowMeans` and `fitMahalanobisWhitener`), and later stages move the rest (composition and the `Program` are
 Rust-only until stage 5b gives them a wasm surface). Its pack builder and reference tests import drowse Python
 (lens and neutral-cache identities, `load_local_lens_sidecar`, the unit reads,
 fold and `load_manifold`, `tests/browser_drowse_archive_bridge.py`) and read

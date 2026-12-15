@@ -14,8 +14,9 @@
 //! The fit surface is in `fit.rs`: `WhitenerFit` / `Whitener`, `FitInputs`,
 //! `fitGeometry` and the `Manifold` handle, over typed arrays with the
 //! whitener and manifold kept in wasm memory, plus `fitFixtureHash`, the
-//! bit-identity check CI compares with the native build. `kernel.rs` carries
-//! drowse.ai's fitting-wasm exports under their old names.
+//! bit-identity check CI compares with the native build. `kernel.rs` keeps
+//! the two fitting-wasm exports drowse.ai still calls under their old names,
+//! `groupRowMeans` and `fitMahalanobisWhitener`.
 //!
 //! A failure throws an `Error` whose `name` is the Python class
 //! (`SteeringExprError`, `LayerSelectorError`, `UnitRefError`,
