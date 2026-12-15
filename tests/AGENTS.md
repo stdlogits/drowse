@@ -74,6 +74,7 @@ Helpers: `register_vectors(session, *names)`, `forward_logits(session, text)`,
 | `decode.py` | Fake logits models and tokenizers for decode, scoring and naturalness tests. |
 | `jlens_toys.py`, `lens_oracle.py` | `frozen_toy(n_layers)`; the autograd lens oracle the transport is tested against. |
 | `blocks.py` | `tiny_dense_model`, `default_init_model`, `spec_forward` (the `BlockSpec` oracle). |
+| `hub_kernels.py` | `swap_in_device_kernels(model, device_type)`: transformers' Hub-kernel swap, simulated (each GELU-tanh and SiLU activation's forward becomes an op registered for `"cpu"` or `"cuda"` alone). |
 | `server.py` | `mock_session` (an autospec idle session: a removed or renamed method fails the route test), `script_generate`, `StubSession`. |
 | `cli.py`, `chat_templates.py`, `streams.py`, `tokens.py`, `gpu.py` | CLI fakes, per-family templates, stream fakes, `gpu_model_id`/`load_or_skip_inaccessible`. |
 

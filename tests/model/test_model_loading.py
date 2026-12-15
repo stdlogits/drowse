@@ -19,6 +19,7 @@ import pytest
 import torch
 from safetensors import safe_open
 from safetensors.torch import save_file
+from transformers import PreTrainedModel
 from transformers.utils import SAFE_WEIGHTS_INDEX_NAME, SAFE_WEIGHTS_NAME
 
 from drowse.model import arch as arch_mod
@@ -26,6 +27,9 @@ from drowse.model import checkpoint as ckpt_mod
 from drowse.model import compile as compile_mod
 from drowse.model import fingerprint as fp_mod
 from drowse.model import load as model_mod
+from drowse.model.blocks import model_spec, verify_model_spec
+from tests.support.hub_kernels import swap_in_device_kernels
+from tests.support.tiny_models import write_tiny_checkpoint
 _resolve_model_revision = fp_mod.resolve_model_revision
 _COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
@@ -822,6 +826,7 @@ def test_plan_resolves_decisions_without_loading_weights():
     assert plan.dtype is torch.float32
     assert plan.load_kwargs["attn_implementation"] == "sdpa"
     assert plan.load_kwargs["device_map"] == {"": "cpu"}
+    assert "use_kernels" not in plan.load_kwargs  # transformers decides
     assert plan.extract_text_model is False
 
 
@@ -868,6 +873,62 @@ def test_plan_quantize_skips_text_extraction():
     # Unquantized on the same config still prefers extraction.
     plan = _plan(cfg, device="cuda")
     assert plan.extract_text_model is True
+
+
+@pytest.mark.parametrize(("family", "act"), [("gemma3_text", "gelu_tanh"), ("qwen3", "silu")])
+def test_loads_keep_transformers_hub_kernels_and_model_spec_reads_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, family: str, act: str,
+) -> None:
+    """A drowse load is kernelized as transformers decides, and the block
+    description reads the kernelized model.
+
+    Transformers 5.27 kernelizes every ``from_pretrained`` load by default.
+    On CUDA, gemma-3-1b-pt's GELU became a Hub kernel that runs on CUDA
+    alone, and ``model_spec``'s CPU activation probe failed (jobe,
+    2026-12-15).  Here the method ``from_pretrained`` kernelizes through
+    makes that swap with ops that run on the model's device alone (CPU, as
+    CUDA kernels run on CUDA alone), so the real loader and discovery run
+    against a kernelized model.
+    """
+    monkeypatch.delenv("USE_HUB_KERNELS", raising=False)
+    path = write_tiny_checkpoint(tmp_path / family, family)
+    plain = PreTrainedModel.set_use_kernels
+
+    def set_use_kernels(
+        self: PreTrainedModel, use_kernels: bool, *args: Any, **kwargs: Any,
+    ) -> None:
+        if not use_kernels:
+            return plain(self, use_kernels, *args, **kwargs)
+        assert swap_in_device_kernels(self, "cpu") > 0
+        self._use_kernels = True
+
+    monkeypatch.setattr(PreTrainedModel, "set_use_kernels", set_use_kernels)
+    model, _ = model_mod.load_model(str(path), device="cpu")
+    assert model.use_kernels is True
+    assert {block.mlp.act for block in model_spec(model).blocks} == {act}
+
+
+@pytest.mark.gpu
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="Hub kernels replace modules on CUDA")
+@pytest.mark.parametrize(("family", "act"), [("gemma3_text", "gelu_tanh"), ("qwen3", "silu")])
+def test_cuda_loads_run_hub_kernels_the_description_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, family: str, act: str,
+) -> None:
+    """On CUDA a drowse load runs transformers' Hub kernels (fetched from the
+    Hub on first use), and both discovery and the replay check hold the
+    kernelized forward to the description."""
+    monkeypatch.delenv("USE_HUB_KERNELS", raising=False)
+    path = write_tiny_checkpoint(tmp_path / family, family)
+    model, _ = model_mod.load_model(str(path), device="cuda")
+    kernelized = sorted({
+        type(module).__name__ for module in model.modules()
+        if "_kernel_repo" in vars(module)
+    })
+    if not kernelized:
+        pytest.skip("transformers applied no Hub kernels (none fetched for this build)")
+    assert model.use_kernels is True
+    spec = verify_model_spec(model)
+    assert {block.mlp.act for block in spec.blocks} == {act}
 
 
 def test_plan_pins_every_read_to_the_resolved_revision(

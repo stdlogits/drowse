@@ -214,6 +214,16 @@ def _resolve_load_plan(
         )
         attn_impl = "eager"
 
+    # --- hub kernels: transformers decides ---
+    # No ``use_kernels`` here, so a load is kernelized as transformers does
+    # by default: from 5.27 (which depends on ``kernels``) the MLP
+    # activations, Llama/Qwen RMSNorms and Gemma's rotary table run as Hub
+    # kernels on CUDA, ROCm and XPU, while CPU and MPS keep plain torch.
+    # drowse keeps them for the speed. They round apart from the plain-torch
+    # forward (and from the browser's), so a CUDA forward is not bit-equal to
+    # a CPU one; ``drowse/model/AGENTS.md`` gives the measured gap. The block
+    # description reads a kernelized model because ``model_spec`` probes
+    # every module on the model's own device, where its kernels run.
     load_kwargs: dict[str, Any] = {
         "attn_implementation": attn_impl,
         "trust_remote_code": trust,
