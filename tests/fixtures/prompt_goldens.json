@@ -5024,7 +5024,19 @@
       "add_generation_prompt": false,
       "system_prompt": null
      },
-     "error": "TemplateError"
+     "text": "<|im_start|>narrator\nWelcome.<|im_end|>\n",
+     "add_special_tokens": false,
+     "ids": [
+      248045,
+      77,
+      1082,
+      824,
+      198,
+      13536,
+      13,
+      248046,
+      198
+     ]
     },
     {
      "case": {
@@ -5045,7 +5057,35 @@
       "add_generation_prompt": false,
       "system_prompt": "Stage: a pier."
      },
-     "error": "TemplateError"
+     "text": "<|im_start|>system\nStage: a pier.<|im_end|>\n<|im_start|>assistant\nWelcome.<|im_end|>\n<|im_start|>assistant\nAnyone there?<|im_end|>\n",
+     "add_special_tokens": false,
+     "ids": [
+      248045,
+      8678,
+      198,
+      18810,
+      25,
+      264,
+      21268,
+      13,
+      248046,
+      198,
+      248045,
+      74455,
+      198,
+      13536,
+      13,
+      248046,
+      198,
+      248045,
+      74455,
+      198,
+      39351,
+      1017,
+      30,
+      248046,
+      198
+     ]
     },
     {
      "case": {

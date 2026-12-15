@@ -76,7 +76,7 @@ impl PySeatWrapper {
     }
 }
 
-/// A real system turn: `before + content + after`.
+/// A system turn: `before + content + after`, leading or mid-conversation.
 #[pyclass(
     frozen,
     eq,
@@ -254,7 +254,8 @@ impl PyTurnGrammar {
         *, model_type, prelude, user, assistant, system, system_fold_sep, gen_extra,
         gen_extra_thinking = None, think_open = None, think_close = None,
         strips_history_thinking = false, content_trim = false, system_trim = false,
-        last_assistant_special = false, specials = Vec::new(),
+        last_assistant_special = false, closed_assistant_extra = None,
+        closed_assistant_every_turn = false, mid_system = None, specials = Vec::new(),
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -273,6 +274,9 @@ impl PyTurnGrammar {
         content_trim: bool,
         system_trim: bool,
         last_assistant_special: bool,
+        closed_assistant_extra: Option<String>,
+        closed_assistant_every_turn: bool,
+        mid_system: Option<PySystemShape>,
         specials: Vec<String>,
     ) -> PyResult<Self> {
         check(
@@ -292,6 +296,9 @@ impl PyTurnGrammar {
                 content_trim,
                 system_trim,
                 last_assistant_special,
+                closed_assistant_extra,
+                closed_assistant_every_turn,
+                mid_system: mid_system.map(|s| s.inner),
                 specials,
             },
         )
@@ -399,6 +406,24 @@ impl PyTurnGrammar {
     }
 
     #[getter]
+    fn closed_assistant_extra(&self) -> Option<&str> {
+        self.inner.closed_assistant_extra.as_deref()
+    }
+
+    #[getter]
+    fn closed_assistant_every_turn(&self) -> bool {
+        self.inner.closed_assistant_every_turn
+    }
+
+    #[getter]
+    fn mid_system(&self) -> Option<PySystemShape> {
+        self.inner
+            .mid_system
+            .clone()
+            .map(|inner| PySystemShape { inner })
+    }
+
+    #[getter]
     fn specials(&self) -> Vec<String> {
         self.inner.specials.clone()
     }
@@ -476,6 +501,11 @@ impl PyTurnGrammar {
                 "content_trim" => g.content_trim = value.extract()?,
                 "system_trim" => g.system_trim = value.extract()?,
                 "last_assistant_special" => g.last_assistant_special = value.extract()?,
+                "closed_assistant_extra" => g.closed_assistant_extra = value.extract()?,
+                "closed_assistant_every_turn" => g.closed_assistant_every_turn = value.extract()?,
+                "mid_system" => {
+                    g.mid_system = value.extract::<Option<PySystemShape>>()?.map(|s| s.inner);
+                }
                 "specials" => g.specials = value.extract()?,
                 other => {
                     return Err(PyTypeError::new_err(format!(
@@ -490,22 +520,25 @@ impl PyTurnGrammar {
 
     fn __repr__(&self) -> String {
         let g = &self.inner;
-        let system = g.system.as_ref().map_or_else(
-            || "None".to_owned(),
-            |s| {
-                format!(
-                    "SystemShape({}, {})",
-                    str_repr(&s.before),
-                    str_repr(&s.after)
-                )
-            },
-        );
+        let shape = |shape: &Option<SystemShape>| {
+            shape.as_ref().map_or_else(
+                || "None".to_owned(),
+                |s| {
+                    format!(
+                        "SystemShape({}, {})",
+                        str_repr(&s.before),
+                        str_repr(&s.after)
+                    )
+                },
+            )
+        };
         let specials: Vec<String> = g.specials.iter().map(|s| str_repr(s)).collect();
         format!(
             "TurnGrammar(model_type={}, prelude={}, user={}, assistant={}, system={}, \
              system_fold_sep={}, gen_extra={}, gen_extra_thinking={}, think_open={}, \
              think_close={}, strips_history_thinking={}, content_trim={}, system_trim={}, \
-             last_assistant_special={}, specials=[{}])",
+             last_assistant_special={}, closed_assistant_extra={}, \
+             closed_assistant_every_turn={}, mid_system={}, specials=[{}])",
             str_repr(&g.model_type),
             str_repr(&g.prelude),
             PySeatWrapper {
@@ -516,7 +549,7 @@ impl PyTurnGrammar {
                 inner: g.assistant.clone()
             }
             .__repr__(),
-            system,
+            shape(&g.system),
             opt_repr(g.system_fold_sep.as_deref()),
             str_repr(&g.gen_extra),
             opt_repr(g.gen_extra_thinking.as_deref()),
@@ -526,6 +559,9 @@ impl PyTurnGrammar {
             bool_repr(g.content_trim),
             bool_repr(g.system_trim),
             bool_repr(g.last_assistant_special),
+            opt_repr(g.closed_assistant_extra.as_deref()),
+            bool_repr(g.closed_assistant_every_turn),
+            shape(&g.mid_system),
             specials.join(", ")
         )
     }

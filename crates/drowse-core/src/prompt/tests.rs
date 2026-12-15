@@ -251,12 +251,187 @@ fn thinking_without_a_think_pair_refuses() {
 }
 
 #[test]
-fn shapes_only_the_template_renders_refuse() {
+fn qwen3_rewrites_only_the_final_assistant_turn_of_a_closed_render() {
     let g = grammar("qwen3");
-    let closed = scene(vec![turn("user", "Hi."), turn("assistant", "Hello!")], None);
-    let error = render(&g, &closed).unwrap_err();
+    let closed = scene(
+        vec![
+            turn("user", "Hi."),
+            turn("assistant", "Hello!"),
+            turn("user", "Joke?"),
+            turn("assistant", "One."),
+            turn("assistant", "\n\nTwo.\n"),
+        ],
+        None,
+    );
+    let prompt = render(&g, &closed).unwrap();
+    assert_eq!(
+        prompt.text(),
+        "<|im_start|>user\nHi.<|im_end|>\n<|im_start|>assistant\nHello!<|im_end|>\n\
+         <|im_start|>user\nJoke?<|im_end|>\n<|im_start|>assistant\nOne.<|im_end|>\n\
+         <|im_start|>assistant\n<think>\n\n</think>\n\nTwo.\n<|im_end|>\n"
+    );
+    let tail = parts(&prompt);
+    assert_eq!(
+        tail[tail.len() - 7..],
+        [
+            ("assistant\n", false, false),
+            ("<think>", true, true),
+            ("\n\n", false, true),
+            ("</think>", true, false),
+            ("\n\nTwo.\n", false, false),
+            ("<|im_end|>", true, false),
+            ("\n", false, false),
+        ]
+    );
+    assert!(!prompt.ends_in_thinking());
+}
+
+#[test]
+fn qwen3_5_rewrites_every_assistant_turn_after_the_last_user_turn() {
+    let g = grammar("qwen3_5");
+    let closed = scene(
+        vec![
+            turn("assistant", "Before."),
+            turn("user", "Hi."),
+            turn("assistant", " One. "),
+            turn("assistant", "Two."),
+        ],
+        None,
+    );
+    assert_eq!(
+        render(&g, &closed).unwrap().text(),
+        "<|im_start|>assistant\nBefore.<|im_end|>\n<|im_start|>user\nHi.<|im_end|>\n\
+         <|im_start|>assistant\n<think>\n\n</think>\n\nOne.<|im_end|>\n\
+         <|im_start|>assistant\n<think>\n\n</think>\n\nTwo.<|im_end|>\n"
+    );
+}
+
+#[test]
+fn a_closed_render_ending_on_a_rewritten_turn_renders_no_thinking() {
+    for name in ["qwen3", "qwen3_5"] {
+        let g = grammar(name);
+        let closed = scene(
+            vec![
+                thinking("user", "Hi.", "ask"),
+                thinking("assistant", "Hello!", "greet"),
+            ],
+            None,
+        );
+        let prompt = render(&g, &closed).unwrap();
+        let text = prompt.text();
+        assert!(!text.contains("ask") && !text.contains("greet"), "{name}");
+        assert!(
+            text.ends_with("<think>\n\n</think>\n\nHello!<|im_end|>\n"),
+            "{name}"
+        );
+    }
+    // No user turn: nothing to rewrite after, and still no thinking.
+    let g = grammar("qwen3");
+    let alone = scene(vec![thinking("assistant", "Welcome.", "hm")], None);
+    assert_eq!(
+        render(&g, &alone).unwrap().text(),
+        "<|im_start|>assistant\nWelcome.<|im_end|>\n"
+    );
+    // Ending on a user turn is no rewrite: the history policy holds.
+    let on_user = scene(
+        vec![turn("assistant", "Hello!"), thinking("user", "Hi.", "ask")],
+        None,
+    );
+    assert!(
+        render(&g, &on_user)
+            .unwrap()
+            .text()
+            .contains("<think>ask</think>Hi.")
+    );
+    // An open render leaves the history's assistant turns as they are.
+    let open = scene(
+        vec![turn("user", "Hi."), turn("assistant", "Hello!")],
+        Some("assistant"),
+    );
+    assert!(
+        render(&g, &open)
+            .unwrap()
+            .text()
+            .contains("<|im_start|>assistant\nHello!<|im_end|>")
+    );
+    // A family that does not rewrite keeps the policy on a closed render.
+    let mut plain = g.clone();
+    plain.last_assistant_special = false;
+    plain.closed_assistant_extra = None;
+    assert!(
+        render(&plain, &alone)
+            .unwrap()
+            .text()
+            .contains("<think>hm</think>Welcome.")
+    );
+}
+
+#[test]
+fn system_turns_after_the_first_take_the_mid_system_shape() {
+    let turns = vec![
+        turn("user", "Hi."),
+        Turn {
+            label: Some("ignored".into()),
+            thinking: Some("ignored".into()),
+            ..turn("system", "  Be rude.  ")
+        },
+        turn("user", "Again."),
+    ];
+    let qwen3 = render(&grammar("qwen3"), &scene(turns.clone(), Some("assistant"))).unwrap();
+    assert_eq!(
+        qwen3.text(),
+        "<|im_start|>user\nHi.<|im_end|>\n<|im_start|>system\n  Be rude.  <|im_end|>\n\
+         <|im_start|>user\nAgain.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+    );
+    let gemma2 = render(&grammar("gemma2"), &scene(turns.clone(), None)).unwrap();
+    assert_eq!(
+        gemma2.text(),
+        "<bos><start_of_turn>user\nHi.<end_of_turn>\n<start_of_turn>system\nBe rude.<end_of_turn>\n\
+         <start_of_turn>user\nAgain.<end_of_turn>\n"
+    );
+    // Gemma 3 folds a leading system prompt into the first turn, whatever it is.
+    let fold = Scene {
+        system: Some("Lead.".into()),
+        ..scene(vec![turn("system", "Later."), turn("user", "Hi.")], None)
+    };
+    assert!(
+        render(&grammar("gemma3"), &fold)
+            .unwrap()
+            .text()
+            .starts_with("<bos><start_of_turn>system\nLead.\n\nLater.<end_of_turn>\n")
+    );
+    // A thinking family's history policy counts a system turn as a turn.
+    let last_system = scene(
+        vec![
+            thinking("assistant", "Hello!", "greet"),
+            turn("system", "Next."),
+        ],
+        Some("user"),
+    );
+    assert!(
+        !render(&grammar("qwen3"), &last_system)
+            .unwrap()
+            .text()
+            .contains("greet")
+    );
+    let error = render(&grammar("qwen3_5"), &scene(turns, None)).unwrap_err();
     assert_eq!(error.kind, ErrorKind::SceneRender);
-    assert!(error.message.contains("qwen3's empty-think insert"));
+    assert_eq!(
+        error.message,
+        "model_type 'qwen3_5' does not support a system turn mid-conversation (the chat \
+         template refuses one)"
+    );
+}
+
+#[test]
+fn shapes_the_grammar_has_no_shape_for_refuse() {
+    let g = grammar("qwen3");
+    let mut unrecovered = g.clone();
+    unrecovered.closed_assistant_extra = None;
+    let closed = scene(vec![turn("user", "Hi."), turn("assistant", "Hello!")], None);
+    let error = render(&unrecovered, &closed).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::SceneRender);
+    assert!(error.message.contains("could not recover"));
 
     let mut no_thinking_extra = g.clone();
     no_thinking_extra.gen_extra_thinking = None;
@@ -275,12 +450,28 @@ fn shapes_only_the_template_renders_refuse() {
     };
     assert!(render(&no_thinking_extra, &user).is_ok());
 
-    let error = render(&g, &scene(vec![turn("system", "x")], None)).unwrap_err();
+    let error = render(&g, &scene(vec![turn("tool", "x")], None)).unwrap_err();
     assert_eq!(
         error.message,
-        "unknown seat 'system': a scene turn occupies 'user' or 'assistant' (system content is \
-         the leading stage direction, not a seat)"
+        "unknown seat 'tool': a scene turn occupies 'user' or 'assistant', or 'system' for a \
+         system turn after the first, and a generation opens 'user' or 'assistant'"
     );
+    let error = render(&g, &scene(vec![], Some("system"))).unwrap_err();
+    assert!(error.message.starts_with("unknown seat 'system'"));
+}
+
+#[test]
+fn a_rewrite_belongs_to_a_rewriting_family() {
+    let mut g = grammar("gemma3");
+    g.closed_assistant_extra = Some("x".into());
+    assert_eq!(g.check().unwrap_err().kind, ErrorKind::Value);
+    let mut g = grammar("qwen3");
+    g.closed_assistant_extra = None;
+    g.closed_assistant_every_turn = true;
+    assert_eq!(g.check().unwrap_err().kind, ErrorKind::Value);
+    for name in builtin_names() {
+        assert!(grammar(name).check().is_ok(), "{name}");
+    }
 }
 
 #[test]

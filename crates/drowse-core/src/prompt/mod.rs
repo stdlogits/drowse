@@ -3,9 +3,11 @@
 //!
 //! A [`TurnGrammar`] is a chat family's turn segments as data: the prelude,
 //! each seat's header around its label site and its close, the system shape
-//! (a real turn, or Gemma's fold into the first turn), what the generation
-//! prompt adds after the assistant header (`gen_extra`, and its thinking-mode
-//! variant), the trims, the think pair and its history policy. Python derives
+//! (a real turn, or Gemma's fold into the first turn) and the shape of a
+//! system turn mid-conversation, what the generation prompt adds after the
+//! assistant header (`gen_extra`, and its thinking-mode variant), what a
+//! closed render adds to the assistant turns after its last user turn (Qwen's
+//! think block), the trims, the think pair and its history policy. Python derives
 //! one from a live Hugging Face chat template by template autopsy
 //! (`drowse/model/scene.py`) and checks it round-trips the template;
 //! [`builtin`] holds the grammars of the families drowse.ai runs, which have
@@ -54,7 +56,8 @@ pub struct SeatWrapper {
     pub label: String,
 }
 
-/// A real system turn: `before + content + after`, in place of the prelude.
+/// A system turn: `before + content + after`. Leading the scene it takes the
+/// prelude's place; mid-conversation it is one more turn.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SystemShape {
@@ -98,8 +101,25 @@ pub struct TurnGrammar {
     pub content_trim: bool,
     pub system_trim: bool,
     /// Whether the template rewrites a closed render's final assistant turn
-    /// (Qwen 3's empty think block), which the stitcher then refuses.
+    /// (Qwen's empty think block).
     pub last_assistant_special: bool,
+    /// The rewrite, when the autopsy recovered it: what a closed render ending
+    /// on an assistant turn puts after the assistant open of a turn that
+    /// follows the scene's last user turn (Qwen's `<think>\n\n</think>\n\n`),
+    /// the turn's text then losing its leading newlines. `None` while
+    /// `last_assistant_special` holds means the rewrite was not recovered,
+    /// and that shape refuses.
+    #[serde(default)]
+    pub closed_assistant_extra: Option<String>,
+    /// Whether every assistant turn after the last user turn takes the
+    /// rewrite (Qwen 3.5) or only the final turn (Qwen 3).
+    #[serde(default)]
+    pub closed_assistant_every_turn: bool,
+    /// A system turn after the first (a `system` seat in the scene's turns),
+    /// its content trimmed with `content_trim`; `None` when the template
+    /// refuses one (Qwen 3.5).
+    #[serde(default)]
+    pub mid_system: Option<SystemShape>,
     /// The family's special tokens that occur in the strings above, each a
     /// single token id; rendering splits structural text at them.
     #[serde(default)]
@@ -178,7 +198,8 @@ impl TurnGrammar {
         serde_json::to_string(self).expect("a grammar serializes")
     }
 
-    /// Refuse a grammar with both system shapes, or half a think pair.
+    /// Refuse a grammar with both system shapes, half a think pair, or a
+    /// closed-render rewrite on a family that does not rewrite.
     pub fn check(&self) -> Result<()> {
         if self.system.is_some() && self.system_fold_sep.is_some() {
             return Err(CoreError::new(
@@ -192,17 +213,30 @@ impl TurnGrammar {
                 "think_open and think_close are set together",
             ));
         }
+        if self.closed_assistant_extra.is_some() && !self.last_assistant_special {
+            return Err(CoreError::new(
+                ErrorKind::Value,
+                "closed_assistant_extra is the rewrite of a last_assistant_special family",
+            ));
+        }
+        if self.closed_assistant_every_turn && self.closed_assistant_extra.is_none() {
+            return Err(CoreError::new(
+                ErrorKind::Value,
+                "closed_assistant_every_turn needs closed_assistant_extra",
+            ));
+        }
         Ok(())
     }
 
-    /// The wrapper of seat `name`.
+    /// The wrapper of seat `name`, a seat a turn is spoken from and a
+    /// generation opens.
     pub fn seat(&self, name: &str) -> Result<&SeatWrapper> {
         match name {
             "user" => Ok(&self.user),
             "assistant" => Ok(&self.assistant),
             _ => Err(scene_error(format!(
-                "unknown seat {}: a scene turn occupies 'user' or 'assistant' (system content is \
-                 the leading stage direction, not a seat)",
+                "unknown seat {}: a scene turn occupies 'user' or 'assistant', or 'system' for \
+                 a system turn after the first, and a generation opens 'user' or 'assistant'",
                 str_repr(name)
             ))),
         }
@@ -444,15 +478,24 @@ impl<'g> Segments<'g> {
 
 /// Stitch `scene` through `grammar`.
 ///
-/// Refuses (`SceneRenderError`) a seat other than `user` or `assistant`, a
-/// system prompt on a family without one, a closed render ending on an
-/// assistant turn when the family rewrites that turn, and a thinking
-/// generation header the autopsy could not recover; Python renders the
-/// assistant-seat refusals through the chat template instead. A turn with
+/// A `system` turn in `turns` is a system turn after the first, wrapped in
+/// `mid_system`; it takes no label and no thinking. A closed render ending on
+/// an assistant turn of a family that rewrites that turn (Qwen) puts
+/// `closed_assistant_extra` after the assistant open of the turns after the
+/// last user turn (the final one, or every one) and renders no thinking at
+/// all: it reproduces that family's chat-template render, and drowse never
+/// handed the template a turn's thinking.
+///
+/// Refuses (`SceneRenderError`) a seat other than `user`, `assistant` and
+/// `system`, a system prompt or a mid-conversation system turn on a family
+/// without one, a closed render ending on an assistant turn when the family
+/// rewrites that turn and the autopsy could not recover how, and a thinking
+/// generation header the autopsy could not recover; Python renders what a
+/// grammar has no shape for through the chat template instead. A turn with
 /// thinking on a grammar without a think pair raises
 /// `SceneThinkingUnsupportedError`, a bad label `InvalidRoleError`.
 pub fn render(grammar: &TurnGrammar, scene: &Scene) -> Result<Prompt> {
-    for turn in &scene.turns {
+    for turn in scene.turns.iter().filter(|t| t.seat != "system") {
         if let Some(label) = &turn.label {
             validate_role(label)?;
         }
@@ -497,49 +540,65 @@ pub fn render(grammar: &TurnGrammar, scene: &Scene) -> Result<Prompt> {
         (None, _, _) => out.structural(&grammar.prelude),
     }
 
-    if scene.gen_seat.is_none()
-        && grammar.last_assistant_special
-        && scene.turns.last().is_some_and(|t| t.seat == "assistant")
-    {
-        return Err(scene_error(format!(
-            "model_type {} transforms the final assistant turn of a closed render (e.g. qwen3's \
-             empty-think insert); this shape must render through the chat template",
-            grammar.model_type_repr()
-        )));
-    }
+    let rewrite = closed_rewrite(grammar, scene)?;
     let last = scene.turns.len().saturating_sub(1);
+    let last_user = scene.turns.iter().rposition(|t| t.seat == "user");
     for (i, turn) in scene.turns.iter().enumerate() {
-        let wrapper = grammar.seat(&turn.seat)?;
-        out.structural(&wrapper.open_before);
-        out.content(&wrapper.label_text(turn.label.as_deref()));
-        out.structural(&wrapper.open_after);
+        // Trim takes the turn text before the fold and thinking compose
+        // around it (Gemma 3 folds the raw system prompt).
+        let text = if grammar.content_trim {
+            strip(&turn.text)
+        } else {
+            &turn.text
+        };
+        let close = if turn.seat == "system" {
+            let Some(shape) = &grammar.mid_system else {
+                return Err(scene_error(format!(
+                    "model_type {} does not support a system turn mid-conversation (the chat \
+                     template refuses one)",
+                    grammar.model_type_repr()
+                )));
+            };
+            out.structural(&shape.before);
+            &shape.after
+        } else {
+            let wrapper = grammar.seat(&turn.seat)?;
+            out.structural(&wrapper.open_before);
+            out.content(&wrapper.label_text(turn.label.as_deref()));
+            out.structural(&wrapper.open_after);
+            &wrapper.close
+        };
         if i == 0
             && let (Some(system), Some(sep)) = (fold, &grammar.system_fold_sep)
         {
             out.content(system);
             out.structural(sep);
         }
-        // History policy follows the family: a stripping family keeps a
-        // turn's thinking only while the turn is the scene's last.
-        if let Some(thinking) = &turn.thinking
-            && (!grammar.strips_history_thinking || i == last)
-        {
-            let (open, close) = (
-                grammar.think_open.as_deref().unwrap_or_default(),
-                grammar.think_close.as_deref().unwrap_or_default(),
-            );
-            out.structural(open);
-            out.content(thinking);
-            out.structural(close);
+        match rewrite {
+            Some(rewrite) if rewrite.applies(i, turn, last, last_user) => {
+                out.structural(rewrite.extra);
+                out.content(text.trim_start_matches('\n'));
+            }
+            Some(_) => out.content(text),
+            None => {
+                // History policy follows the family: a stripping family keeps
+                // a turn's thinking only while the turn is the scene's last.
+                if let Some(thinking) = &turn.thinking
+                    && turn.seat != "system"
+                    && (!grammar.strips_history_thinking || i == last)
+                {
+                    let (open, close) = (
+                        grammar.think_open.as_deref().unwrap_or_default(),
+                        grammar.think_close.as_deref().unwrap_or_default(),
+                    );
+                    out.structural(open);
+                    out.content(thinking);
+                    out.structural(close);
+                }
+                out.content(text);
+            }
         }
-        // Trim takes the turn text before the fold and thinking compose
-        // around it (Gemma 3 folds the raw system prompt).
-        out.content(if grammar.content_trim {
-            strip(&turn.text)
-        } else {
-            &turn.text
-        });
-        out.structural(&wrapper.close);
+        out.structural(close);
     }
 
     if let Some(seat) = &scene.gen_seat {
@@ -567,6 +626,45 @@ pub fn render(grammar: &TurnGrammar, scene: &Scene) -> Result<Prompt> {
         segments: out.finish(),
         add_special_tokens: false,
     })
+}
+
+/// How a closed render ending on an assistant turn rewrites the assistant
+/// turns after its last user turn.
+#[derive(Clone, Copy)]
+struct Rewrite<'g> {
+    extra: &'g str,
+    every_turn: bool,
+}
+
+impl Rewrite<'_> {
+    fn applies(self, i: usize, turn: &Turn, last: usize, last_user: Option<usize>) -> bool {
+        turn.seat == "assistant"
+            && last_user.is_some_and(|user| i > user)
+            && (self.every_turn || i == last)
+    }
+}
+
+/// The rewrite `scene` takes: `Some` for a closed render ending on an
+/// assistant turn of a family that rewrites one, refusing when the autopsy
+/// could not recover the rewrite.
+fn closed_rewrite<'g>(grammar: &'g TurnGrammar, scene: &Scene) -> Result<Option<Rewrite<'g>>> {
+    let ends_on_assistant =
+        scene.gen_seat.is_none() && scene.turns.last().is_some_and(|t| t.seat == "assistant");
+    if !(ends_on_assistant && grammar.last_assistant_special) {
+        return Ok(None);
+    }
+    let Some(extra) = &grammar.closed_assistant_extra else {
+        return Err(scene_error(format!(
+            "model_type {} rewrites the final assistant turn of a closed render in a way the \
+             template autopsy could not recover; this shape must render through the chat \
+             template",
+            grammar.model_type_repr()
+        )));
+    };
+    Ok(Some(Rewrite {
+        extra,
+        every_turn: grammar.closed_assistant_every_turn,
+    }))
 }
 
 /// A template-less base model's render: the system prompt, then `Label:

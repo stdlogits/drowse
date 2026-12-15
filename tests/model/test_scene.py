@@ -22,7 +22,10 @@ from drowse.model.scene import (
     validate_turn_grammar,
 )
 from tests.support.chat_templates import (
+    FINAL_CLOSE_TEMPLATE,
     GEMMA_STRICT_TEMPLATE,
+    QWEN3_5_REWRITE_TEMPLATE,
+    QWEN3_REWRITE_TEMPLATE,
     QWEN_STRIP_TEMPLATE,
     FakeTokenizer,
     GEMMA4_TEMPLATE,
@@ -62,13 +65,16 @@ def _grammar(template: str, model_type: str):
         (GLM_TEMPLATE, "glm"),
         (TALKIE_TEMPLATE, "talkie"),
         (QWEN_STRIP_TEMPLATE, "qwen3"),
+        (QWEN3_REWRITE_TEMPLATE, "qwen3"),
+        (QWEN3_5_REWRITE_TEMPLATE, "qwen3_5"),
+        (FINAL_CLOSE_TEMPLATE, "qwen3"),
         # A llama-architecture checkpoint whose pinned template renders
         # ChatML: the autopsy must resolve headers through the same template
         # override the splice path uses.
         (SMOLLM2_TEMPLATE, "llama"),
     ],
     ids=["qwen", "gemma", "gemma-strict", "gemma4", "llama", "glm", "talkie",
-         "qwen-strip", "smollm2"],
+         "qwen-strip", "qwen3-rewrite", "qwen3_5-rewrite", "final-close", "smollm2"],
 )
 def test_round_trip_validation(template: str, model_type: str):
     """The stitcher reproduces the template's bytes on alternating input."""
@@ -410,3 +416,60 @@ def test_raw_fallback_default_labels():
         [SceneTurn(seat="user", text="hi")], gen_seat="assistant"
     ).text
     assert got == "User: hi\n\nAssistant:"
+
+
+# ---------------------------------------------------------------------------
+# Closed renders and later system turns — what the template does to them
+# ---------------------------------------------------------------------------
+
+
+def _messages_and_turns(*pairs: tuple[str, str]):
+    messages = [{"role": role, "content": text} for role, text in pairs]
+    return messages, [SceneTurn(seat=role, text=text) for role, text in pairs]
+
+
+@pytest.mark.parametrize(
+    "template, model_type, every_turn",
+    [(QWEN3_REWRITE_TEMPLATE, "qwen3", False), (QWEN3_5_REWRITE_TEMPLATE, "qwen3_5", True)],
+    ids=["qwen3", "qwen3_5"],
+)
+def test_autopsy_recovers_the_closed_render_rewrite(
+    template: str, model_type: str, every_turn: bool,
+):
+    """The rewrite becomes data, and the stitcher then renders closed
+    conversations the probes never saw exactly as the template does."""
+    tok, grammar = _grammar(template, model_type)
+    assert grammar.last_assistant_special
+    assert grammar.closed_assistant_extra == "<think>\n\n</think>\n\n"
+    assert grammar.closed_assistant_every_turn is every_turn
+    messages, turns = _messages_and_turns(
+        ("system", "be terse"), ("user", "a"), ("assistant", "b"), ("user", "c"),
+        ("assistant", "\n\nd"), ("assistant", "\ne\n"),
+    )
+    expected = tok.apply_chat_template(
+        messages, add_generation_prompt=False, tokenize=False,
+    )
+    assert grammar.render(turns[1:], system="be terse").text == expected
+
+
+def test_a_rewrite_the_core_cannot_model_is_left_out():
+    """A final turn the template closes differently: no rewrite data, and
+    the stitcher refuses a closed render ending on the assistant seat."""
+    _, grammar = _grammar(FINAL_CLOSE_TEMPLATE, "qwen3")
+    assert grammar.last_assistant_special
+    assert grammar.closed_assistant_extra is None
+    with pytest.raises(SceneRenderError):
+        grammar.render([SceneTurn(seat="user", text="a"), SceneTurn(seat="assistant", text="b")])
+
+
+def test_a_system_turn_mid_conversation_takes_the_templates_shape():
+    tok, grammar = _grammar(QWEN3_REWRITE_TEMPLATE, "qwen3")
+    assert grammar.mid_system is not None
+    messages, turns = _messages_and_turns(
+        ("user", "a"), ("assistant", "b"), ("system", "  now c  "), ("user", "d"),
+    )
+    assert grammar.render(turns, gen_seat="assistant").text == tok.apply_chat_template(
+        messages, add_generation_prompt=True, tokenize=False, enable_thinking=False,
+    )
+    _, qwen3_5 = _grammar(QWEN3_5_REWRITE_TEMPLATE, "qwen3_5")
+    assert qwen3_5.mid_system is None

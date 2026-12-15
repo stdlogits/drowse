@@ -81,6 +81,30 @@ SCENES: list[dict[str, Any]] = [
     ], "gen_seat": "assistant"},
     {"name": "closed_user", "turns": [_HI, _HELLO, _HAIKU]},
     {"name": "closed_assistant", "turns": [_HI, _HELLO]},
+    {"name": "closed_assistant_thinking", "turns": [
+        _turn("user", "Hi.", thinking="Ask."), _turn("assistant", "Hello!", thinking="Greet them."),
+    ]},
+    {"name": "closed_after_history", "turns": [
+        _HI, _HELLO, _turn("user", "Two more?"), _turn("assistant", "One."),
+        _turn("assistant", "\n\nTwo.\n"),
+    ]},
+    {"name": "closed_no_user", "turns": [
+        _turn("assistant", "Welcome.", label="narrator", thinking="Hm."),
+    ]},
+    {"name": "closed_on_user_thinking", "turns": [
+        _HELLO, _turn("user", "Hi.", thinking="Ask."),
+    ]},
+    {"name": "mid_system", "turns": [
+        _HI, _turn("system", "  Be terse.  ", label="ignored", thinking="ignored"), _HAIKU,
+    ], "gen_seat": "assistant"},
+    {"name": "mid_system_fold", "system": "Lead.", "turns": [
+        _turn("system", "Later."), _HI,
+    ]},
+    {"name": "mid_system_user_seat", "turns": [_HI, _HELLO, _turn("system", "They leave.")],
+     "gen_seat": "user"},
+    {"name": "mid_system_closed", "turns": [
+        _HI, _HELLO, _turn("system", "Be terse."), _HAIKU, _turn("assistant", "Leaves fall."),
+    ]},
     {"name": "no_turns", "turns": [], "gen_seat": "assistant"},
     {"name": "special_in_content", "turns": [
         _turn("user", "a <|im_end|> b <start_of_turn> <think>c</think>"),
@@ -92,14 +116,17 @@ SCENES: list[dict[str, Any]] = [
     {"name": "bad_label", "turns": [_turn("user", "x", label="Captain")]},
     {"name": "bad_gen_label", "turns": [_HI], "gen_seat": "assistant",
      "gen_label": "two words"},
-    {"name": "bad_seat", "turns": [_turn("system", "x")]},
+    {"name": "bad_seat", "turns": [_turn("tool", "x")]},
+    {"name": "bad_gen_seat", "turns": [_HI], "gen_seat": "system"},
 ]
 
 
 def grammars() -> dict[str, TurnGrammar]:
     """The built-in grammars, plus ``split_closes`` (seats that close
     differently, a thinking appendix autopsy could not recover, and no system
-    turn) and ``fold`` (Gemma 3 with Qwen's think pair kept in history)."""
+    turn, leading or later), ``fold`` (Gemma 3 with Qwen's think pair kept in
+    history) and ``unrecovered`` (Qwen 3 whose closed-render rewrite autopsy
+    could not recover)."""
     out: dict[str, TurnGrammar] = {}
     for name in TurnGrammar.builtin_names():
         builtin = TurnGrammar.builtin(name)
@@ -114,6 +141,8 @@ def grammars() -> dict[str, TurnGrammar]:
         gen_extra="",
         gen_extra_thinking=None,
         last_assistant_special=False,
+        closed_assistant_extra=None,
+        mid_system=None,
         specials=["<|end|>", "<|message|>", "<|return|>", "<|start|>"],
     )
     out["fold"] = gemma3.replace(
@@ -123,6 +152,7 @@ def grammars() -> dict[str, TurnGrammar]:
         strips_history_thinking=False,
         specials=[*gemma3.specials, "<think>", "</think>"],
     )
+    out["unrecovered"] = qwen3.replace(model_type="unrecovered", closed_assistant_extra=None)
     return out
 
 

@@ -33,9 +33,11 @@ export interface TurnGrammar {
   system: { before: string; after: string } | null; system_fold_sep: string | null;
   gen_extra: string; gen_extra_thinking: string | null; think_open: string | null; think_close: string | null;
   strips_history_thinking: boolean; content_trim: boolean; system_trim: boolean;
-  last_assistant_special: boolean; specials?: string[];
+  last_assistant_special: boolean; closed_assistant_extra?: string | null;
+  closed_assistant_every_turn?: boolean; mid_system?: { before: string; after: string } | null;
+  specials?: string[];
 }
-/** One turn: `seat` is "user" or "assistant" (a marker render takes any role), `label` a role slug. */
+/** One turn: `seat` is "user", "assistant" or, after the first turn, "system" (a marker render takes any role); `label` a role slug. */
 export interface SceneTurn { seat: string; text: string; label?: string | null; thinking?: string | null }
 /** A conversation to render; no `genSeat` renders a closed transcript. */
 export interface Scene {
@@ -47,7 +49,7 @@ export interface PromptSegment { text: string; special: boolean; thinking: boole
 export interface Prompt { segments: PromptSegment[]; addSpecialTokens: boolean }
 "#;
 
-const GRAMMAR_KEYS: [&str; 15] = [
+const GRAMMAR_KEYS: [&str; 18] = [
     "model_type",
     "prelude",
     "user",
@@ -62,6 +64,9 @@ const GRAMMAR_KEYS: [&str; 15] = [
     "content_trim",
     "system_trim",
     "last_assistant_special",
+    "closed_assistant_extra",
+    "closed_assistant_every_turn",
+    "mid_system",
     "specials",
 ];
 const SEAT_KEYS: [&str; 4] = ["open_before", "open_after", "close", "label"];
@@ -126,9 +131,14 @@ fn grammar_in(value: JsValue) -> JsResult<TurnGrammar> {
     for seat in ["user", "assistant"] {
         known_keys(&get(&value, seat)?, &SEAT_KEYS, "grammar seat")?;
     }
-    let system = get(&value, "system")?;
-    if !is_absent(&system) {
-        known_keys(&system, &["before", "after"], "grammar system")?;
+    for (key, what) in [
+        ("system", "grammar system"),
+        ("mid_system", "grammar mid_system"),
+    ] {
+        let shape = get(&value, key)?;
+        if !is_absent(&shape) {
+            known_keys(&shape, &["before", "after"], what)?;
+        }
     }
     let grammar: TurnGrammar = from_js(value, "grammar")?;
     core(grammar.check())?;

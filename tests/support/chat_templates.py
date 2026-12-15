@@ -222,3 +222,67 @@ QWEN_STRIP_TEMPLATE = (
     "<|im_start|>assistant\n<think>\n\n</think>\n\n"
     "{% endif %}"
 )
+
+
+# Qwen 3's closed-render rewrite, cut to the parts that decide it: the last
+# user turn is the last query, and the final assistant turn after it gains an
+# empty think block with its content's leading newlines stripped (the real
+# template takes the block from ``reasoning_content``, which drowse never
+# passes).  A system turn renders anywhere.
+QWEN3_REWRITE_TEMPLATE = (
+    "{% set ns = namespace(last_query=messages|length - 1, found=false) %}"
+    "{% for m in messages[::-1] %}"
+    "{% if not ns.found and m['role'] == 'user' %}"
+    "{% set ns.last_query = messages|length - 1 - loop.index0 %}"
+    "{% set ns.found = true %}"
+    "{% endif %}"
+    "{% endfor %}"
+    "{% for m in messages %}"
+    "{% if m['role'] == 'assistant' and loop.index0 > ns.last_query and loop.last %}"
+    "<|im_start|>assistant\n<think>\n\n</think>\n\n{{ m['content'].lstrip('\n') }}<|im_end|>\n"
+    "{% else %}"
+    "<|im_start|>{{ m['role'] }}\n{{ m['content'] }}<|im_end|>\n"
+    "{% endif %}"
+    "{% endfor %}"
+    "{% if add_generation_prompt %}<|im_start|>assistant\n"
+    "{% if enable_thinking is defined and enable_thinking is false %}"
+    "<think>\n\n</think>\n\n{% endif %}{% endif %}"
+)
+
+
+# Qwen 3.5's: every assistant turn after the last query gains the block, a
+# conversation without a user turn and a later system turn raise.
+QWEN3_5_REWRITE_TEMPLATE = (
+    "{% set ns = namespace(last_query=-1) %}"
+    "{% for m in messages %}"
+    "{% if m['role'] == 'user' %}{% set ns.last_query = loop.index0 %}{% endif %}"
+    "{% if m['role'] == 'system' and not loop.first %}"
+    "{{ raise_exception('System message must be at the beginning.') }}"
+    "{% endif %}"
+    "{% endfor %}"
+    "{% if ns.last_query < 0 %}{{ raise_exception('No user query found.') }}{% endif %}"
+    "{% for m in messages %}"
+    "{% if m['role'] == 'assistant' and loop.index0 > ns.last_query %}"
+    "<|im_start|>assistant\n<think>\n\n</think>\n\n{{ m['content'].lstrip('\n') }}<|im_end|>\n"
+    "{% else %}"
+    "<|im_start|>{{ m['role'] }}\n{{ m['content'] }}<|im_end|>\n"
+    "{% endif %}"
+    "{% endfor %}"
+    "{% if add_generation_prompt %}<|im_start|>assistant\n"
+    "{% if enable_thinking is defined and enable_thinking is false %}"
+    "<think>\n\n</think>\n\n{% endif %}{% endif %}"
+)
+
+
+# A rewrite the core cannot model: the final assistant turn closes with a
+# different token.
+FINAL_CLOSE_TEMPLATE = (
+    "{% for m in messages %}"
+    "{% if m['role'] == 'assistant' and loop.last %}"
+    "<|im_start|>assistant\n{{ m['content'] }}<|endoftext|>\n"
+    "{% else %}"
+    "<|im_start|>{{ m['role'] }}\n{{ m['content'] }}<|im_end|>\n"
+    "{% endif %}"
+    "{% endfor %}"
+    "{% if add_generation_prompt %}<|im_start|>assistant\n{% endif %}"
+)

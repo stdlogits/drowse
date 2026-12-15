@@ -29,8 +29,9 @@ fn seat(open_before: &str, close: &str, label: &str) -> SeatWrapper {
 }
 
 /// Gemma 2 and 3: `<start_of_turn>{label}\n…<end_of_turn>\n`, the assistant
-/// labelled `model`, a BOS prelude and trimmed turn text. Gemma 3 folds the
-/// system prompt into the first turn; Gemma 2 refuses one.
+/// labelled `model`, a BOS prelude and trimmed turn text, a later system turn
+/// labelled `system`. Gemma 3 folds a leading system prompt into the first
+/// turn; Gemma 2 refuses one.
 fn gemma(name: &str, fold: bool) -> TurnGrammar {
     TurnGrammar {
         model_type: s(name),
@@ -47,21 +48,29 @@ fn gemma(name: &str, fold: bool) -> TurnGrammar {
         content_trim: true,
         system_trim: false,
         last_assistant_special: false,
+        closed_assistant_extra: None,
+        closed_assistant_every_turn: false,
+        mid_system: Some(SystemShape {
+            before: s("<start_of_turn>system\n"),
+            after: s("<end_of_turn>\n"),
+        }),
         specials: vec![s("<bos>"), s("<end_of_turn>"), s("<start_of_turn>")],
     }
 }
 
-/// ChatML (`<|im_start|>{label}\n…<|im_end|>\n`) with a real system turn.
+/// ChatML (`<|im_start|>{label}\n…<|im_end|>\n`) with a real system turn,
+/// leading or later.
 fn chatml(name: &str, prelude: &str) -> TurnGrammar {
+    let system = SystemShape {
+        before: s("<|im_start|>system\n"),
+        after: s("<|im_end|>\n"),
+    };
     TurnGrammar {
         model_type: s(name),
         prelude: s(prelude),
         user: seat("<|im_start|>", "<|im_end|>\n", "user"),
         assistant: seat("<|im_start|>", "<|im_end|>\n", "assistant"),
-        system: Some(SystemShape {
-            before: s("<|im_start|>system\n"),
-            after: s("<|im_end|>\n"),
-        }),
+        system: Some(system.clone()),
         system_fold_sep: None,
         gen_extra: String::new(),
         gen_extra_thinking: Some(String::new()),
@@ -71,31 +80,41 @@ fn chatml(name: &str, prelude: &str) -> TurnGrammar {
         content_trim: false,
         system_trim: false,
         last_assistant_special: false,
+        closed_assistant_extra: None,
+        closed_assistant_every_turn: false,
+        mid_system: Some(system),
         specials: vec![s("<|im_end|>"), s("<|im_start|>")],
     }
 }
 
 /// Qwen 3 and 3.5: ChatML with the think pair, history thinking stripped,
-/// an empty think block opening the assistant header with thinking off
-/// (and rewriting a closed render's final assistant turn). With thinking on,
-/// Qwen 3 adds nothing and Qwen 3.5 opens the block; Qwen 3.5 trims.
-fn qwen(name: &str, thinking_extra: &str, trim: bool) -> TurnGrammar {
+/// an empty think block opening the assistant header with thinking off,
+/// and the same block on a closed render's assistant turns after its last
+/// user turn. With thinking on, Qwen 3 adds nothing and Qwen 3.5 opens the
+/// block. Qwen 3 rewrites only the final assistant turn and takes a later
+/// system turn; Qwen 3.5 rewrites every one after the last user turn,
+/// refuses a later system turn, and trims.
+fn qwen(name: &str, thinking_extra: &str, v3_5: bool) -> TurnGrammar {
+    let base = chatml(name, "");
     TurnGrammar {
         gen_extra: s("<think>\n\n</think>\n\n"),
         gen_extra_thinking: Some(s(thinking_extra)),
         think_open: Some(s("<think>")),
         think_close: Some(s("</think>")),
         strips_history_thinking: true,
-        content_trim: trim,
-        system_trim: trim,
+        content_trim: v3_5,
+        system_trim: v3_5,
         last_assistant_special: true,
+        closed_assistant_extra: Some(s("<think>\n\n</think>\n\n")),
+        closed_assistant_every_turn: v3_5,
+        mid_system: if v3_5 { None } else { base.mid_system.clone() },
         specials: vec![
             s("</think>"),
             s("<think>"),
             s("<|im_end|>"),
             s("<|im_start|>"),
         ],
-        ..chatml(name, "")
+        ..base
     }
 }
 

@@ -11,8 +11,9 @@ The resolution is **template autopsy**: render small sentinel-content probe
 conversations through the *real* chat template once per model, locate the
 sentinels, and mechanically slice out the segments (prelude, per-seat turn
 wrappers with their label site and close, the system-block shape, real turn
-or gemma-style fold into the first turn, and the generation-prompt
-appendix) into a :class:`TurnGrammar`.  The grammar and the stitcher that
+or gemma-style fold into the first turn, the shape of a system turn
+mid-conversation, the generation-prompt appendix, and what a closed render
+adds to its final assistant turns) into a :class:`TurnGrammar`.  The grammar and the stitcher that
 renders a scene through it live in drowse-core (``drowse._core``,
 ``crates/drowse-core/src/prompt/``), so drowse.ai renders the same prompt
 from the same grammar: ``grammar.render(turns, ...)`` stitches
@@ -25,11 +26,12 @@ needs the live Hugging Face template: the autopsy, the special-token list
 from the tokenizer, and the round-trip check.
 
 ``validate_turn_grammar`` is the load-bearing check: stitch canonical
-alternating conversations and byte-compare against the template's own render.
-A family that passes gets scene mode, and because extraction renders exactly
-such alternating conversations, routing extraction through the stitcher is
-bit-identical to ``apply_chat_template`` (the baseline-match contract holds
-with no manifold re-fit).  A family that fails keeps the chat-template and
+conversations (alternating, closed on either seat, with system turns leading
+and mid-conversation) and byte-compare against the template's own render.  A
+family that passes gets scene mode, and because extraction renders exactly
+such conversations, routing extraction through the stitcher is bit-identical
+to ``apply_chat_template`` (the baseline-match contract holds with no
+manifold re-fit).  A family that fails keeps the chat-template and
 per-turn splice renders (``build_chat_input``) with a one-time warning;
 ``render_markers`` serves only template-less base models.
 
@@ -74,6 +76,7 @@ __all__ = [
 
 Seat = Literal["user", "assistant"]
 
+
 # Sentinel contents for the autopsy probes.  Single alphanumeric "words" so
 # any reasonable template passes them through verbatim (no whitespace for a
 # ``| trim`` filter to eat, nothing a Jinja escape would rewrite).  A template
@@ -83,6 +86,7 @@ _S_SYS = "SKLSPROBESYS"
 _S_U1 = "SKLSPROBEUONE"
 _S_A1 = "SKLSPROBEAONE"
 _S_U2 = "SKLSPROBEUTWO"
+_S_A2 = "SKLSPROBEATWO"
 _S_THINK = "SKLSPROBETHK"
 # Whitespace-padded sentinels for the content-trim probe: many templates
 # apply ``| trim`` to message content (gemma, llama, qwen3.5) and the
@@ -456,10 +460,52 @@ def extract_turn_grammar(
         add_generation_prompt=False,
         **render_kwargs,
     )
-    last_assistant_special = r_last != (
-        f"{prelude}{user_open}{_S_U1}{user_close}"
-        f"{asst_open}{_S_A1}{asst_close}"
-    )
+    head = f"{prelude}{user_open}{_S_U1}{user_close}{asst_open}"
+    last_assistant_special = r_last != f"{head}{_S_A1}{asst_close}"
+    # The rewrite as data: what the template puts between the assistant open
+    # and the content.  ``_recover_rewrite`` then proves the core's model of
+    # it (which turns take it, the leading-newline strip) against the
+    # template, and drops it when the template does something else.
+    closed_extra: str | None = None
+    tail = f"{_S_A1}{asst_close}"
+    if (
+        last_assistant_special
+        and r_last.startswith(head)
+        and r_last.endswith(tail)
+        and len(r_last) >= len(head) + len(tail)
+    ):
+        closed_extra = r_last[len(head):len(r_last) - len(tail)]
+
+    # A system turn mid-conversation, at an odd index so an
+    # alternation-checking template (Gemma's) takes it.
+    mid_system: SystemShape | None = None
+    try:
+        r_mid: str | None = _render_probe(
+            tokenizer,
+            [
+                {"role": "user", "content": _S_U1},
+                {"role": "system", "content": _S_SYS},
+                {"role": "user", "content": _S_U2},
+            ],
+            add_generation_prompt=False,
+            **render_kwargs,
+        )
+    except SceneGrammarError:
+        r_mid = None  # the template refuses one (Qwen 3.5)
+    mid_head = f"{prelude}{user_open}{_S_U1}{user_close}"
+    mid_tail = f"{user_open}{_S_U2}{user_close}"
+    if (
+        r_mid is not None
+        and r_mid.startswith(mid_head)
+        and r_mid.endswith(mid_tail)
+        and r_mid.count(_S_SYS) == 1
+    ):
+        middle = r_mid[len(mid_head):len(r_mid) - len(mid_tail)]
+        j = middle.find(_S_SYS)
+        if j >= 0:
+            mid_system = SystemShape(
+                before=middle[:j], after=middle[j + len(_S_SYS):],
+            )
 
     think_open: str | None = None
     think_close: str | None = None
@@ -488,6 +534,23 @@ def extract_turn_grammar(
 
     user = _wrapper_from_open(user_open, user_header, user_close)
     assistant = _wrapper_from_open(asst_open, asst_header, asst_close)
+    closed_assistant_extra: str | None = None
+    closed_assistant_every_turn = False
+    if closed_extra is not None:
+        rewrite = _recover_rewrite(
+            tokenizer,
+            TurnGrammar(
+                model_type=model_type, prelude=prelude, user=user,
+                assistant=assistant, system=system,
+                system_fold_sep=system_fold_sep, gen_extra=gen_extra,
+                content_trim=content_trim, last_assistant_special=True,
+            ),
+            closed_extra,
+            render_kwargs,
+            takes_thinking_kwarg=takes_thinking_kwarg,
+        )
+        if rewrite is not None:
+            closed_assistant_extra, closed_assistant_every_turn = rewrite
     return TurnGrammar(
         model_type=model_type,
         prelude=prelude,
@@ -503,6 +566,9 @@ def extract_turn_grammar(
         content_trim=content_trim,
         system_trim=system_trim,
         last_assistant_special=last_assistant_special,
+        closed_assistant_extra=closed_assistant_extra,
+        closed_assistant_every_turn=closed_assistant_every_turn,
+        mid_system=mid_system,
         specials=_grammar_specials(
             tokenizer,
             prelude,
@@ -510,10 +576,76 @@ def extract_turn_grammar(
             assistant.open_before, assistant.open_after, assistant.close,
             system.before if system is not None else None,
             system.after if system is not None else None,
+            mid_system.before if mid_system is not None else None,
+            mid_system.after if mid_system is not None else None,
             system_fold_sep, gen_extra, gen_extra_thinking,
+            closed_assistant_extra,
             think_open, think_close,
         ),
     )
+
+
+def _recover_rewrite(
+    tokenizer: Any,
+    grammar: TurnGrammar,
+    extra: str,
+    render_kwargs: dict[str, Any],
+    *,
+    takes_thinking_kwarg: bool,
+) -> tuple[str, bool] | None:
+    """Prove the core's model of a closed render's assistant rewrite.
+
+    The model: a closed render ending on an assistant turn puts ``extra``
+    after the assistant open of the turns after its last user turn (only the
+    final one, or every one), and their text loses its leading newlines;
+    turns before the last user turn, and a scene with no user turn, are left
+    alone.  Probe conversations rendered through the template must match the
+    stitcher under one of the two scopes, with the thinking switch off and
+    on; ``None`` when neither does, and the shape stays the template's.
+    """
+    a = {"role": "assistant", "content": _S_A1}
+    probes: list[list[dict[str, str]]] = [
+        [{"role": "user", "content": _S_U1}, {"role": "assistant", "content": f"\n\n{_S_A1}"}],
+        [{"role": "user", "content": _S_U1}, a, {"role": "user", "content": _S_U2},
+         {"role": "assistant", "content": _S_A2}],
+        [{"role": "user", "content": _S_U1}, a, {"role": "assistant", "content": _S_A2}],
+        [a],
+    ]
+    switches: list[dict[str, Any]] = [render_kwargs]
+    if takes_thinking_kwarg:
+        switches.append({**render_kwargs, "enable_thinking": True})
+    for every_turn in (False, True):
+        candidate = grammar.replace(
+            closed_assistant_extra=extra, closed_assistant_every_turn=every_turn,
+        )
+        if all(
+            _probe_matches(tokenizer, candidate, messages, kwargs)
+            for messages in probes
+            for kwargs in switches
+        ):
+            return extra, every_turn
+    return None
+
+
+def _probe_matches(
+    tokenizer: Any,
+    grammar: TurnGrammar,
+    messages: list[dict[str, str]],
+    kwargs: dict[str, Any],
+) -> bool:
+    """Whether the stitcher renders a closed probe as the template does.
+
+    A probe the template refuses (an alternation check, Qwen 3.5's "no user
+    query") proves nothing either way.
+    """
+    try:
+        expected = _render_probe(
+            tokenizer, messages, add_generation_prompt=False, **kwargs,
+        )
+    except SceneGrammarError:
+        return True
+    turns = [SceneTurn(seat=m["role"], text=m["content"]) for m in messages]
+    return grammar.render(turns).text == expected
 
 
 def validate_turn_grammar(
@@ -557,15 +689,42 @@ def validate_turn_grammar(
         # never pass silently.
         ("padded content", padded, padded_turns, None, None),
     ]
-    if not grammar.last_assistant_special:
-        # A closed render ending on an assistant turn (the capture-triple /
-        # scoring shape) — proves the last-assistant probe's verdict.
+    later = [
+        {"role": "assistant", "content": "zeta"},
+        {"role": "user", "content": "eta"},
+        {"role": "assistant", "content": "  theta\n"},
+    ]
+    later_turns = [SceneTurn(seat=m["role"], text=m["content"]) for m in later]
+    if not grammar.last_assistant_special or grammar.closed_assistant_extra is not None:
+        # Closed renders ending on an assistant turn (the capture-row and
+        # replay shape), with a turn before the last user turn left alone —
+        # proves the last-assistant probe's verdict and, on a family that
+        # rewrites the turn (Qwen), the recovered rewrite.
         cases.append((
             "closed on assistant",
             messages[:2],
             turns[:2],
             None,
             None,
+        ))
+        cases.append((
+            "closed on assistant after history",
+            messages + later,
+            turns + later_turns,
+            None,
+            None,
+        ))
+    if grammar.mid_system is not None:
+        mid = [
+            {"role": "user", "content": "alpha beta"},
+            {"role": "system", "content": "  iota  "},
+            {"role": "user", "content": "kappa"},
+        ]
+        mid_turns = [SceneTurn(seat=m["role"], text=m["content"]) for m in mid]
+        cases.append(("mid-conversation system turn", mid, mid_turns, None, None))
+        cases.append((
+            "mid-conversation system turn, generation prompt",
+            mid, mid_turns, None, "assistant",
         ))
     if grammar.system_supported:
         cases.append((
@@ -620,3 +779,4 @@ def validate_turn_grammar(
                 f"for model_type {grammar.model_type!r}: template "
                 f"{expected[-60:]!r} vs stitched {got[-60:]!r}"
             )
+
