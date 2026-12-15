@@ -95,6 +95,7 @@ xfail_strict = true
 markers = [
     "gpu: requires a CUDA or MPS backend (deselect with `-m \"not gpu\"`)",
     "perf: wall-clock throughput test; skipped under xdist, run with `pytest -m perf -p no:xdist`",
+    "melatonin: live parity on melatonin-py (Metal/WebGPU); skipped without melatonin_native, deselect with `-m \"not melatonin\"`",
 ]
 filterwarnings = [
     # Python 3.14 flags SWIG-generated builtin types in transitive C deps

@@ -66,7 +66,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: uv pip install --system torch --index-url https://download.pytorch.org/whl/cpu
       - run: uv pip install --system -e ".[dev]"
-      - run: pytest -q -m "not gpu" -n auto ${{ matrix.shard }}
+      - run: pytest -q -m "not gpu and not melatonin" -n auto ${{ matrix.shard }}
 
 
   # drowse-core: format, lints, tests, and the committed wasm build drowse.ai
