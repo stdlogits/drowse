@@ -46,7 +46,83 @@ export type LayerSelector = readonly number[] | string | null;
 export interface Constants {
     DEFAULT_COEFF: number; DEFAULT_ABLATION_COEFF: number; MANIFOLD_COMPOSE_MSG: string;
     UNIT_NAMESPACES: string[]; RESERVED_NAMESPACES: string[]; SAMPLE_COUNT: number; MAX_LAYER: number;
+    PROGRAM_FORMAT: number; HOOK_WIRE_FORMAT: number; SUBSPACE_GAIN: number; MANIFOLD_ALONG_GAIN: number;
+    MANIFOLD_ONTO_GAIN: number; CURVED_ORTHO_TOL: number; NORM_CAP: number;
+    DEFAULT_NEAREST_TOP_N: number; NEUTRAL_LABEL: string; SCALE_FLOOR_SHARE: number;
+    UNIT_SCALE_FLOOR: number; DEFAULT_BAND_LO: number; DEFAULT_BAND_HI: number;
 }
+/** A per-layer map: a `Map` or an object keyed by layer. */
+export type LayerMap<T> = Map<number, T> | Record<number, T>;
+/** Per-layer vectors (`{layer: D values}`), any typed array or number array. */
+export type LayerVectors = LayerMap<ArrayLike<number>>;
+/** A matrix as its rows. */
+export type Rows = ArrayLike<number>[];
+/** Per-layer row stacks; a vector is one row. */
+export type LayerRows = LayerMap<ArrayLike<number> | Rows>;
+
+
+
+/** A verbatim gate key, parsed: the attached probe name and the channel it reads. */
+export interface GateRef { probe: string; channel: Channel }
+
+
+
+/** One layer's sites, from melatonin's `sites()`: one head's width in `attn.z` (0 without heads to
+ *  tap), and whether a norm follows the mixer's output projection (`attn.proj`) or the MLP (`mlp.proj`). */
+export interface LayerSites { headDim: number; attnProj?: boolean; mlpProj?: boolean }
+/** The model melatonin runs, one entry per layer, and each residual-reading probe (geometry, lens,
+ *  SAE) the generation serves with the layers it reads; any other read is unbound. */
+export interface MelatoninSites { dModel: number; layers: LayerSites[]; residualProbes?: Record<string, number[]> }
+/** The sparse neurons' down columns `melatoninDownNeeded` lists: `{layer: {neuron: D values}}`. */
+export type SparseDown = LayerMap<LayerMap<ArrayLike<number>>>;
+/** Where one of the program's reads lands in a forward's readback, by read tag. */
+export type WireRead =
+| { kind: "unit"; unit: { kind: "neuron" | "head" | "attn" | "query" | "expert"; layer: number; index: number };
+tag: string; proj_tag: string | null }
+| { kind: "residual"; layers: [number, string][] }
+| { kind: "unbound" };
+/** A state slot the session holds, created zeroed at generation start. */
+export interface WireState { slot: string; len: number }
+
+
+
+/** `addPush` / `addAblate` / `addUnit` options: the control the term fires under (default `@both`). */
+export interface ControlOptions { control?: Control | null }
+/** `addVector` / `addAblation` options: the control and the term's `{…}` layer scope. */
+export interface TermOptions extends ControlOptions { layers?: LayerScope }
+/** `addManifold` options: also `onto` (default 0) and `term`, the stack key a layer-clause error names (default the name). */
+export interface ManifoldTermOptions extends TermOptions { onto?: number; term?: string }
+/** One unit mean-ablation: coordinates `[start, stop)` of a `width`-wide site at `layer`; on
+ *  `"mlp.experts"`, `start` is a neuron, or with `expert` an expert whose `mean` is its mean output. */
+export interface UnitSpec {
+    layer: number; point: "mlp.act" | "attn.z" | "mlp.experts"; start: number; stop: number;
+    width: number; mean: ArrayLike<number>; expert?: boolean;
+}
+/** A gate scalar of a probe's reading. */
+export type Channel =
+| { kind: "axis"; index: number } | { kind: "fraction" } | { kind: "membership" }
+| { kind: "distance"; label: string } | { kind: "assignment"; label: string };
+/** One probe a program reads back each forward, with the channels its gates consume. */
+export interface ReadOp { probe: string; channels: Channel[] }
+/** Where a gate key's scalar comes from: `reads()[read]`, one channel of it. */
+export interface GateSource { key: string; read: number; channel: Channel }
+/** Each gate's last score: aligned with `gateKeys` (NaN or null missing), or by key. */
+export type GateScores = ArrayLike<number | null> | Map<string, number> | Record<string, number>;
+/** A curved write packed for `curved.wgsl`. */
+export interface CurvedKernel { source: string; entry_point: string; params: Float32Array; state_len: number }
+/** A scope entry for `resolveScopeRole`. */
+export type ScopeEntry =
+| { kind: "additive"; key: string }
+| { kind: "manifold"; manifold: Manifold | null; position: Position; coeff: number }
+| { kind: "other" };
+/** What a term is, for `termLayers`. */
+export type TermSource =
+| { kind: "unit"; layer: number }
+| { kind: "ablation"; fitted: ArrayLike<number> }
+| { kind: "manifold"; manifold: Manifold; position: Position }
+| { kind: "push"; directions: LayerVectors };
+/** Where a term acts: the layers it can act on, its mean-1 weight at each, and the ones its clause selects. */
+export interface TermLayers { fitted: number[]; share: number[]; layers: number[] }
 
 
 
@@ -68,8 +144,68 @@ export interface ManifoldLayer {
     sigma_rbf_weights: Float32Array | null; sigma_poly_coeffs: Float32Array | null;
     node_coords: Float32Array | null; affine_map: Float32Array | null;
 }
+/** One fitted layer as `Manifold.fromParts` takes it: vectors, and matrices as their rows. */
+export interface SubspaceParts {
+    mean: ArrayLike<number>; basis: Rows; read: Rows;
+    coord_offset: ArrayLike<number>; coord_scale: ArrayLike<number>;
+    node_params?: Rows | null; rbf_weights?: Rows | null; poly_coeffs?: Rows | null;
+    sigma_rbf_weights?: Rows | null; sigma_poly_coeffs?: Rows | null;
+    node_coords?: Rows | null; affine_map?: Rows | null;
+}
+/** A stored manifold, as `drowse._core.Manifold(...)` takes it. */
+export interface ManifoldParts {
+    name: string; domain: object; node_labels: string[]; node_coords: Rows;
+    layers: LayerMap<SubspaceParts>; feature_space?: string;
+    node_roles?: (string | null)[] | null; node_kinds?: (string | null)[] | null;
+    shares?: LayerMap<number> | null; origins?: LayerVectors | null;
+}
 
 
+
+/**
+ * Builds one `Program` from a resolved steering stack head, term by term.
+ */
+export class Composer {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * A raw ablation fragment: per layer the directions to remove (a
+     * vector, or `R` rows), by `coeff`.
+     */
+    addAblate(directions: LayerRows, coeff: number, options?: ControlOptions | null): void;
+    /**
+     * A `!` ablation of a profile `{layer: D values}` by `coeff`.
+     */
+    addAblation(name: string, directions: LayerVectors, coeff: number, options?: TermOptions | null): void;
+    /**
+     * A `%` term at `position` (a node label or coordinates). `name` is
+     * the manifold's registry key.
+     */
+    addManifold(name: string, manifold: Manifold, position: Position, along: number, options?: ManifoldTermOptions | null): void;
+    /**
+     * A raw push fragment: per layer an `R × D` basis (a vector is one
+     * row) and its `R` target coordinates, pushed by `coeff`.
+     */
+    addPush(basis: LayerRows, coords: LayerVectors, coeff: number, options?: ControlOptions | null): void;
+    /**
+     * A unit mean-ablation blended by `coeff`.
+     */
+    addUnit(name: string, unit: UnitSpec, coeff: number, options?: ControlOptions | null): void;
+    /**
+     * A vector or projected profile `{layer: D values}` pushed by `alpha`.
+     */
+    addVector(name: string, directions: LayerVectors, alpha: number, options?: TermOptions | null): void;
+    /**
+     * Synthesize, lower and assemble; the composer is spent.
+     */
+    finish(): Program;
+    /**
+     * A composer for an `nLayers` model against the neutral `means`
+     * (`{layer: D values}`) and the neutral whitener (needed by affine
+     * terms; a composer with only curved or unit terms needs neither).
+     */
+    constructor(nLayers: number, means: LayerVectors, whitener?: Whitener | null);
+}
 
 /**
  * The arrays a geometry fit reads, gathered before `fitGeometry` consumes them.
@@ -95,6 +231,56 @@ export class FitInputs {
      * One layer's node centroids (`nodes × D`, row-major, node order).
      */
     setStack(layer: number, centroids: Float32Array | number[], nodes: number): void;
+}
+
+/**
+ * A manifold attached as a whitened geometry probe, read on the host.
+ */
+export class GeometryProbe {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The candidate a label names (a duplicated label names its last node).
+     */
+    candidate(label: string): number | undefined;
+    /**
+     * The gate scalar `key` reads from the probe's host reading of one
+     * state (`hidden`: `{layer: D values}`, the last `resid_post` row at
+     * each probe layer), or `undefined` when the reading does not carry it.
+     */
+    gateValue(hidden: LayerVectors, key: string): number | undefined;
+    /**
+     * Attach `manifold` as the probe `name` under `whitener`, which must
+     * cover every fitted layer (`WhitenerError` otherwise). `topN` is the
+     * nearest count (default 3; negative counts back from the candidates).
+     */
+    constructor(name: string, manifold: Manifold, whitener: Whitener, topN?: number | null);
+    readonly candidateLabels: string[];
+    readonly hasSigma: boolean;
+    readonly injectNeutral: boolean;
+    readonly isAffine: boolean;
+    readonly labelScale: number;
+    /**
+     * The probed layers, ascending.
+     */
+    readonly layers: Uint32Array;
+    /**
+     * How many candidates a reading lists.
+     */
+    readonly listed: number;
+    /**
+     * `−R·log τ` per candidate, if any.
+     */
+    readonly logvolBias: Float32Array | undefined;
+    readonly name: string;
+    /**
+     * Each candidate's soft-assignment bandwidth `τ`, if any.
+     */
+    readonly tau: Float32Array | undefined;
+    /**
+     * The requested nearest count.
+     */
+    readonly topN: number;
 }
 
 /**
@@ -127,8 +313,9 @@ export class MahalanobisWhitener {
 }
 
 /**
- * A fitted manifold, held in wasm memory, with the σ-field stage a curved
- * fit leaves pending when `fitGeometry` had no rows.
+ * A manifold held in wasm memory: fitted here (with its provenance, and
+ * the σ-field stage a curved fit leaves pending when `fitGeometry` had no
+ * rows) or built from a store's parts.
  */
 export class Manifold {
     private constructor();
@@ -147,6 +334,11 @@ export class Manifold {
      * (`Map<layer, Float64Array>`, `nodes × R × R`). Runs once.
      */
     fitSigmaField(covariances: Map<number, Float64Array>): void;
+    /**
+     * A stored manifold from its parts (`drowse._core.Manifold(...)`'s
+     * arguments); its `provenance` is `null`.
+     */
+    static fromParts(parts: ManifoldParts): Manifold;
     /**
      * One layer's stored arrays.
      */
@@ -184,9 +376,140 @@ export class Manifold {
     /**
      * The fit's provenance: `effective_fit_mode`, `node_spread`,
      * `rbf_smoothing`, `sigma_field`, `topology_winner`,
-     * `topology_candidates`, `diagnostics`, `spectral_knobs`.
+     * `topology_candidates`, `diagnostics`, `spectral_knobs`; `null` for a
+     * manifold built from parts.
      */
-    readonly provenance: object;
+    readonly provenance: object | null;
+}
+
+/**
+ * A program as melatonin hook-program wire v1: `json` and `buffers` for
+ * `prepareHooksFromWire`, and how to drive the prepared program.
+ */
+export class MelatoninWire {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * melatonin's active mask (`1` active) for a forward whose controls
+     * fire as `frame` (`Program.frame`).
+     */
+    mask(frame: Uint8Array | boolean[]): Uint8Array;
+    /**
+     * Where each program read lands, parallel to `Program.reads()`.
+     */
+    reads(): WireRead[];
+    /**
+     * Each action's control (reads are control 0, always on).
+     */
+    readonly actionControls: Uint32Array;
+    /**
+     * The `f32` payloads the JSON's `*_buf_idx` fields index.
+     */
+    readonly buffers: Float32Array[];
+    /**
+     * The action ids each control gates, by control.
+     */
+    readonly controlActions: number[][];
+    /**
+     * The wire JSON, `{"format": 1, "actions": [...]}`.
+     */
+    readonly json: string;
+    /**
+     * The number of actions (melatonin action ids `0..numActions`).
+     */
+    readonly numActions: number;
+    /**
+     * The state slots a session holds, created zeroed at generation start.
+     */
+    readonly state: WireState[];
+}
+
+/**
+ * A lowered steering program.
+ */
+export class Program {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Which controls fire in one forward (`1` fires), from the prefill
+     * flag, the thinking phase, the decode step and the last forward's gate
+     * scores (a missing one leaves its gate shut).
+     */
+    frame(prefill: boolean, thinking: boolean, genStep: number, scores?: GateScores | null): Uint8Array;
+    /**
+     * Each gate key's source, in `gateKeys` order.
+     */
+    gateSources(): GateSource[];
+    /**
+     * The steered layers, ascending.
+     */
+    layers(): Uint32Array;
+    /**
+     * The sparse neurons whose down columns `toMelatoninWire` needs, by
+     * layer: `{layer: [neuron, ...]}`.
+     */
+    melatoninDownNeeded(): Record<number, number[]>;
+    /**
+     * Pack the `index`-th residual write at `layer` (default 0; it must be
+     * curved) for melatonin's WGSL kernel.
+     */
+    packCurved(layer: number, index?: number | null): CurvedKernel;
+    /**
+     * What the program reads back, one read per gated probe in first-use
+     * order.
+     */
+    reads(): ReadOp[];
+    /**
+     * The program as melatonin hook-program wire v1 on the model `sites`
+     * describes; `sparseDown` holds the columns `melatoninDownNeeded`
+     * lists (`{layer: {neuron: D values}}`).
+     */
+    toMelatoninWire(sites: MelatoninSites, sparseDown?: SparseDown | null): MelatoninWire;
+    /**
+     * The controls, `controls[0]` always-on.
+     */
+    readonly controls: Control[];
+    readonly dModel: number;
+    readonly format: number;
+    /**
+     * The probe keys the gated controls read, in first-use order.
+     */
+    readonly gateKeys: string[];
+    /**
+     * No writes at all.
+     */
+    readonly isEmpty: boolean;
+    readonly nLayers: number;
+    /**
+     * One foot length per curved write's state.
+     */
+    readonly stateLens: Uint32Array;
+}
+
+/**
+ * How a unit tap's last-row readback becomes its gate value, as drowse's
+ * torch tap reads it (drowse-core's `reads::unit_gate`).
+ */
+export class UnitGate {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * `kind` a unit namespace; `scale` `[plus, minus]` for a neuron or an
+     * attention neuron, `[scale]` for an expert or a head; a head's square
+     * `gram` (row-major, or its rows) and its normed mixer output's
+     * `[dim, eps]`.
+     */
+    constructor(kind: string, scale: ArrayLike<number>, gram?: ArrayLike<number> | ArrayLike<number>[] | null, norm?: [number, number] | null);
+    /**
+     * The gate value of the unit's readback `act` (a neuron's one value, a
+     * head's row); `proj` is the last row of `attn.proj` for a head behind a
+     * normed mixer output.
+     */
+    value(act: ArrayLike<number>, proj?: ArrayLike<number> | null): number;
+    readonly kind: string;
+    readonly scale: Float64Array;
 }
 
 /**
@@ -262,6 +585,12 @@ export class WhitenerFit {
     constructor();
 }
 
+/**
+ * An affine `%` term's push: `{basis: {layer: rows}, coords: {layer:
+ * coordinates}}`, which `addPush` takes back.
+ */
+export function affineManifoldPush(manifold: Manifold, position: Position): { basis: Record<number, Float64Array[]>; coords: Record<number, Float64Array> };
+
 export function canonicalConceptName(concept: string, baseline?: string | null): string;
 
 /**
@@ -270,7 +599,8 @@ export function canonicalConceptName(concept: string, baseline?: string | null):
 export function canonicalizeAtom(raw: string): [string, string];
 
 /**
- * The grammar's constants, by their Python names.
+ * The grammar's, composition's and the read side's constants, by their
+ * Python names.
  */
 export function constants(): Constants;
 
@@ -308,6 +638,23 @@ export function formatLayerIndices(indices: Float64Array | number[]): string;
 export function groupRowMeans(values: Float64Array | number[], rows: number, columns: number, offsets: Uint32Array | number[]): Float64Array;
 
 /**
+ * `layer / (nLayers − 1)`, 0 for a one-layer model.
+ */
+export function layerDepth(layer: number, nLayers: number): number;
+
+/**
+ * `[w_S, w_R]` for every layer of an `nLayers` model under the S→R band
+ * (default `[0.15, 0.35]`).
+ */
+export function lensKindWeights(nLayers: number, lo?: number | null, hi?: number | null): [number, number][];
+
+/**
+ * `w_S` at each of `layers`, normalized over them (all zeros when none
+ * has S weight).
+ */
+export function lensSWeights(layers: ArrayLike<number>, nLayers: number, lo?: number | null, hi?: number | null): Float64Array;
+
+/**
  * The offline merge subset: `{namespace, name, variant, coeff}` per term.
  */
 export function mergeTerms(expression: string): MergeTerm[];
@@ -316,6 +663,11 @@ export function mergeTerms(expression: string): MergeTerm[];
  * Parse an expression into its steering IR.
  */
 export function parseExpr(text: string, resolution: Resolution | null): Steering;
+
+/**
+ * A verbatim gate key as `{probe, channel}`.
+ */
+export function parseGateRef(key: string): GateRef;
 
 /**
  * A layer-selector text as an index list, `"all"`, `"workspace"`,
@@ -328,6 +680,13 @@ export function parseLayerSelector(text?: string | null, allow_sample?: boolean 
  * (`neuron`, `l8N0344` is `neuron/L8n344`).
  */
 export function parseUnitRef(namespace: string, text: string): UnitRef;
+
+/**
+ * A lens atom's read covectors `{layer: D values}` raised to its steering
+ * profile `{layer: Σu}` under `whitener` (`WhitenerError` unless it covers
+ * every layer).
+ */
+export function raiseReads(name: string, whitener: Whitener, reads: LayerVectors): Record<number, Float64Array>;
 
 /**
  * `[namespace | null, concept, variant]` of every concept atom, as typed.
@@ -346,7 +705,23 @@ export function resolveLayerSelector(selector: LayerSelector, available: Float64
 
 export function resolveModelLayers(selector: LayerSelector, n_layers: number): number[];
 
+/**
+ * The assistant role a scope's entries imply, and the notes to warn with.
+ */
+export function resolveScopeRole(entries: ScopeEntry[]): { role: string | null; notes: string[] };
+
+/**
+ * The layers a term's `{…}` clause selects, or `null` for all it is
+ * fitted at.
+ */
+export function selectTermLayers(term: string, fitted: ArrayLike<number>, layers: LayerScope, nLayers: number): number[] | null;
+
 export function slug(text: string): string;
+
+/**
+ * `sqrt(s² + (0.25·base)²)` per entry.
+ */
+export function softScale(table: Float32Array | number[], base: number): Float32Array;
 
 /**
  * `[bareKey, scope]` of a registry key; a scope is `null`, `"workspace"`
@@ -355,9 +730,37 @@ export function slug(text: string): string;
 export function splitLayerClause(key: string): [string, LayerScope];
 
 /**
+ * Where a term acts, weighed alone (the term editor's depth strip).
+ */
+export function termLayers(name: string, source: TermSource, layers: LayerScope, nLayers: number, means: LayerVectors, whitener?: Whitener | null): TermLayers;
+
+/**
  * Every term of a steering IR as its validate part, in order.
  */
 export function termParts(steering: Steering): TermPart[];
+
+/**
+ * Whether `control` fires in one forward (`scores` by probe key).
+ */
+export function triggerFires(control: Control, prefill: boolean, thinking: boolean, genStep: number, scores?: Map<string, number> | Record<string, number> | null): boolean;
+
+/**
+ * A table's typical scale: the median of its positive entries (0 if none).
+ */
+export function typicalScale(table: Float32Array | number[]): number;
+
+/**
+ * One unit kind's reading scales over a model's layers: each layer's
+ * `act_top` table to its soft scales. `neutral` floors a layer's base at
+ * the model's typical scale.
+ */
+export function unitReadingScales(tables: Float32Array[], neutral: boolean): Float32Array[];
+
+/**
+ * Throw `UnsupportedProbeChannelError` when a `family` (`geometry`,
+ * `lens`, `sae`, `units`) probe never produces the channel `key` reads.
+ */
+export function validateGateChannel(key: string, family: string): void;
 
 export function workspaceLayerIndices(candidates: Float64Array | number[], n_layers: number): number[];
 
@@ -365,15 +768,29 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly __wbg_composer_free: (a: number, b: number) => void;
     readonly __wbg_fitinputs_free: (a: number, b: number) => void;
+    readonly __wbg_geometryprobe_free: (a: number, b: number) => void;
     readonly __wbg_groupedreducedcovarianceaccumulator_free: (a: number, b: number) => void;
     readonly __wbg_mahalanobiswhitener_free: (a: number, b: number) => void;
     readonly __wbg_manifold_free: (a: number, b: number) => void;
+    readonly __wbg_melatoninwire_free: (a: number, b: number) => void;
+    readonly __wbg_program_free: (a: number, b: number) => void;
+    readonly __wbg_unitgate_free: (a: number, b: number) => void;
     readonly __wbg_whitener_free: (a: number, b: number) => void;
     readonly __wbg_whitenerfactors_free: (a: number, b: number) => void;
     readonly __wbg_whitenerfit_free: (a: number, b: number) => void;
+    readonly affineManifoldPush: (a: number, b: any) => [number, number, number];
     readonly canonicalConceptName: (a: number, b: number, c: number, d: number) => [number, number];
     readonly canonicalizeAtom: (a: number, b: number) => [number, number, number];
+    readonly composer_addAblate: (a: number, b: any, c: number, d: number) => [number, number];
+    readonly composer_addAblation: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number];
+    readonly composer_addManifold: (a: number, b: number, c: number, d: number, e: any, f: number, g: number) => [number, number];
+    readonly composer_addPush: (a: number, b: any, c: any, d: number, e: number) => [number, number];
+    readonly composer_addUnit: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number];
+    readonly composer_addVector: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number];
+    readonly composer_finish: (a: number) => [number, number, number];
+    readonly composer_new: (a: number, b: any, c: number) => [number, number, number];
     readonly constants: () => [number, number, number];
     readonly fitFixtureHash: () => [number, number, number, number];
     readonly fitGeometry: (a: any, b: number, c: number, d: number) => [number, number, number];
@@ -386,20 +803,39 @@ export interface InitOutput {
     readonly formatExpr: (a: any) => [number, number, number, number];
     readonly formatLayerClause: (a: number) => [number, number, number, number];
     readonly formatLayerIndices: (a: number, b: number) => [number, number, number, number];
+    readonly geometryprobe_candidate: (a: number, b: number, c: number) => number;
+    readonly geometryprobe_candidateLabels: (a: number) => [number, number];
+    readonly geometryprobe_gateValue: (a: number, b: any, c: number, d: number) => [number, number, number, number];
+    readonly geometryprobe_hasSigma: (a: number) => number;
+    readonly geometryprobe_injectNeutral: (a: number) => number;
+    readonly geometryprobe_isAffine: (a: number) => number;
+    readonly geometryprobe_labelScale: (a: number) => number;
+    readonly geometryprobe_layers: (a: number) => [number, number];
+    readonly geometryprobe_listed: (a: number) => number;
+    readonly geometryprobe_logvolBias: (a: number) => [number, number];
+    readonly geometryprobe_name: (a: number) => [number, number];
+    readonly geometryprobe_new: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly geometryprobe_tau: (a: number) => [number, number];
+    readonly geometryprobe_topN: (a: number) => number;
     readonly groupRowMeans: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly groupedreducedcovarianceaccumulator_append: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly groupedreducedcovarianceaccumulator_finalize: (a: number) => [number, number, number, number];
+    readonly layerDepth: (a: number, b: number) => number;
+    readonly lensKindWeights: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly lensSWeights: (a: any, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly mahalanobiswhitener_basis: (a: number) => [number, number];
     readonly mahalanobiswhitener_eigenvalues: (a: number) => [number, number];
     readonly mahalanobiswhitener_inverseScales: (a: number) => [number, number];
     readonly mahalanobiswhitener_mean: (a: number) => [number, number];
     readonly mahalanobiswhitener_rank: (a: number) => number;
     readonly mahalanobiswhitener_ridge: (a: number) => number;
+    readonly manifold___share: (a: number) => number;
     readonly manifold_coordDim: (a: number) => number;
     readonly manifold_covarianceAccumulator: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly manifold_domain: (a: number) => any;
     readonly manifold_featureSpace: (a: number) => [number, number];
     readonly manifold_fitSigmaField: (a: number, b: any) => [number, number];
+    readonly manifold_fromParts: (a: any) => [number, number, number];
     readonly manifold_layer: (a: number, b: number) => [number, number, number];
     readonly manifold_layers: (a: number) => [number, number];
     readonly manifold_name: (a: number) => [number, number];
@@ -409,17 +845,54 @@ export interface InitOutput {
     readonly manifold_provenance: (a: number) => [number, number, number];
     readonly manifold_share: (a: number, b: number) => [number, number];
     readonly manifold_sigmaLayers: (a: number) => [number, number];
+    readonly melatoninwire_actionControls: (a: number) => [number, number];
+    readonly melatoninwire_buffers: (a: number) => any;
+    readonly melatoninwire_controlActions: (a: number) => [number, number, number];
+    readonly melatoninwire_json: (a: number) => [number, number];
+    readonly melatoninwire_mask: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly melatoninwire_numActions: (a: number) => number;
+    readonly melatoninwire_reads: (a: number) => [number, number, number];
+    readonly melatoninwire_state: (a: number) => [number, number, number];
     readonly mergeTerms: (a: number, b: number) => [number, number, number];
     readonly parseExpr: (a: number, b: number, c: number) => [number, number, number];
+    readonly parseGateRef: (a: number, b: number) => [number, number, number];
     readonly parseLayerSelector: (a: number, b: number, c: number) => [number, number, number];
     readonly parseUnitRef: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly program_controls: (a: number) => [number, number, number];
+    readonly program_dModel: (a: number) => number;
+    readonly program_format: (a: number) => number;
+    readonly program_frame: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly program_gateKeys: (a: number) => [number, number];
+    readonly program_gateSources: (a: number) => [number, number, number];
+    readonly program_isEmpty: (a: number) => number;
+    readonly program_layers: (a: number) => [number, number];
+    readonly program_melatoninDownNeeded: (a: number) => [number, number, number];
+    readonly program_nLayers: (a: number) => number;
+    readonly program_packCurved: (a: number, b: number, c: number) => [number, number, number];
+    readonly program_reads: (a: number) => [number, number, number];
+    readonly program_stateLens: (a: number) => [number, number];
+    readonly program_toMelatoninWire: (a: number, b: any, c: number) => [number, number, number];
+    readonly raiseReads: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly referencedSelectors: (a: number, b: number) => [number, number, number];
     readonly resolveBareAtom: (a: number, b: number, c: number) => [number, number, number];
     readonly resolveLayerSelector: (a: any, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly resolveModelLayers: (a: any, b: number) => [number, number, number];
+    readonly resolveScopeRole: (a: any) => [number, number, number];
+    readonly selectTermLayers: (a: number, b: number, c: any, d: any, e: number) => [number, number, number];
     readonly slug: (a: number, b: number) => [number, number];
+    readonly softScale: (a: number, b: number, c: number) => [number, number];
     readonly splitLayerClause: (a: number, b: number) => [number, number, number];
+    readonly termLayers: (a: number, b: number, c: any, d: any, e: number, f: any, g: number) => [number, number, number];
     readonly termParts: (a: any) => [number, number, number];
+    readonly triggerFires: (a: any, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly typicalScale: (a: number, b: number) => number;
+    readonly unitReadingScales: (a: any, b: number) => [number, number, number];
+    readonly unitgate_kind: (a: number) => [number, number];
+    readonly unitgate_new: (a: number, b: number, c: any, d: number, e: number) => [number, number, number];
+    readonly unitgate_scale: (a: number) => [number, number];
+    readonly unitgate_value: (a: number, b: any, c: number) => [number, number, number];
+    readonly validateGateChannel: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly whitener___share: (a: number) => number;
     readonly whitener_apply: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly whitener_applyInv: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly whitener_dim: (a: number, b: number) => [number, number, number];

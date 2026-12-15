@@ -1,6 +1,148 @@
 /* @ts-self-types="./drowse_core_wasm.d.ts" */
 
 /**
+ * Builds one `Program` from a resolved steering stack head, term by term.
+ */
+export class Composer {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        ComposerFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_composer_free(ptr, 0);
+    }
+    /**
+     * A raw ablation fragment: per layer the directions to remove (a
+     * vector, or `R` rows), by `coeff`.
+     * @param {LayerRows} directions
+     * @param {number} coeff
+     * @param {ControlOptions | null} [options]
+     */
+    addAblate(directions, coeff, options) {
+        const val1 = +coeff;
+        const ret = wasm.composer_addAblate(this.__wbg_ptr, directions, val1, isLikeNone(options) ? 0 : addToExternrefTable0(options));
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * A `!` ablation of a profile `{layer: D values}` by `coeff`.
+     * @param {string} name
+     * @param {LayerVectors} directions
+     * @param {number} coeff
+     * @param {TermOptions | null} [options]
+     */
+    addAblation(name, directions, coeff, options) {
+        const val2 = +coeff;
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.composer_addAblation(this.__wbg_ptr, ptr0, len0, directions, val2, isLikeNone(options) ? 0 : addToExternrefTable0(options));
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * A `%` term at `position` (a node label or coordinates). `name` is
+     * the manifold's registry key.
+     * @param {string} name
+     * @param {Manifold} manifold
+     * @param {Position} position
+     * @param {number} along
+     * @param {ManifoldTermOptions | null} [options]
+     */
+    addManifold(name, manifold, position, along, options) {
+        _assertClass(manifold, Manifold);
+        const val2 = +along;
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.composer_addManifold(this.__wbg_ptr, ptr0, len0, manifold.__wbg_ptr, position, val2, isLikeNone(options) ? 0 : addToExternrefTable0(options));
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * A raw push fragment: per layer an `R × D` basis (a vector is one
+     * row) and its `R` target coordinates, pushed by `coeff`.
+     * @param {LayerRows} basis
+     * @param {LayerVectors} coords
+     * @param {number} coeff
+     * @param {ControlOptions | null} [options]
+     */
+    addPush(basis, coords, coeff, options) {
+        const val1 = +coeff;
+        const ret = wasm.composer_addPush(this.__wbg_ptr, basis, coords, val1, isLikeNone(options) ? 0 : addToExternrefTable0(options));
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * A unit mean-ablation blended by `coeff`.
+     * @param {string} name
+     * @param {UnitSpec} unit
+     * @param {number} coeff
+     * @param {ControlOptions | null} [options]
+     */
+    addUnit(name, unit, coeff, options) {
+        const val2 = +coeff;
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.composer_addUnit(this.__wbg_ptr, ptr0, len0, unit, val2, isLikeNone(options) ? 0 : addToExternrefTable0(options));
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * A vector or projected profile `{layer: D values}` pushed by `alpha`.
+     * @param {string} name
+     * @param {LayerVectors} directions
+     * @param {number} alpha
+     * @param {TermOptions | null} [options]
+     */
+    addVector(name, directions, alpha, options) {
+        const val2 = +alpha;
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.composer_addVector(this.__wbg_ptr, ptr0, len0, directions, val2, isLikeNone(options) ? 0 : addToExternrefTable0(options));
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Synthesize, lower and assemble; the composer is spent.
+     * @returns {Program}
+     */
+    finish() {
+        const ret = wasm.composer_finish(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return Program.__wrap(ret[0]);
+    }
+    /**
+     * A composer for an `nLayers` model against the neutral `means`
+     * (`{layer: D values}`) and the neutral whitener (needed by affine
+     * terms; a composer with only curved or unit terms needs neither).
+     * @param {number} nLayers
+     * @param {LayerVectors} means
+     * @param {Whitener | null} [whitener]
+     */
+    constructor(nLayers, means, whitener) {
+        const val1 = +nLayers;
+        const ret = wasm.composer_new(val1, means, isLikeNone(whitener) ? 0 : addToExternrefTable0(whitener));
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        this.__wbg_ptr = ret[0];
+        ComposerFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+}
+if (Symbol.dispose) Composer.prototype[Symbol.dispose] = Composer.prototype.free;
+
+/**
  * The arrays a geometry fit reads, gathered before `fitGeometry` consumes them.
  */
 export class FitInputs {
@@ -70,6 +212,178 @@ export class FitInputs {
     }
 }
 if (Symbol.dispose) FitInputs.prototype[Symbol.dispose] = FitInputs.prototype.free;
+
+/**
+ * A manifold attached as a whitened geometry probe, read on the host.
+ */
+export class GeometryProbe {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        GeometryProbeFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_geometryprobe_free(ptr, 0);
+    }
+    /**
+     * @returns {string[]}
+     */
+    get candidateLabels() {
+        const ret = wasm.geometryprobe_candidateLabels(this.__wbg_ptr);
+        var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * The candidate a label names (a duplicated label names its last node).
+     * @param {string} label
+     * @returns {number | undefined}
+     */
+    candidate(label) {
+        const ptr0 = passStringToWasm0(label, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.geometryprobe_candidate(this.__wbg_ptr, ptr0, len0);
+        return ret === Number.MAX_SAFE_INTEGER ? undefined : ret;
+    }
+    /**
+     * The gate scalar `key` reads from the probe's host reading of one
+     * state (`hidden`: `{layer: D values}`, the last `resid_post` row at
+     * each probe layer), or `undefined` when the reading does not carry it.
+     * @param {LayerVectors} hidden
+     * @param {string} key
+     * @returns {number | undefined}
+     */
+    gateValue(hidden, key) {
+        const ptr0 = passStringToWasm0(key, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.geometryprobe_gateValue(this.__wbg_ptr, hidden, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        return ret[0] === 0 ? undefined : ret[1];
+    }
+    /**
+     * @returns {boolean}
+     */
+    get hasSigma() {
+        const ret = wasm.geometryprobe_hasSigma(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * @returns {boolean}
+     */
+    get injectNeutral() {
+        const ret = wasm.geometryprobe_injectNeutral(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * @returns {boolean}
+     */
+    get isAffine() {
+        const ret = wasm.geometryprobe_isAffine(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * @returns {number}
+     */
+    get labelScale() {
+        const ret = wasm.geometryprobe_labelScale(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * The probed layers, ascending.
+     * @returns {Uint32Array}
+     */
+    get layers() {
+        const ret = wasm.geometryprobe_layers(this.__wbg_ptr);
+        var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * How many candidates a reading lists.
+     * @returns {number}
+     */
+    get listed() {
+        const ret = wasm.geometryprobe_listed(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * `−R·log τ` per candidate, if any.
+     * @returns {Float32Array | undefined}
+     */
+    get logvolBias() {
+        const ret = wasm.geometryprobe_logvolBias(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        }
+        return v1;
+    }
+    /**
+     * @returns {string}
+     */
+    get name() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.geometryprobe_name(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Attach `manifold` as the probe `name` under `whitener`, which must
+     * cover every fitted layer (`WhitenerError` otherwise). `topN` is the
+     * nearest count (default 3; negative counts back from the candidates).
+     * @param {string} name
+     * @param {Manifold} manifold
+     * @param {Whitener} whitener
+     * @param {number | null} [topN]
+     */
+    constructor(name, manifold, whitener, topN) {
+        _assertClass(manifold, Manifold);
+        _assertClass(whitener, Whitener);
+        const val2 = +(isLikeNone(topN) ? Number.MAX_SAFE_INTEGER : (topN) >> 0);
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.geometryprobe_new(ptr0, len0, manifold.__wbg_ptr, whitener.__wbg_ptr, val2);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        this.__wbg_ptr = ret[0];
+        GeometryProbeFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * Each candidate's soft-assignment bandwidth `τ`, if any.
+     * @returns {Float32Array | undefined}
+     */
+    get tau() {
+        const ret = wasm.geometryprobe_tau(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        }
+        return v1;
+    }
+    /**
+     * The requested nearest count.
+     * @returns {number}
+     */
+    get topN() {
+        const ret = wasm.geometryprobe_topN(this.__wbg_ptr);
+        return ret;
+    }
+}
+if (Symbol.dispose) GeometryProbe.prototype[Symbol.dispose] = GeometryProbe.prototype.free;
 
 /**
  * One fitted layer's per-node reduced covariances, streamed: what
@@ -198,8 +512,9 @@ export class MahalanobisWhitener {
 if (Symbol.dispose) MahalanobisWhitener.prototype[Symbol.dispose] = MahalanobisWhitener.prototype.free;
 
 /**
- * A fitted manifold, held in wasm memory, with the σ-field stage a curved
- * fit leaves pending when `fitGeometry` had no rows.
+ * A manifold held in wasm memory: fitted here (with its provenance, and
+ * the σ-field stage a curved fit leaves pending when `fitGeometry` had no
+ * rows) or built from a store's parts.
  */
 export class Manifold {
     static __wrap(ptr) {
@@ -207,6 +522,12 @@ export class Manifold {
         obj.__wbg_ptr = ptr;
         ManifoldFinalization.register(obj, obj.__wbg_ptr, obj);
         return obj;
+    }
+    static __unwrap(jsValue) {
+        if (!(jsValue instanceof Manifold)) {
+            return 0;
+        }
+        return jsValue.__destroy_into_raw();
     }
     __destroy_into_raw() {
         const ptr = this.__wbg_ptr;
@@ -217,6 +538,14 @@ export class Manifold {
     free() {
         const ptr = this.__destroy_into_raw();
         wasm.__wbg_manifold_free(ptr, 0);
+    }
+    /**
+     * A second handle on the same manifold ([`crate::share`]).
+     * @returns {Manifold}
+     */
+    __share() {
+        const ret = wasm.manifold___share(this.__wbg_ptr);
+        return Manifold.__wrap(ret);
     }
     /**
      * @returns {number}
@@ -278,6 +607,19 @@ export class Manifold {
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
+    }
+    /**
+     * A stored manifold from its parts (`drowse._core.Manifold(...)`'s
+     * arguments); its `provenance` is `null`.
+     * @param {ManifoldParts} parts
+     * @returns {Manifold}
+     */
+    static fromParts(parts) {
+        const ret = wasm.manifold_fromParts(parts);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return Manifold.__wrap(ret[0]);
     }
     /**
      * One layer's stored arrays.
@@ -350,8 +692,9 @@ export class Manifold {
     /**
      * The fit's provenance: `effective_fit_mode`, `node_spread`,
      * `rbf_smoothing`, `sigma_field`, `topology_winner`,
-     * `topology_candidates`, `diagnostics`, `spectral_knobs`.
-     * @returns {object}
+     * `topology_candidates`, `diagnostics`, `spectral_knobs`; `null` for a
+     * manifold built from parts.
+     * @returns {object | null}
      */
     get provenance() {
         const ret = wasm.manifold_provenance(this.__wbg_ptr);
@@ -385,6 +728,379 @@ export class Manifold {
 if (Symbol.dispose) Manifold.prototype[Symbol.dispose] = Manifold.prototype.free;
 
 /**
+ * A program as melatonin hook-program wire v1: `json` and `buffers` for
+ * `prepareHooksFromWire`, and how to drive the prepared program.
+ */
+export class MelatoninWire {
+    static __wrap(ptr) {
+        const obj = Object.create(MelatoninWire.prototype);
+        obj.__wbg_ptr = ptr;
+        MelatoninWireFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        MelatoninWireFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_melatoninwire_free(ptr, 0);
+    }
+    /**
+     * Each action's control (reads are control 0, always on).
+     * @returns {Uint32Array}
+     */
+    get actionControls() {
+        const ret = wasm.melatoninwire_actionControls(this.__wbg_ptr);
+        var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * The `f32` payloads the JSON's `*_buf_idx` fields index.
+     * @returns {Float32Array[]}
+     */
+    get buffers() {
+        const ret = wasm.melatoninwire_buffers(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * The action ids each control gates, by control.
+     * @returns {number[][]}
+     */
+    get controlActions() {
+        const ret = wasm.melatoninwire_controlActions(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * The wire JSON, `{"format": 1, "actions": [...]}`.
+     * @returns {string}
+     */
+    get json() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.melatoninwire_json(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * melatonin's active mask (`1` active) for a forward whose controls
+     * fire as `frame` (`Program.frame`).
+     * @param {Uint8Array | boolean[]} frame
+     * @returns {Uint8Array}
+     */
+    mask(frame) {
+        const ptr0 = passArray8ToWasm0(frame, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.melatoninwire_mask(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v2;
+    }
+    /**
+     * The number of actions (melatonin action ids `0..numActions`).
+     * @returns {number}
+     */
+    get numActions() {
+        const ret = wasm.melatoninwire_numActions(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * Where each program read lands, parallel to `Program.reads()`.
+     * @returns {WireRead[]}
+     */
+    reads() {
+        const ret = wasm.melatoninwire_reads(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * The state slots a session holds, created zeroed at generation start.
+     * @returns {WireState[]}
+     */
+    get state() {
+        const ret = wasm.melatoninwire_state(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+}
+if (Symbol.dispose) MelatoninWire.prototype[Symbol.dispose] = MelatoninWire.prototype.free;
+
+/**
+ * A lowered steering program.
+ */
+export class Program {
+    static __wrap(ptr) {
+        const obj = Object.create(Program.prototype);
+        obj.__wbg_ptr = ptr;
+        ProgramFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        ProgramFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_program_free(ptr, 0);
+    }
+    /**
+     * The controls, `controls[0]` always-on.
+     * @returns {Control[]}
+     */
+    get controls() {
+        const ret = wasm.program_controls(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * @returns {number}
+     */
+    get dModel() {
+        const ret = wasm.program_dModel(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {number}
+     */
+    get format() {
+        const ret = wasm.program_format(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * Which controls fire in one forward (`1` fires), from the prefill
+     * flag, the thinking phase, the decode step and the last forward's gate
+     * scores (a missing one leaves its gate shut).
+     * @param {boolean} prefill
+     * @param {boolean} thinking
+     * @param {number} genStep
+     * @param {GateScores | null} [scores]
+     * @returns {Uint8Array}
+     */
+    frame(prefill, thinking, genStep, scores) {
+        const val1 = +prefill;
+        const val2 = +thinking;
+        const val3 = +genStep;
+        const ret = wasm.program_frame(this.__wbg_ptr, val1, val2, val3, isLikeNone(scores) ? 0 : addToExternrefTable0(scores));
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v4 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v4;
+    }
+    /**
+     * The probe keys the gated controls read, in first-use order.
+     * @returns {string[]}
+     */
+    get gateKeys() {
+        const ret = wasm.program_gateKeys(this.__wbg_ptr);
+        var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * Each gate key's source, in `gateKeys` order.
+     * @returns {GateSource[]}
+     */
+    gateSources() {
+        const ret = wasm.program_gateSources(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * No writes at all.
+     * @returns {boolean}
+     */
+    get isEmpty() {
+        const ret = wasm.program_isEmpty(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * The steered layers, ascending.
+     * @returns {Uint32Array}
+     */
+    layers() {
+        const ret = wasm.program_layers(this.__wbg_ptr);
+        var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * The sparse neurons whose down columns `toMelatoninWire` needs, by
+     * layer: `{layer: [neuron, ...]}`.
+     * @returns {Record<number, number[]>}
+     */
+    melatoninDownNeeded() {
+        const ret = wasm.program_melatoninDownNeeded(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * @returns {number}
+     */
+    get nLayers() {
+        const ret = wasm.program_nLayers(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * Pack the `index`-th residual write at `layer` (default 0; it must be
+     * curved) for melatonin's WGSL kernel.
+     * @param {number} layer
+     * @param {number | null} [index]
+     * @returns {CurvedKernel}
+     */
+    packCurved(layer, index) {
+        const ret = wasm.program_packCurved(this.__wbg_ptr, layer, isLikeNone(index) ? Number.MAX_SAFE_INTEGER : (index) >>> 0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * What the program reads back, one read per gated probe in first-use
+     * order.
+     * @returns {ReadOp[]}
+     */
+    reads() {
+        const ret = wasm.program_reads(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * One foot length per curved write's state.
+     * @returns {Uint32Array}
+     */
+    get stateLens() {
+        const ret = wasm.program_stateLens(this.__wbg_ptr);
+        var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * The program as melatonin hook-program wire v1 on the model `sites`
+     * describes; `sparseDown` holds the columns `melatoninDownNeeded`
+     * lists (`{layer: {neuron: D values}}`).
+     * @param {MelatoninSites} sites
+     * @param {SparseDown | null} [sparseDown]
+     * @returns {MelatoninWire}
+     */
+    toMelatoninWire(sites, sparseDown) {
+        const ret = wasm.program_toMelatoninWire(this.__wbg_ptr, sites, isLikeNone(sparseDown) ? 0 : addToExternrefTable0(sparseDown));
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return MelatoninWire.__wrap(ret[0]);
+    }
+}
+if (Symbol.dispose) Program.prototype[Symbol.dispose] = Program.prototype.free;
+
+/**
+ * How a unit tap's last-row readback becomes its gate value, as drowse's
+ * torch tap reads it (drowse-core's `reads::unit_gate`).
+ */
+export class UnitGate {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        UnitGateFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_unitgate_free(ptr, 0);
+    }
+    /**
+     * @returns {string}
+     */
+    get kind() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.unitgate_kind(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * `kind` a unit namespace; `scale` `[plus, minus]` for a neuron or an
+     * attention neuron, `[scale]` for an expert or a head; a head's square
+     * `gram` (row-major, or its rows) and its normed mixer output's
+     * `[dim, eps]`.
+     * @param {string} kind
+     * @param {ArrayLike<number>} scale
+     * @param {ArrayLike<number> | ArrayLike<number>[] | null} [gram]
+     * @param {[number, number] | null} [norm]
+     */
+    constructor(kind, scale, gram, norm) {
+        const ptr0 = passStringToWasm0(kind, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.unitgate_new(ptr0, len0, scale, isLikeNone(gram) ? 0 : addToExternrefTable0(gram), isLikeNone(norm) ? 0 : addToExternrefTable0(norm));
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        this.__wbg_ptr = ret[0];
+        UnitGateFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * @returns {Float64Array}
+     */
+    get scale() {
+        const ret = wasm.unitgate_scale(this.__wbg_ptr);
+        var v1 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        return v1;
+    }
+    /**
+     * The gate value of the unit's readback `act` (a neuron's one value, a
+     * head's row); `proj` is the last row of `attn.proj` for a head behind a
+     * normed mixer output.
+     * @param {ArrayLike<number>} act
+     * @param {ArrayLike<number> | null} [proj]
+     * @returns {number}
+     */
+    value(act, proj) {
+        const ret = wasm.unitgate_value(this.__wbg_ptr, act, isLikeNone(proj) ? 0 : addToExternrefTable0(proj));
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0];
+    }
+}
+if (Symbol.dispose) UnitGate.prototype[Symbol.dispose] = UnitGate.prototype.free;
+
+/**
  * The Mahalanobis whitener `Σ = XᵀX/N + λI` per layer.
  */
 export class Whitener {
@@ -393,6 +1109,12 @@ export class Whitener {
         obj.__wbg_ptr = ptr;
         WhitenerFinalization.register(obj, obj.__wbg_ptr, obj);
         return obj;
+    }
+    static __unwrap(jsValue) {
+        if (!(jsValue instanceof Whitener)) {
+            return 0;
+        }
+        return jsValue.__destroy_into_raw();
     }
     __destroy_into_raw() {
         const ptr = this.__wbg_ptr;
@@ -403,6 +1125,14 @@ export class Whitener {
     free() {
         const ptr = this.__destroy_into_raw();
         wasm.__wbg_whitener_free(ptr, 0);
+    }
+    /**
+     * A second handle on the same whitener ([`crate::share`]).
+     * @returns {Whitener}
+     */
+    __share() {
+        const ret = wasm.whitener___share(this.__wbg_ptr);
+        return Whitener.__wrap(ret);
     }
     /**
      * `Σ⁻¹ v` for each `dim`-wide row of `rows`.
@@ -658,6 +1388,22 @@ export class WhitenerFit {
 if (Symbol.dispose) WhitenerFit.prototype[Symbol.dispose] = WhitenerFit.prototype.free;
 
 /**
+ * An affine `%` term's push: `{basis: {layer: rows}, coords: {layer:
+ * coordinates}}`, which `addPush` takes back.
+ * @param {Manifold} manifold
+ * @param {Position} position
+ * @returns {{ basis: Record<number, Float64Array[]>; coords: Record<number, Float64Array> }}
+ */
+export function affineManifoldPush(manifold, position) {
+    _assertClass(manifold, Manifold);
+    const ret = wasm.affineManifoldPush(manifold.__wbg_ptr, position);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
  * @param {string} concept
  * @param {string | null} [baseline]
  * @returns {string}
@@ -702,7 +1448,8 @@ export function canonicalizeAtom(raw) {
 }
 
 /**
- * The grammar's constants, by their Python names.
+ * The grammar's, composition's and the read side's constants, by their
+ * Python names.
  * @returns {Constants}
  */
 export function constants() {
@@ -884,6 +1631,52 @@ export function groupRowMeans(values, rows, columns, offsets) {
 }
 
 /**
+ * `layer / (nLayers − 1)`, 0 for a one-layer model.
+ * @param {number} layer
+ * @param {number} nLayers
+ * @returns {number}
+ */
+export function layerDepth(layer, nLayers) {
+    const ret = wasm.layerDepth(layer, nLayers);
+    return ret;
+}
+
+/**
+ * `[w_S, w_R]` for every layer of an `nLayers` model under the S→R band
+ * (default `[0.15, 0.35]`).
+ * @param {number} nLayers
+ * @param {number | null} [lo]
+ * @param {number | null} [hi]
+ * @returns {[number, number][]}
+ */
+export function lensKindWeights(nLayers, lo, hi) {
+    const ret = wasm.lensKindWeights(nLayers, !isLikeNone(lo), isLikeNone(lo) ? 0 : lo, !isLikeNone(hi), isLikeNone(hi) ? 0 : hi);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * `w_S` at each of `layers`, normalized over them (all zeros when none
+ * has S weight).
+ * @param {ArrayLike<number>} layers
+ * @param {number} nLayers
+ * @param {number | null} [lo]
+ * @param {number | null} [hi]
+ * @returns {Float64Array}
+ */
+export function lensSWeights(layers, nLayers, lo, hi) {
+    const ret = wasm.lensSWeights(layers, nLayers, !isLikeNone(lo), isLikeNone(lo) ? 0 : lo, !isLikeNone(hi), isLikeNone(hi) ? 0 : hi);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v1 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+    return v1;
+}
+
+/**
  * The offline merge subset: `{namespace, name, variant, coeff}` per term.
  * @param {string} expression
  * @returns {MergeTerm[]}
@@ -908,6 +1701,21 @@ export function parseExpr(text, resolution) {
     const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
     const len0 = WASM_VECTOR_LEN;
     const ret = wasm.parseExpr(ptr0, len0, isLikeNone(resolution) ? 0 : addToExternrefTable0(resolution));
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * A verbatim gate key as `{probe, channel}`.
+ * @param {string} key
+ * @returns {GateRef}
+ */
+export function parseGateRef(key) {
+    const ptr0 = passStringToWasm0(key, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.parseGateRef(ptr0, len0);
     if (ret[2]) {
         throw takeFromExternrefTable0(ret[1]);
     }
@@ -951,6 +1759,26 @@ export function parseUnitRef(namespace, text) {
         throw e;
     }
     const ret = wasm.parseUnitRef(ptr0, len0, ptr1, len1);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * A lens atom's read covectors `{layer: D values}` raised to its steering
+ * profile `{layer: Σu}` under `whitener` (`WhitenerError` unless it covers
+ * every layer).
+ * @param {string} name
+ * @param {Whitener} whitener
+ * @param {LayerVectors} reads
+ * @returns {Record<number, Float64Array>}
+ */
+export function raiseReads(name, whitener, reads) {
+    _assertClass(whitener, Whitener);
+    const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.raiseReads(ptr0, len0, whitener.__wbg_ptr, reads);
     if (ret[2]) {
         throw takeFromExternrefTable0(ret[1]);
     }
@@ -1023,6 +1851,39 @@ export function resolveModelLayers(selector, n_layers) {
 }
 
 /**
+ * The assistant role a scope's entries imply, and the notes to warn with.
+ * @param {ScopeEntry[]} entries
+ * @returns {{ role: string | null; notes: string[] }}
+ */
+export function resolveScopeRole(entries) {
+    const ret = wasm.resolveScopeRole(entries);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * The layers a term's `{…}` clause selects, or `null` for all it is
+ * fitted at.
+ * @param {string} term
+ * @param {ArrayLike<number>} fitted
+ * @param {LayerScope} layers
+ * @param {number} nLayers
+ * @returns {number[] | null}
+ */
+export function selectTermLayers(term, fitted, layers, nLayers) {
+    const val2 = +nLayers;
+    const ptr0 = passStringToWasm0(term, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.selectTermLayers(ptr0, len0, fitted, layers, val2);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
  * @param {string} text
  * @returns {string}
  */
@@ -1042,6 +1903,22 @@ export function slug(text) {
 }
 
 /**
+ * `sqrt(s² + (0.25·base)²)` per entry.
+ * @param {Float32Array | number[]} table
+ * @param {number} base
+ * @returns {Float32Array}
+ */
+export function softScale(table, base) {
+    const val2 = +base;
+    const ptr0 = passArrayF32ToWasm0(table, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.softScale(ptr0, len0, val2);
+    var v3 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+    return v3;
+}
+
+/**
  * `[bareKey, scope]` of a registry key; a scope is `null`, `"workspace"`
  * or a sorted index list.
  * @param {string} key
@@ -1051,6 +1928,27 @@ export function splitLayerClause(key) {
     const ptr0 = passStringToWasm0(key, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
     const len0 = WASM_VECTOR_LEN;
     const ret = wasm.splitLayerClause(ptr0, len0);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * Where a term acts, weighed alone (the term editor's depth strip).
+ * @param {string} name
+ * @param {TermSource} source
+ * @param {LayerScope} layers
+ * @param {number} nLayers
+ * @param {LayerVectors} means
+ * @param {Whitener | null} [whitener]
+ * @returns {TermLayers}
+ */
+export function termLayers(name, source, layers, nLayers, means, whitener) {
+    const val2 = +nLayers;
+    const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.termLayers(ptr0, len0, source, layers, val2, means, isLikeNone(whitener) ? 0 : addToExternrefTable0(whitener));
     if (ret[2]) {
         throw takeFromExternrefTable0(ret[1]);
     }
@@ -1068,6 +1966,78 @@ export function termParts(steering) {
         throw takeFromExternrefTable0(ret[1]);
     }
     return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * Whether `control` fires in one forward (`scores` by probe key).
+ * @param {Control} control
+ * @param {boolean} prefill
+ * @param {boolean} thinking
+ * @param {number} genStep
+ * @param {Map<string, number> | Record<string, number> | null} [scores]
+ * @returns {boolean}
+ */
+export function triggerFires(control, prefill, thinking, genStep, scores) {
+    const val1 = +prefill;
+    const val2 = +thinking;
+    const val3 = +genStep;
+    const ret = wasm.triggerFires(control, val1, val2, val3, isLikeNone(scores) ? 0 : addToExternrefTable0(scores));
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return ret[0] !== 0;
+}
+
+/**
+ * A table's typical scale: the median of its positive entries (0 if none).
+ * @param {Float32Array | number[]} table
+ * @returns {number}
+ */
+export function typicalScale(table) {
+    const ptr0 = passArrayF32ToWasm0(table, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.typicalScale(ptr0, len0);
+    return ret;
+}
+
+/**
+ * One unit kind's reading scales over a model's layers: each layer's
+ * `act_top` table to its soft scales. `neutral` floors a layer's base at
+ * the model's typical scale.
+ * @param {Float32Array[]} tables
+ * @param {boolean} neutral
+ * @returns {Float32Array[]}
+ */
+export function unitReadingScales(tables, neutral) {
+    const ret = wasm.unitReadingScales(tables, neutral);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * Throw `UnsupportedProbeChannelError` when a `family` (`geometry`,
+ * `lens`, `sae`, `units`) probe never produces the channel `key` reads.
+ * @param {string} key
+ * @param {string} family
+ */
+export function validateGateChannel(key, family) {
+    let ptr0, len0, ptr1, len1;
+    try {
+        ptr0 = passStringToWasm0(key, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len0 = WASM_VECTOR_LEN;
+        ptr1 = passStringToWasm0(family, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len1 = WASM_VECTOR_LEN;
+    } catch (e) {
+        if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+        if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+        throw e;
+    }
+    const ret = wasm.validateGateChannel(ptr0, len0, ptr1, len1);
+    if (ret[1]) {
+        throw takeFromExternrefTable0(ret[0]);
+    }
 }
 
 /**
@@ -1229,6 +2199,26 @@ function __wbg_get_imports() {
             const ret = result;
             return ret;
         },
+        __wbg_instanceof_DataView_c848a927e99fc10e: function(arg0) {
+            let result;
+            try {
+                result = arg0 instanceof DataView;
+            } catch (_) {
+                result = false;
+            }
+            const ret = result;
+            return ret;
+        },
+        __wbg_instanceof_Float32Array_94718abab7dc1d7f: function(arg0) {
+            let result;
+            try {
+                result = arg0 instanceof Float32Array;
+            } catch (_) {
+                result = false;
+            }
+            const ret = result;
+            return ret;
+        },
         __wbg_instanceof_Float64Array_4acace5b49aaf791: function(arg0) {
             let result;
             try {
@@ -1267,8 +2257,16 @@ function __wbg_get_imports() {
             const ret = Number.isSafeInteger(arg0);
             return ret;
         },
+        __wbg_isView_7c4f5a7c257b3a84: function(arg0) {
+            const ret = ArrayBuffer.isView(arg0);
+            return ret;
+        },
         __wbg_iterator_e4c5e8f68ada7b58: function() {
             const ret = Symbol.iterator;
+            return ret;
+        },
+        __wbg_keys_105f5c0857898f84: function(arg0) {
+            const ret = Object.keys(arg0);
             return ret;
         },
         __wbg_length_186163212ffe79c3: function(arg0) {
@@ -1279,12 +2277,24 @@ function __wbg_get_imports() {
             const ret = arg0.length;
             return ret;
         },
+        __wbg_length_6e9d2869242cabf3: function(arg0) {
+            const ret = arg0.length;
+            return ret;
+        },
         __wbg_length_b03a0fabb109b1e9: function(arg0) {
             const ret = arg0.length;
             return ret;
         },
+        __wbg_manifold_unwrap: function(arg0) {
+            const ret = Manifold.__unwrap(arg0);
+            return ret;
+        },
         __wbg_new_13de428334042d26: function(arg0) {
             const ret = new Uint8Array(arg0);
+            return ret;
+        },
+        __wbg_new_22589e9be6cca455: function(arg0) {
+            const ret = new Float64Array(arg0);
             return ret;
         },
         __wbg_new_37eb45aaf5eeb820: function() {
@@ -1311,6 +2321,10 @@ function __wbg_get_imports() {
             const ret = new Float32Array(getArrayF32FromWasm0(arg0, arg1));
             return ret;
         },
+        __wbg_new_from_slice_aaf85a9746711968: function(arg0, arg1) {
+            const ret = new Float64Array(getArrayF64FromWasm0(arg0, arg1));
+            return ret;
+        },
         __wbg_next_178c1651c11432b3: function(arg0) {
             const ret = arg0.next;
             return ret;
@@ -1321,6 +2335,9 @@ function __wbg_get_imports() {
         }, arguments); },
         __wbg_prototypesetcall_13162965d1fe7aa3: function(arg0, arg1, arg2) {
             Uint8Array.prototype.set.call(getArrayU8FromWasm0(arg0, arg1), arg2);
+        },
+        __wbg_prototypesetcall_22b1bb88c4ec5c5a: function(arg0, arg1, arg2) {
+            Float32Array.prototype.set.call(getArrayF32FromWasm0(arg0, arg1), arg2);
         },
         __wbg_prototypesetcall_a366c038a3918afa: function(arg0, arg1, arg2) {
             Float64Array.prototype.set.call(getArrayF64FromWasm0(arg0, arg1), arg2);
@@ -1348,6 +2365,10 @@ function __wbg_get_imports() {
         },
         __wbg_value_e0f328965e184931: function(arg0) {
             const ret = arg0.value;
+            return ret;
+        },
+        __wbg_whitener_unwrap: function(arg0) {
+            const ret = Whitener.__unwrap(arg0);
             return ret;
         },
         __wbindgen_generic_0000000000000001: function(arg0) {
@@ -1385,9 +2406,15 @@ function __wbg_get_imports() {
     };
 }
 
+const ComposerFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_composer_free(ptr, 1));
 const FitInputsFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_fitinputs_free(ptr, 1));
+const GeometryProbeFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_geometryprobe_free(ptr, 1));
 const GroupedReducedCovarianceAccumulatorFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_groupedreducedcovarianceaccumulator_free(ptr, 1));
@@ -1397,6 +2424,15 @@ const MahalanobisWhitenerFinalization = (typeof FinalizationRegistry === 'undefi
 const ManifoldFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_manifold_free(ptr, 1));
+const MelatoninWireFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_melatoninwire_free(ptr, 1));
+const ProgramFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_program_free(ptr, 1));
+const UnitGateFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_unitgate_free(ptr, 1));
 const WhitenerFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_whitener_free(ptr, 1));
@@ -1569,6 +2605,13 @@ function isLikeNone(x) {
 function passArray32ToWasm0(arg, malloc) {
     const ptr = malloc(arg.length * 4, 4) >>> 0;
     getUint32ArrayMemory0().set(arg, ptr / 4);
+    WASM_VECTOR_LEN = arg.length;
+    return ptr;
+}
+
+function passArray8ToWasm0(arg, malloc) {
+    const ptr = malloc(arg.length * 1, 1) >>> 0;
+    getUint8ArrayMemory0().set(arg, ptr / 1);
     WASM_VECTOR_LEN = arg.length;
     return ptr;
 }

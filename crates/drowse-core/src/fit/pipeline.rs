@@ -150,28 +150,27 @@ const SIGMA_FLOOR_FRACTION: f64 = 1e-3;
 /// (`node_sizes`, in node order). [`fit_geometry`]'s rows path builds the
 /// same one per layer.
 pub fn covariance_accumulator(
-    result: &FitResult,
+    manifold: &Manifold,
     layer: usize,
     node_sizes: &[usize],
 ) -> crate::Result<GroupedReducedCovarianceAccumulator> {
-    let sub: &Subspace =
-        result.manifold.layers.get(&layer).ok_or_else(|| {
-            CoreError::new(ErrorKind::Value, format!("layer {layer} is not fitted"))
-        })?;
+    let sub: &Subspace = manifold
+        .layers
+        .get(&layer)
+        .ok_or_else(|| CoreError::new(ErrorKind::Value, format!("layer {layer} is not fitted")))?;
     tube_accumulator(sub, node_sizes)
 }
 
 /// The σ-field stage: fits each curved layer's `log σ` surface from its
-/// per-node reduced covariances (`covariances[layer][node]`, `R × R`) and
-/// records the summary. Every layer of [`SigmaStage::layers`] needs its
-/// covariances.
+/// per-node reduced covariances (`covariances[layer][node]`, `R × R`) into
+/// `manifold` and returns the summary [`FitResult::sigma_field`] records.
+/// Every layer of [`SigmaStage::layers`] needs its covariances.
 pub fn fit_sigma(
-    result: &mut FitResult,
+    manifold: &mut Manifold,
     stage: SigmaStage,
     covariances: &BTreeMap<usize, Vec<Matrix>>,
-) -> crate::Result<()> {
-    let manifold = &mut result.manifold;
-    result.sigma_field = fit_sigma_field(
+) -> crate::Result<BTreeMap<usize, SigmaInfo>> {
+    fit_sigma_field(
         &mut manifold.layers,
         &manifold.domain,
         &manifold.node_coords,
@@ -179,8 +178,7 @@ pub fn fit_sigma(
         stage.smoothing,
         SIGMA_FLOOR_FRACTION,
         &stage.plan,
-    )?;
-    Ok(())
+    )
 }
 
 struct WhitenedGeometry {
@@ -624,7 +622,7 @@ pub fn fit_geometry_staged(
     ));
     let covariances = reduced_covariances(&result.manifold.layers, rows)?;
     rows.finish();
-    fit_sigma(&mut result, stage, &covariances)?;
+    result.sigma_field = fit_sigma(&mut result.manifold, stage, &covariances)?;
     Ok((result, None))
 }
 

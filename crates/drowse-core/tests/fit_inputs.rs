@@ -295,7 +295,8 @@ fn streamed_covariances_give_the_sigma_field_the_rows_path_gives() {
     // The host streams each layer's rows in uneven chunks, as a spool reads them.
     let mut covariances = BTreeMap::new();
     for layer in stage.layers() {
-        let mut accumulator = covariance_accumulator(&staged, *layer, &[PER_NODE; K]).unwrap();
+        let mut accumulator =
+            covariance_accumulator(&staged.manifold, *layer, &[PER_NODE; K]).unwrap();
         let rows = &fixture.rows[layer];
         let mut start = 0;
         for chunk in [5, 1, 17, K * PER_NODE] {
@@ -313,7 +314,7 @@ fn streamed_covariances_give_the_sigma_field_the_rows_path_gives() {
             covariances_of(&accumulator.finalize().unwrap(), rank),
         );
     }
-    fit_sigma(&mut staged, stage, &covariances).unwrap();
+    staged.sigma_field = fit_sigma(&mut staged.manifold, stage, &covariances).unwrap();
     assert_same(&with_rows, &staged);
 }
 

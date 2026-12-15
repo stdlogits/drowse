@@ -3,33 +3,48 @@
 //! `@stdlogits/drowse/core`.
 //!
 //! The surface is the one `drowse._core` gives Python, in camelCase, over
-//! plain JSON-compatible values (objects and arrays, never `Map`). Field
-//! names inside those values are Python's, so a term part here is exactly
-//! what `POST .../steering/validate` answers. A steering is
+//! plain JSON-compatible values (objects and arrays, never `Map`) and typed
+//! arrays. Field names inside those values are Python's, so a term part here
+//! is exactly what `POST .../steering/validate` answers. A steering is
 //! `{terms: [{key, term: {kind, …}}], control}`; `parseExpr` returns one and
 //! `formatExpr` / `termParts` take one back, signed zeros included. Installed
 //! manifolds arrive as a resolution, `{namespace?, profileNames?,
 //! manifolds?: [{namespace, name, fitMode, labels}]}`.
 //!
 //! The fit surface is in `fit.rs`: `WhitenerFit` / `Whitener`, `FitInputs`,
-//! `fitGeometry` and the `Manifold` handle, over typed arrays with the
-//! whitener and manifold kept in wasm memory, plus `fitFixtureHash`, the
-//! bit-identity check CI compares with the native build. `kernel.rs` keeps
-//! the two fitting-wasm exports drowse.ai still calls under their old names,
-//! `groupRowMeans` and `fitMahalanobisWhitener`.
+//! `fitGeometry` and the `Manifold` handle (also built from a store's parts,
+//! `Manifold.fromParts`), over typed arrays with the whitener and manifold
+//! kept in wasm memory, plus `fitFixtureHash`, the bit-identity check CI
+//! compares with the native build. `kernel.rs` keeps the two fitting-wasm
+//! exports drowse.ai still calls under their old names, `groupRowMeans` and
+//! `fitMahalanobisWhitener`.
+//!
+//! The runtime surface drives melatonin: `compose.rs` holds the `Composer`,
+//! the `Program` it finishes into (`frame`, `toMelatoninWire`, `packCurved`)
+//! and the compose functions; `melatonin.rs` the `MelatoninWire` (`json`,
+//! `buffers`, `mask`, `reads`, `state`); `reads.rs` the `GeometryProbe` and
+//! `UnitGate` that score gates from a readback, gate keys, reading scales
+//! and the lens weights. `values.rs` says how vectors, matrices and
+//! per-layer maps cross. `crates/drowse-core-wasm/tests/melatonin_wire.mjs`
+//! pins the wire, frames and masks to the Python binding's.
 //!
 //! A failure throws an `Error` whose `name` is the Python class
 //! (`SteeringExprError`, `LayerSelectorError`, `UnitRefError`,
 //! `SelectorError`, `AmbiguousSelectorError`, `MergeError`, `RequestError`,
-//! and the fit errors `ManifoldSpecError`, `PoisednessError`,
-//! `WhitenerError`, `AlignmentError`, ...), whose `message` is Python's
+//! the fit errors `ManifoldSpecError`, `PoisednessError`, `WhitenerError`,
+//! `AlignmentError`, and the runtime's `SteeringCompositionError`,
+//! `UnexecutableProgramError`, ...), whose `message` is Python's
 //! `str(error)` and which carries `kind` and, where Python has one, `col` (a
-//! code-point column).
+//! code-point column). A malformed argument throws a `TypeError`.
 
 #![forbid(unsafe_code)]
 
+mod compose;
 mod fit;
 mod kernel;
+mod melatonin;
+mod reads;
+mod values;
 
 use std::collections::HashSet;
 
@@ -40,7 +55,10 @@ use drowse_core::layers::{self, SelectorArg};
 use drowse_core::naming;
 use drowse_core::selectors::{self, ManifoldEntry, SelectorIndex, StaticAtoms};
 use drowse_core::{CoreError, ErrorKind};
+use js_sys::{Function, Reflect};
 use serde::{Deserialize, Serialize};
+use wasm_bindgen::JsCast;
+use wasm_bindgen::convert::TryFromJsValue;
 use wasm_bindgen::prelude::*;
 
 pub use drowse_core as core;
@@ -92,7 +110,19 @@ export type LayerSelector = readonly number[] | string | null;
 export interface Constants {
   DEFAULT_COEFF: number; DEFAULT_ABLATION_COEFF: number; MANIFOLD_COMPOSE_MSG: string;
   UNIT_NAMESPACES: string[]; RESERVED_NAMESPACES: string[]; SAMPLE_COUNT: number; MAX_LAYER: number;
+  PROGRAM_FORMAT: number; HOOK_WIRE_FORMAT: number; SUBSPACE_GAIN: number; MANIFOLD_ALONG_GAIN: number;
+  MANIFOLD_ONTO_GAIN: number; CURVED_ORTHO_TOL: number; NORM_CAP: number;
+  DEFAULT_NEAREST_TOP_N: number; NEUTRAL_LABEL: string; SCALE_FLOOR_SHARE: number;
+  UNIT_SCALE_FLOOR: number; DEFAULT_BAND_LO: number; DEFAULT_BAND_HI: number;
 }
+/** A per-layer map: a `Map` or an object keyed by layer. */
+export type LayerMap<T> = Map<number, T> | Record<number, T>;
+/** Per-layer vectors (`{layer: D values}`), any typed array or number array. */
+export type LayerVectors = LayerMap<ArrayLike<number>>;
+/** A matrix as its rows. */
+export type Rows = ArrayLike<number>[];
+/** Per-layer row stacks; a vector is one row. */
+export type LayerRows = LayerMap<ArrayLike<number> | Rows>;
 "#;
 
 type JsResult<T> = Result<T, JsValue>;
@@ -167,6 +197,21 @@ pub(crate) fn core_error(error: CoreError) -> JsValue {
 
 pub(crate) fn type_error(message: impl std::fmt::Display) -> JsValue {
     JsValue::from(js_sys::TypeError::new(&message.to_string()))
+}
+
+/// An owned second handle on the `Whitener` or `Manifold` that `value` is,
+/// leaving `value` usable: its hidden `__share()` returns a new handle on
+/// the same shared data, which this takes. (wasm-bindgen cannot borrow an
+/// exported struct inside an `Option` or a plain object, and taking one by
+/// value would detach the caller's handle.)
+pub(crate) fn share<T: TryFromJsValue>(value: &JsValue, what: &str) -> JsResult<T> {
+    let wrong = || type_error(format!("expected a {what}"));
+    let method = Reflect::get(value, &JsValue::from_str("__share"))
+        .ok()
+        .and_then(|m| m.dyn_into::<Function>().ok())
+        .ok_or_else(wrong)?;
+    let handle = method.call0(value)?;
+    T::try_from_js_value(handle).map_err(|_| wrong())
 }
 
 fn core<T>(result: drowse_core::Result<T>) -> JsResult<T> {
@@ -461,11 +506,27 @@ struct Constants {
     reserved_namespaces: &'static [&'static str],
     sample_count: usize,
     max_layer: u32,
+    program_format: u32,
+    hook_wire_format: u32,
+    subspace_gain: f64,
+    manifold_along_gain: f64,
+    manifold_onto_gain: f64,
+    curved_ortho_tol: f64,
+    norm_cap: f64,
+    default_nearest_top_n: i64,
+    neutral_label: &'static str,
+    scale_floor_share: f64,
+    unit_scale_floor: f64,
+    default_band_lo: f64,
+    default_band_hi: f64,
 }
 
-/// The grammar's constants, by their Python names.
+/// The grammar's, composition's and the read side's constants, by their
+/// Python names.
 #[wasm_bindgen(unchecked_return_type = "Constants")]
 pub fn constants() -> JsResult<JsValue> {
+    use drowse_core::compose::lower as gains;
+    use drowse_core::reads::geometry;
     to_js(&Constants {
         default_coeff: grammar::DEFAULT_COEFF,
         default_ablation_coeff: grammar::DEFAULT_ABLATION_COEFF,
@@ -474,5 +535,18 @@ pub fn constants() -> JsResult<JsValue> {
         reserved_namespaces: &naming::RESERVED_NAMESPACES,
         sample_count: layers::SAMPLE_COUNT,
         max_layer: layers::MAX_LAYER,
+        program_format: drowse_core::program::PROGRAM_FORMAT,
+        hook_wire_format: drowse_core::melatonin::HOOK_WIRE_FORMAT,
+        subspace_gain: gains::SUBSPACE_GAIN,
+        manifold_along_gain: gains::MANIFOLD_ALONG_GAIN,
+        manifold_onto_gain: gains::MANIFOLD_ONTO_GAIN,
+        curved_ortho_tol: gains::CURVED_ORTHO_TOL,
+        norm_cap: gains::NORM_CAP,
+        default_nearest_top_n: geometry::DEFAULT_NEAREST_TOP_N,
+        neutral_label: geometry::NEUTRAL_LABEL,
+        scale_floor_share: drowse_core::reads::scales::SCALE_FLOOR_SHARE,
+        unit_scale_floor: drowse_core::reads::UNIT_SCALE_FLOOR,
+        default_band_lo: drowse_core::reads::lens::DEFAULT_BAND_LO,
+        default_band_hi: drowse_core::reads::lens::DEFAULT_BAND_HI,
     })
 }

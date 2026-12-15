@@ -9,15 +9,20 @@
 //! through `covarianceAccumulator` into `fitSigmaField`, the same accumulator
 //! and stage the rows path runs.
 //!
+//! A stored manifold (a hosted pack's, a store's) comes in through
+//! `Manifold.fromParts`, `drowse._core.Manifold(...)`'s constructor.
+//!
 //! Arrays cross as typed arrays, one copy in per artifact: activations,
 //! centroids and σ rows go in as `Float32Array`, metric operations take and
 //! return `Float64Array`, and a manifold's stored arrays come back as
 //! `Float32Array` (compute f64, store f32, as in Python). The whitener and
-//! manifold stay in wasm memory. Request and provenance objects use Python's
-//! field names, as the request dict and provenance of
+//! manifold stay in wasm memory, shared (`Arc`) with the composers and
+//! probes built from them. Request, parts and provenance objects use
+//! Python's field names, as the request dict and provenance of
 //! `drowse._core.fit_geometry` do.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use drowse_core::fit::domain::{SpecValue, validate_domain_spec};
 use drowse_core::fit::fixtures::fixture_hash;
@@ -26,9 +31,9 @@ use drowse_core::fit::manifold::Manifold;
 use drowse_core::fit::pipeline::{
     self, FitMode, FitRequest, FitResult, MemoryRows, SigmaRows, SigmaStage,
 };
-use drowse_core::fit::subspace::{Matrix, Smoothing, Subspace};
+use drowse_core::fit::subspace::{CurvedSurface, Matrix, Smoothing, Subspace};
 use drowse_core::fit::topology::{DiscoverMethod, TopologyRequest};
-use drowse_core::fit::tube::covariances_of;
+use drowse_core::fit::tube::{SigmaInfo, covariances_of};
 use drowse_core::fit::whitener::{LowRankLayer, Whitener};
 use drowse_core::{CoreError, ErrorKind};
 use js_sys::{Array, Float32Array, Float64Array, Function, Map, Object, Reflect};
@@ -37,6 +42,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
 use crate::kernel::GroupedReducedCovarianceAccumulator;
+use crate::values::{field, layer_map, optional_field, put, rows, string_list, vector};
 use crate::{JsResult, core, from_js, to_js, type_error};
 
 #[wasm_bindgen(typescript_custom_section)]
@@ -58,6 +64,21 @@ export interface ManifoldLayer {
   node_params: Float32Array | null; rbf_weights: Float32Array | null; poly_coeffs: Float32Array | null;
   sigma_rbf_weights: Float32Array | null; sigma_poly_coeffs: Float32Array | null;
   node_coords: Float32Array | null; affine_map: Float32Array | null;
+}
+/** One fitted layer as `Manifold.fromParts` takes it: vectors, and matrices as their rows. */
+export interface SubspaceParts {
+  mean: ArrayLike<number>; basis: Rows; read: Rows;
+  coord_offset: ArrayLike<number>; coord_scale: ArrayLike<number>;
+  node_params?: Rows | null; rbf_weights?: Rows | null; poly_coeffs?: Rows | null;
+  sigma_rbf_weights?: Rows | null; sigma_poly_coeffs?: Rows | null;
+  node_coords?: Rows | null; affine_map?: Rows | null;
+}
+/** A stored manifold, as `drowse._core.Manifold(...)` takes it. */
+export interface ManifoldParts {
+  name: string; domain: object; node_labels: string[]; node_coords: Rows;
+  layers: LayerMap<SubspaceParts>; feature_space?: string;
+  node_roles?: (string | null)[] | null; node_kinds?: (string | null)[] | null;
+  shares?: LayerMap<number> | null; origins?: LayerVectors | null;
 }
 "#;
 
@@ -118,11 +139,11 @@ impl JsWhitenerFit {
             .iter()
             .map(|(layer, mean)| (*layer, mean.as_slice()))
             .collect();
-        Ok(JsWhitener(core(Whitener::fit(
+        Ok(JsWhitener(Arc::new(core(Whitener::fit(
             &activations,
             &means,
             ridge_scale.unwrap_or(1.0),
-        ))?))
+        ))?)))
     }
 }
 
@@ -189,16 +210,25 @@ impl JsWhitenerFactors {
                 )
             })
             .collect();
-        Ok(JsWhitener(core(Whitener::from_low_rank(&layers))?))
+        Ok(JsWhitener(Arc::new(core(Whitener::from_low_rank(
+            &layers,
+        ))?)))
     }
 }
 
 /// The Mahalanobis whitener `Σ = XᵀX/N + λI` per layer.
 #[wasm_bindgen(js_name = Whitener)]
-pub struct JsWhitener(Whitener);
+#[derive(Clone)]
+pub struct JsWhitener(pub(crate) Arc<Whitener>);
 
 #[wasm_bindgen(js_class = Whitener)]
 impl JsWhitener {
+    /// A second handle on the same whitener ([`crate::share`]).
+    #[wasm_bindgen(js_name = __share, skip_typescript)]
+    pub fn share_handle(&self) -> JsWhitener {
+        self.clone()
+    }
+
     /// The covered layers, ascending.
     pub fn layers(&self) -> Vec<u32> {
         self.0.layers().map(|layer| layer as u32).collect()
@@ -427,11 +457,6 @@ fn spec_out(spec: &SpecValue) -> JsValue {
     }
 }
 
-fn put(object: &Object, key: &str, value: &JsValue) {
-    // Setting a property on a fresh plain object cannot fail.
-    let _ = Reflect::set(object, &JsValue::from_str(key), value);
-}
-
 fn mode_of(spec: &GeometrySpec, request: &JsValue) -> JsResult<FitMode> {
     Ok(match spec.mode.as_str() {
         "authored" => {
@@ -518,7 +543,12 @@ pub fn fit_geometry(
         rows: rows.as_mut().map(|r| r as &mut dyn SigmaRows),
         progress: &mut report,
     }))?;
-    Ok(JsManifold { fit, sigma })
+    let provenance = Provenance::of(&fit);
+    Ok(JsManifold {
+        manifold: Arc::new(fit.manifold),
+        provenance: Some(provenance),
+        sigma,
+    })
 }
 
 #[derive(Serialize)]
@@ -617,6 +647,21 @@ impl DiagnosticsOut {
     }
 }
 
+fn sigma_out(field: &BTreeMap<usize, SigmaInfo>) -> BTreeMap<String, SigmaOut> {
+    field
+        .iter()
+        .map(|(layer, i)| {
+            let out = SigmaOut {
+                sigma_mean: i.sigma_mean,
+                sigma_min: i.sigma_min,
+                sigma_max: i.sigma_max,
+                lambda: i.lambda,
+            };
+            (layer.to_string(), out)
+        })
+        .collect()
+}
+
 /// What the host records beside the manifold (layer keys as strings).
 #[derive(Serialize)]
 struct Provenance {
@@ -651,19 +696,7 @@ impl Provenance {
                     (layer.to_string(), out)
                 })
                 .collect(),
-            sigma_field: fit
-                .sigma_field
-                .iter()
-                .map(|(layer, i)| {
-                    let out = SigmaOut {
-                        sigma_mean: i.sigma_mean,
-                        sigma_min: i.sigma_min,
-                        sigma_max: i.sigma_max,
-                        lambda: i.lambda,
-                    };
-                    (layer.to_string(), out)
-                })
-                .collect(),
+            sigma_field: sigma_out(&fit.sigma_field),
             topology_winner: fit.topology.as_ref().map(|t| t.winner_name.clone()),
             topology_candidates: fit
                 .topology
@@ -686,22 +719,123 @@ fn optional(matrix: Option<&Matrix>) -> JsValue {
     matrix.map_or(JsValue::NULL, |m| f32_array(&m.data))
 }
 
-/// A fitted manifold, held in wasm memory, with the σ-field stage a curved
-/// fit leaves pending when `fitGeometry` had no rows.
+/// A manifold held in wasm memory: fitted here (with its provenance, and
+/// the σ-field stage a curved fit leaves pending when `fitGeometry` had no
+/// rows) or built from a store's parts.
 #[wasm_bindgen(js_name = Manifold)]
 pub struct JsManifold {
-    fit: FitResult,
+    pub(crate) manifold: Arc<Manifold>,
+    provenance: Option<Provenance>,
     sigma: Option<SigmaStage>,
 }
 
 impl JsManifold {
     fn manifold(&self) -> &Manifold {
-        &self.fit.manifold
+        &self.manifold
     }
+}
+
+/// A matrix field of a parts object, or `None` when it is absent or null.
+fn optional_rows(parts: &JsValue, key: &str) -> JsResult<Option<Matrix>> {
+    optional_field(parts, key)?
+        .map(|value| rows(&value, key))
+        .transpose()
+}
+
+fn subspace_of(parts: &JsValue) -> JsResult<Subspace> {
+    let surface = match (
+        optional_rows(parts, "node_params")?,
+        optional_rows(parts, "rbf_weights")?,
+        optional_rows(parts, "poly_coeffs")?,
+    ) {
+        (Some(node_params), Some(rbf_weights), Some(poly_coeffs)) => Some(CurvedSurface {
+            node_params,
+            rbf_weights,
+            poly_coeffs,
+            sigma_rbf_weights: optional_rows(parts, "sigma_rbf_weights")?,
+            sigma_poly_coeffs: optional_rows(parts, "sigma_poly_coeffs")?,
+        }),
+        (None, None, None) => None,
+        _ => {
+            return Err(type_error(
+                "node_params, rbf_weights and poly_coeffs must be all set or all null",
+            ));
+        }
+    };
+    Ok(Subspace {
+        mean: vector(&field(parts, "mean")?, "mean")?,
+        basis: rows(&field(parts, "basis")?, "basis")?,
+        read: rows(&field(parts, "read")?, "read")?,
+        surface,
+        coord_offset: vector(&field(parts, "coord_offset")?, "coord_offset")?,
+        coord_scale: vector(&field(parts, "coord_scale")?, "coord_scale")?,
+        node_coords: optional_rows(parts, "node_coords")?,
+        affine_map: optional_rows(parts, "affine_map")?,
+    })
 }
 
 #[wasm_bindgen(js_class = Manifold)]
 impl JsManifold {
+    /// A stored manifold from its parts (`drowse._core.Manifold(...)`'s
+    /// arguments); its `provenance` is `null`.
+    #[wasm_bindgen(js_name = fromParts)]
+    pub fn from_parts(
+        #[wasm_bindgen(unchecked_param_type = "ManifoldParts")] parts: JsValue,
+    ) -> JsResult<JsManifold> {
+        let node_labels = string_list(&field(&parts, "node_labels")?, "node_labels")?;
+        let k = node_labels.len();
+        let labels_of = |key: &str| -> JsResult<Vec<Option<String>>> {
+            match optional_field(&parts, key)? {
+                None => Ok(vec![None; k]),
+                Some(value) => from_js(value, key),
+            }
+        };
+        let feature_space = match optional_field(&parts, "feature_space")? {
+            None => "raw".to_owned(),
+            Some(value) => value
+                .as_string()
+                .ok_or_else(|| type_error("feature_space must be a string"))?,
+        };
+        let manifold = Manifold {
+            name: field(&parts, "name")?
+                .as_string()
+                .ok_or_else(|| type_error("name must be a string"))?,
+            domain: core(validate_domain_spec(&spec_of(&field(&parts, "domain")?)?))?,
+            node_coords: rows(&field(&parts, "node_coords")?, "node_coords")?,
+            layers: layer_map(&field(&parts, "layers")?, "layers", subspace_of)?,
+            feature_space,
+            node_roles: labels_of("node_roles")?,
+            node_kinds: labels_of("node_kinds")?,
+            node_labels,
+            shares: match optional_field(&parts, "shares")? {
+                None => BTreeMap::new(),
+                Some(value) => layer_map(&value, "shares", |v| {
+                    v.as_f64()
+                        .ok_or_else(|| type_error("shares must be numbers"))
+                })?,
+            },
+            origins: match optional_field(&parts, "origins")? {
+                None => BTreeMap::new(),
+                Some(value) => layer_map(&value, "origins", |v| vector(v, "origins"))?,
+            },
+        };
+        Ok(JsManifold {
+            manifold: Arc::new(manifold),
+            provenance: None,
+            sigma: None,
+        })
+    }
+
+    /// A second handle on the same manifold ([`crate::share`]).
+    #[wasm_bindgen(js_name = __share, skip_typescript)]
+    pub fn share_handle(&self) -> JsManifold {
+        JsManifold {
+            manifold: self.manifold.clone(),
+            provenance: None,
+            sigma: None,
+        }
+    }
+
     #[wasm_bindgen(getter)]
     pub fn name(&self) -> String {
         self.manifold().name.clone()
@@ -807,10 +941,14 @@ impl JsManifold {
 
     /// The fit's provenance: `effective_fit_mode`, `node_spread`,
     /// `rbf_smoothing`, `sigma_field`, `topology_winner`,
-    /// `topology_candidates`, `diagnostics`, `spectral_knobs`.
-    #[wasm_bindgen(getter, unchecked_return_type = "object")]
+    /// `topology_candidates`, `diagnostics`, `spectral_knobs`; `null` for a
+    /// manifold built from parts.
+    #[wasm_bindgen(getter, unchecked_return_type = "object | null")]
     pub fn provenance(&self) -> JsResult<JsValue> {
-        to_js(&Provenance::of(&self.fit))
+        match &self.provenance {
+            Some(provenance) => to_js(provenance),
+            None => Ok(JsValue::NULL),
+        }
     }
 
     /// The layers whose σ-field is pending, ascending: a curved fit run
@@ -836,7 +974,7 @@ impl JsManifold {
     ) -> JsResult<GroupedReducedCovarianceAccumulator> {
         let sizes: Vec<usize> = node_sizes.into_iter().map(|n| n as usize).collect();
         Ok(GroupedReducedCovarianceAccumulator(core(
-            pipeline::covariance_accumulator(&self.fit, layer_index(layer), &sizes),
+            pipeline::covariance_accumulator(&self.manifold, layer_index(layer), &sizes),
         )?))
     }
 
@@ -865,7 +1003,6 @@ impl JsManifold {
                 .map_err(|_| type_error("covariances must be Float64Arrays"))?;
             let layer = layer as usize;
             let rank = self
-                .fit
                 .manifold
                 .layers
                 .get(&layer)
@@ -880,12 +1017,23 @@ impl JsManifold {
             }
             by_layer.insert(layer, covariances_of(&flat, rank));
         }
-        let result = core(pipeline::fit_sigma(&mut self.fit, stage.clone(), &by_layer));
-        if result.is_err() {
-            // A failed stage stays pending, so the host can report and retry.
-            self.sigma = Some(stage);
+        // Composers and probes built from this manifold keep the one they
+        // were built from: a shared manifold is copied before the σ-field
+        // lands in it.
+        let manifold = Arc::make_mut(&mut self.manifold);
+        match core(pipeline::fit_sigma(manifold, stage.clone(), &by_layer)) {
+            Ok(field) => {
+                if let Some(provenance) = &mut self.provenance {
+                    provenance.sigma_field = sigma_out(&field);
+                }
+                Ok(())
+            }
+            Err(error) => {
+                // A failed stage stays pending, so the host can report and retry.
+                self.sigma = Some(stage);
+                Err(error)
+            }
         }
-        result
     }
 }
 
