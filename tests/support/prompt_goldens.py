@@ -376,6 +376,11 @@ def load(family: Family) -> tuple[Any, Any]:
     tokenizer = AutoTokenizer.from_pretrained(
         family.repo, revision=family.revision, local_files_only=True,
     )
+    if len(tokenizer) < 2:
+        # A snapshot cached for its weights alone: transformers builds the
+        # tokenizer class with an empty vocabulary rather than raising, and
+        # every text encodes to ``[]``.
+        raise LookupError(f"{family.repo} has no vocabulary in the local cache")
     config = AutoConfig.from_pretrained(
         family.repo, revision=family.revision, local_files_only=True,
     )

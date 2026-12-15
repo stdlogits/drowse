@@ -50,6 +50,21 @@ def _host_rows(
     return {layer: block[i] for i, layer in enumerate(layers)}
 
 
+def _ranked(values: torch.Tensor, k: int, *, largest: bool) -> tuple[torch.Tensor, torch.Tensor]:
+    """Each row's ``k`` best entries and their indices, ties in index order:
+    drowse-core's ``rank_nearest`` / ``rank_largest``.
+
+    The rows are the flat engine's ``(P, Kmax)`` candidate grid, each probe's
+    candidates first and its padding (``+inf`` distance, zero probability)
+    after them, so a tie never ranks padding ahead of a candidate.
+    ``torch.topk`` promises no order among ties: on CUDA, where a far state's
+    assignment probabilities underflow to exactly 0, it returned padding
+    slots, indices past the probe's labels.
+    """
+    values, indices = torch.sort(values, dim=1, descending=largest, stable=True)
+    return values[:, :k], indices[:, :k]
+
+
 def _core_reading(read: dict[str, Any], *, subspace: bool) -> ProbeReading:
     """drowse-core's reading (``GeometryProbe.read``) as a :class:`ProbeReading`."""
     reading = ProbeReading(
@@ -362,9 +377,7 @@ class Monitor:
         assert r.coords_seg is not None
         tw = engine.topk_width
         if tw:
-            nd_sorted, ni_sorted = torch.topk(
-                r.dist, k=tw, largest=False, sorted=True,
-            )
+            nd_sorted, ni_sorted = _ranked(r.dist, tw, largest=False)
             # Rank by raw whitened distance (``nearest`` stays literally
             # nearest), report in units of the probe's label spacing.
             nd_sorted = nd_sorted / engine.label_scale
@@ -372,9 +385,7 @@ class Monitor:
             nd_sorted = r.dist.new_zeros((P, 0))
             ni_sorted = torch.zeros((P, 0), device=r.dist.device, dtype=torch.long)
         if tw and engine.band_any:
-            ap_sorted, ai_sorted = torch.topk(
-                engine.assignment_probs(r.dist), k=tw, largest=True, sorted=True,
-            )
+            ap_sorted, ai_sorted = _ranked(engine.assignment_probs(r.dist), tw, largest=True)
         else:
             ap_sorted = r.dist.new_zeros((P, tw))
             ai_sorted = torch.zeros((P, tw), device=r.dist.device, dtype=torch.long)
