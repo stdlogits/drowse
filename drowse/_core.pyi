@@ -260,3 +260,100 @@ def fit_geometry(
     request: dict[str, Any], whitener: Whitener, rows: Any = None,
     progress: Callable[[str], object] | None = None,
 ) -> dict[str, Any]: ...
+
+# ----------------------------------------------------- compose / program ---
+# crates/drowse-core-py/src/compose.rs.  Program arrays are fp32 (their
+# storage dtype); a residual / unit write is a dict tagged by ``kind``.
+
+PROGRAM_FORMAT: int
+SUBSPACE_GAIN: float
+MANIFOLD_ALONG_GAIN: float
+MANIFOLD_ONTO_GAIN: float
+CURVED_ORTHO_TOL: float
+NORM_CAP: float
+
+class Composer:
+    def __init__(
+        self, n_layers: int, means: Mapping[int, _Arr], whitener: Whitener | None = None,
+    ) -> None: ...
+    def add_push(
+        self, basis: Mapping[int, _Arr], coords: Mapping[int, _Arr], coeff: float,
+        trigger: _Trigger | None = None,
+    ) -> None: ...
+    def add_ablate(
+        self, directions: Mapping[int, _Arr], coeff: float, trigger: _Trigger | None = None,
+    ) -> None: ...
+    def add_vector(
+        self, name: str, directions: Mapping[int, _Arr], alpha: float,
+        trigger: _Trigger | None = None, layers: _Layers = None,
+    ) -> None: ...
+    def add_ablation(
+        self, name: str, directions: Mapping[int, _Arr], coeff: float,
+        trigger: _Trigger | None = None, layers: _Layers = None,
+    ) -> None: ...
+    def add_manifold(
+        self, name: str, manifold: Manifold, position: _Position, along: float,
+        onto: float = 0.0, trigger: _Trigger | None = None, layers: _Layers = None,
+        term: str | None = None,
+    ) -> None: ...
+    def add_unit(
+        self, name: str, layer: int, point: str, start: int, stop: int, width: int,
+        mean: _Arr, coeff: float, trigger: _Trigger | None = None, expert: bool = False,
+    ) -> None: ...
+    def finish(self) -> Program: ...
+
+class Program:
+    def __bool__(self) -> bool: ...
+    @property
+    def format(self) -> int: ...
+    @property
+    def n_layers(self) -> int: ...
+    @property
+    def d_model(self) -> int: ...
+    @property
+    def controls(self) -> list[_Trigger]: ...
+    @property
+    def gate_keys(self) -> list[str]: ...
+    @property
+    def state_lens(self) -> list[int]: ...
+    def layers(self) -> list[int]: ...
+    def frame(
+        self, prefill: bool = False, thinking: bool = False, gen_step: int = 0,
+        scores: Mapping[str, float] | None = None,
+    ) -> list[bool]: ...
+    def residual(self, layer: int) -> list[dict[str, Any]]: ...
+    def units(self, layer: int) -> list[dict[str, Any]]: ...
+    def static_offsets(self) -> dict[int, _F32] | None: ...
+    def reference_residual(
+        self, layer: int, h: _Arr, frame: Sequence[bool], feet: Sequence[_Arr | None],
+    ) -> tuple[_F64, list[_F64 | None]]: ...
+    def reference_units(
+        self, layer: int, point: str, x: _Arr, frame: Sequence[bool],
+        sink_column: int | None = None,
+    ) -> _F64: ...
+
+def trigger_fires(
+    trigger: _Trigger, prefill: bool = False, thinking: bool = False, gen_step: int = 0,
+    scores: Mapping[str, float] | None = None,
+) -> bool: ...
+def select_term_layers(
+    term: str, fitted: Sequence[int], layers: _Layers, n_layers: int,
+) -> list[int] | None: ...
+def affine_manifold_push(
+    manifold: Manifold, position: _Position,
+) -> tuple[dict[int, _F64], dict[int, _F64]]: ...
+def resolve_scope_role(
+    entries: Sequence[tuple[Any, ...]],
+) -> tuple[str | None, list[str]]: ...
+def term_layers(
+    name: str, source: tuple[Any, ...], layers: _Layers, n_layers: int,
+    means: Mapping[int, _Arr], whitener: Whitener | None = None,
+) -> tuple[list[int], list[float], list[int]]: ...
+def synthesize_subspace(
+    push: Sequence[tuple[Mapping[int, _Arr], Mapping[int, _Arr], float]],
+    ablate: Sequence[tuple[Mapping[int, _Arr], float]],
+    means: Mapping[int, _Arr], whitener: Whitener | None = None, eps: float = 1e-9,
+) -> dict[int, dict[str, Any]]: ...
+def ortho_frame(
+    rows: _Arr, reads: _Arr, eps: float = 1e-6,
+) -> tuple[_F64, _F64, list[int]]: ...

@@ -8,6 +8,7 @@
 //! `drowse.errors` class its kind names, keeping `col`, the HTTP status and
 //! the wire `code`. `drowse/_core.pyi` types this module for pyright.
 
+mod compose;
 mod fit;
 
 use std::collections::HashSet;
@@ -43,6 +44,9 @@ fn to_py_err(py: Python<'_>, error: CoreError) -> PyErr {
         ErrorKind::Whitener => ("drowse.errors", "WhitenerError"),
         ErrorKind::Profile => ("drowse.errors", "ProfileError"),
         ErrorKind::SteeringComposition => ("drowse.errors", "SteeringCompositionError"),
+        ErrorKind::ManifoldArity => ("drowse.errors", "ManifoldArityError"),
+        ErrorKind::OverlappingManifold => ("drowse.errors", "OverlappingManifoldError"),
+        ErrorKind::UnknownManifoldLabel => ("drowse.errors", "UnknownManifoldLabelError"),
         ErrorKind::Alignment => ("drowse.geometry.procrustes", "AlignmentError"),
         ErrorKind::Host | ErrorKind::Value => return PyValueError::new_err(error.message),
         ErrorKind::Runtime => return PyRuntimeError::new_err(error.message),
@@ -179,7 +183,7 @@ impl Atoms for PyAtoms<'_> {
 
 /// `(prompt, generated, thinking, response, first_n, after_n, gate)`, the
 /// gate `(probe, op, threshold)` or `None`.
-type TriggerWire = (
+pub(crate) type TriggerWire = (
     bool,
     bool,
     bool,
@@ -189,7 +193,7 @@ type TriggerWire = (
     Option<(String, String, f64)>,
 );
 
-fn trigger_out(control: &Control) -> TriggerWire {
+pub(crate) fn trigger_out(control: &Control) -> TriggerWire {
     (
         control.prompt,
         control.generated,
@@ -204,7 +208,7 @@ fn trigger_out(control: &Control) -> TriggerWire {
     )
 }
 
-fn trigger_in(wire: TriggerWire) -> PyResult<Control> {
+pub(crate) fn trigger_in(wire: TriggerWire) -> PyResult<Control> {
     let (prompt, generated, thinking, response, first_n, after_n, gate) = wire;
     let gate = match gate {
         None => None,
@@ -226,7 +230,7 @@ fn trigger_in(wire: TriggerWire) -> PyResult<Control> {
     })
 }
 
-fn layers_out<'py>(py: Python<'py>, layers: &LayerScope) -> PyResult<Bound<'py, PyAny>> {
+pub(crate) fn layers_out<'py>(py: Python<'py>, layers: &LayerScope) -> PyResult<Bound<'py, PyAny>> {
     match layers {
         LayerScope::Fitted => Ok(py.None().into_bound(py)),
         LayerScope::Workspace => "workspace".into_bound_py_any(py),
@@ -234,7 +238,7 @@ fn layers_out<'py>(py: Python<'py>, layers: &LayerScope) -> PyResult<Bound<'py, 
     }
 }
 
-fn layers_in(layers: Option<&Bound<'_, PyAny>>) -> PyResult<LayerScope> {
+pub(crate) fn layers_in(layers: Option<&Bound<'_, PyAny>>) -> PyResult<LayerScope> {
     match layers {
         None => Ok(LayerScope::Fitted),
         Some(obj) if obj.is_none() => Ok(LayerScope::Fitted),
@@ -259,7 +263,7 @@ fn position_out<'py>(py: Python<'py>, position: &Position) -> PyResult<Bound<'py
     }
 }
 
-fn position_in(obj: &Bound<'_, PyAny>) -> PyResult<Position> {
+pub(crate) fn position_in(obj: &Bound<'_, PyAny>) -> PyResult<Position> {
     if obj.is_instance_of::<PyString>() {
         Ok(Position::Label(obj.extract()?))
     } else {
@@ -700,6 +704,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("SAMPLE_COUNT", layers::SAMPLE_COUNT)?;
     m.add("MAX_LAYER", layers::MAX_LAYER)?;
     m.add_class::<PySelectorIndex>()?;
+    compose::register(m)?;
     m.add_function(wrap_pyfunction!(parse_expr, m)?)?;
     m.add_function(wrap_pyfunction!(format_expr, m)?)?;
     m.add_function(wrap_pyfunction!(term_parts, m)?)?;

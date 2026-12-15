@@ -39,8 +39,8 @@ use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple};
 
 use super::core;
 
-type Mat<'py> = PyArrayLike2<'py, f64, AllowTypeChange>;
-type Vect<'py> = PyArrayLike1<'py, f64, AllowTypeChange>;
+pub(crate) type Mat<'py> = PyArrayLike2<'py, f64, AllowTypeChange>;
+pub(crate) type Vect<'py> = PyArrayLike1<'py, f64, AllowTypeChange>;
 /// `(left, right, offset)` as Python hands an alignment over.
 type AlignmentIn<'py> = BTreeMap<usize, (Bound<'py, PyAny>, Bound<'py, PyAny>, Bound<'py, PyAny>)>;
 /// `(coords, residuals)`.
@@ -48,7 +48,7 @@ type InvertOut<'py> = (Bound<'py, PyArray2<f64>>, Bound<'py, PyArray1<f64>>);
 
 // ----------------------------------------------------------- conversions ---
 
-fn mat(array: &Mat<'_>) -> Matrix {
+pub(crate) fn mat(array: &Mat<'_>) -> Matrix {
     let view = array.as_array();
     Matrix {
         rows: view.nrows(),
@@ -57,16 +57,16 @@ fn mat(array: &Mat<'_>) -> Matrix {
     }
 }
 
-fn vect(array: &Vect<'_>) -> Vec<f64> {
+pub(crate) fn vect(array: &Vect<'_>) -> Vec<f64> {
     array.as_array().iter().copied().collect()
 }
 
-fn mat_of(obj: &Bound<'_, PyAny>) -> PyResult<Matrix> {
+pub(crate) fn mat_of(obj: &Bound<'_, PyAny>) -> PyResult<Matrix> {
     let array: Mat<'_> = obj.extract()?;
     Ok(mat(&array))
 }
 
-fn vec_of(obj: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
+pub(crate) fn vec_of(obj: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
     let array: Vect<'_> = obj.extract()?;
     Ok(vect(&array))
 }
@@ -78,19 +78,23 @@ fn opt_mat(obj: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Matrix>> {
     }
 }
 
-fn out_mat<'py>(py: Python<'py>, m: &Matrix) -> PyResult<Bound<'py, PyArray2<f64>>> {
+pub(crate) fn out_mat<'py>(py: Python<'py>, m: &Matrix) -> PyResult<Bound<'py, PyArray2<f64>>> {
     PyArray1::from_slice(py, &m.data).reshape([m.rows, m.cols])
 }
 
-fn out_vec<'py>(py: Python<'py>, v: &[f64]) -> Bound<'py, PyArray1<f64>> {
+pub(crate) fn out_vec<'py>(py: Python<'py>, v: &[f64]) -> Bound<'py, PyArray1<f64>> {
     PyArray1::from_slice(py, v)
 }
 
-fn mat_map(map: &BTreeMap<usize, Bound<'_, PyAny>>) -> PyResult<BTreeMap<usize, Matrix>> {
+pub(crate) fn mat_map(
+    map: &BTreeMap<usize, Bound<'_, PyAny>>,
+) -> PyResult<BTreeMap<usize, Matrix>> {
     map.iter().map(|(k, v)| Ok((*k, mat_of(v)?))).collect()
 }
 
-fn vec_map(map: &BTreeMap<usize, Bound<'_, PyAny>>) -> PyResult<BTreeMap<usize, Vec<f64>>> {
+pub(crate) fn vec_map(
+    map: &BTreeMap<usize, Bound<'_, PyAny>>,
+) -> PyResult<BTreeMap<usize, Vec<f64>>> {
     map.iter().map(|(k, v)| Ok((*k, vec_of(v)?))).collect()
 }
 
@@ -167,7 +171,7 @@ fn spec_of(obj: &Bound<'_, PyAny>) -> PyResult<SpecValue> {
     )))
 }
 
-fn spec_out<'py>(py: Python<'py>, spec: &SpecValue) -> PyResult<Bound<'py, PyAny>> {
+pub(crate) fn spec_out<'py>(py: Python<'py>, spec: &SpecValue) -> PyResult<Bound<'py, PyAny>> {
     Ok(match spec {
         SpecValue::Null => py.None().into_bound(py),
         SpecValue::Bool(v) => v.into_bound_py_any(py)?,
@@ -191,7 +195,7 @@ fn spec_out<'py>(py: Python<'py>, spec: &SpecValue) -> PyResult<Bound<'py, PyAny
     })
 }
 
-fn domain_of(obj: &Bound<'_, PyAny>) -> PyResult<Domain> {
+pub(crate) fn domain_of(obj: &Bound<'_, PyAny>) -> PyResult<Domain> {
     core(obj.py(), validate_domain_spec(&spec_of(obj)?))
 }
 
