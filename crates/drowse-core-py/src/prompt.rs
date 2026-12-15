@@ -254,8 +254,8 @@ impl PyTurnGrammar {
         *, model_type, prelude, user, assistant, system, system_fold_sep, gen_extra,
         gen_extra_thinking = None, think_open = None, think_close = None,
         strips_history_thinking = false, content_trim = false, system_trim = false,
-        last_assistant_special = false, closed_assistant_extra = None,
-        closed_assistant_every_turn = false, mid_system = None, specials = Vec::new(),
+        last_assistant_special = false, assistant_rewrite = None,
+        assistant_rewrite_every_turn = false, mid_system = None, specials = Vec::new(),
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -274,8 +274,8 @@ impl PyTurnGrammar {
         content_trim: bool,
         system_trim: bool,
         last_assistant_special: bool,
-        closed_assistant_extra: Option<String>,
-        closed_assistant_every_turn: bool,
+        assistant_rewrite: Option<String>,
+        assistant_rewrite_every_turn: bool,
         mid_system: Option<PySystemShape>,
         specials: Vec<String>,
     ) -> PyResult<Self> {
@@ -296,8 +296,8 @@ impl PyTurnGrammar {
                 content_trim,
                 system_trim,
                 last_assistant_special,
-                closed_assistant_extra,
-                closed_assistant_every_turn,
+                assistant_rewrite,
+                assistant_rewrite_every_turn,
                 mid_system: mid_system.map(|s| s.inner),
                 specials,
             },
@@ -406,13 +406,13 @@ impl PyTurnGrammar {
     }
 
     #[getter]
-    fn closed_assistant_extra(&self) -> Option<&str> {
-        self.inner.closed_assistant_extra.as_deref()
+    fn assistant_rewrite(&self) -> Option<&str> {
+        self.inner.assistant_rewrite.as_deref()
     }
 
     #[getter]
-    fn closed_assistant_every_turn(&self) -> bool {
-        self.inner.closed_assistant_every_turn
+    fn assistant_rewrite_every_turn(&self) -> bool {
+        self.inner.assistant_rewrite_every_turn
     }
 
     #[getter]
@@ -501,8 +501,10 @@ impl PyTurnGrammar {
                 "content_trim" => g.content_trim = value.extract()?,
                 "system_trim" => g.system_trim = value.extract()?,
                 "last_assistant_special" => g.last_assistant_special = value.extract()?,
-                "closed_assistant_extra" => g.closed_assistant_extra = value.extract()?,
-                "closed_assistant_every_turn" => g.closed_assistant_every_turn = value.extract()?,
+                "assistant_rewrite" => g.assistant_rewrite = value.extract()?,
+                "assistant_rewrite_every_turn" => {
+                    g.assistant_rewrite_every_turn = value.extract()?
+                }
                 "mid_system" => {
                     g.mid_system = value.extract::<Option<PySystemShape>>()?.map(|s| s.inner);
                 }
@@ -537,8 +539,8 @@ impl PyTurnGrammar {
             "TurnGrammar(model_type={}, prelude={}, user={}, assistant={}, system={}, \
              system_fold_sep={}, gen_extra={}, gen_extra_thinking={}, think_open={}, \
              think_close={}, strips_history_thinking={}, content_trim={}, system_trim={}, \
-             last_assistant_special={}, closed_assistant_extra={}, \
-             closed_assistant_every_turn={}, mid_system={}, specials=[{}])",
+             last_assistant_special={}, assistant_rewrite={}, \
+             assistant_rewrite_every_turn={}, mid_system={}, specials=[{}])",
             str_repr(&g.model_type),
             str_repr(&g.prelude),
             PySeatWrapper {
@@ -559,8 +561,8 @@ impl PyTurnGrammar {
             bool_repr(g.content_trim),
             bool_repr(g.system_trim),
             bool_repr(g.last_assistant_special),
-            opt_repr(g.closed_assistant_extra.as_deref()),
-            bool_repr(g.closed_assistant_every_turn),
+            opt_repr(g.assistant_rewrite.as_deref()),
+            bool_repr(g.assistant_rewrite_every_turn),
             shape(&g.mid_system),
             specials.join(", ")
         )

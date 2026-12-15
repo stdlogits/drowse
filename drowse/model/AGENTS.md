@@ -347,7 +347,7 @@ with `enable_thinking=False` where available, plus its `True` variant), trim
 flags, the shape of a system turn mid-conversation (`mid_system`, probed at an
 odd index so Gemma's alternation check takes it; none on Qwen 3.5, whose template
 refuses one), `last_assistant_special` with the rewrite as data
-(`closed_assistant_extra`, Qwen's `<think>\n\n</think>\n\n`, after the open of
+(`assistant_rewrite`, Qwen's `<think>\n\n</think>\n\n`, after the open of
 the final assistant turn or, on Qwen 3.5, every assistant turn after the last user
 turn, whenever the turns end on an assistant turn and the render is closed or
 generates the assistant seat: the template rewrites from the messages alone, so a

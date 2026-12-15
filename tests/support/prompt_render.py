@@ -141,7 +141,7 @@ def grammars() -> dict[str, TurnGrammar]:
         gen_extra="",
         gen_extra_thinking=None,
         last_assistant_special=False,
-        closed_assistant_extra=None,
+        assistant_rewrite=None,
         mid_system=None,
         specials=["<|end|>", "<|message|>", "<|return|>", "<|start|>"],
     )
@@ -152,7 +152,7 @@ def grammars() -> dict[str, TurnGrammar]:
         strips_history_thinking=False,
         specials=[*gemma3.specials, "<think>", "</think>"],
     )
-    out["unrecovered"] = qwen3.replace(model_type="unrecovered", closed_assistant_extra=None)
+    out["unrecovered"] = qwen3.replace(model_type="unrecovered", assistant_rewrite=None)
     return out
 
 

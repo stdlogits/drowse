@@ -185,8 +185,8 @@ export interface TurnGrammar {
     system: { before: string; after: string } | null; system_fold_sep: string | null;
     gen_extra: string; gen_extra_thinking: string | null; think_open: string | null; think_close: string | null;
     strips_history_thinking: boolean; content_trim: boolean; system_trim: boolean;
-    last_assistant_special: boolean; closed_assistant_extra?: string | null;
-    closed_assistant_every_turn?: boolean; mid_system?: { before: string; after: string } | null;
+    last_assistant_special: boolean; assistant_rewrite?: string | null;
+    assistant_rewrite_every_turn?: boolean; mid_system?: { before: string; after: string } | null;
     specials?: string[];
 }
 /** One turn: `seat` is "user", "assistant" or, after the first turn, "system" (a marker render takes any role); `label` a role slug. */

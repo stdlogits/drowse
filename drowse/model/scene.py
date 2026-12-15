@@ -489,7 +489,7 @@ def extract_turn_grammar(
     # and the content.  ``_recover_rewrite`` then proves the core's model of
     # it (which turns take it, the leading-newline strip) against the
     # template, and drops it when the template does something else.
-    closed_extra: str | None = None
+    rewrite_text: str | None = None
     tail = f"{_S_A1}{asst_close}"
     if (
         last_assistant_special
@@ -497,7 +497,7 @@ def extract_turn_grammar(
         and r_last.endswith(tail)
         and len(r_last) >= len(head) + len(tail)
     ):
-        closed_extra = r_last[len(head):len(r_last) - len(tail)]
+        rewrite_text = r_last[len(head):len(r_last) - len(tail)]
 
     # A system turn mid-conversation, at an odd index so an
     # alternation-checking template (Gemma's) takes it.
@@ -557,9 +557,9 @@ def extract_turn_grammar(
 
     user = _wrapper_from_open(user_open, user_header, user_close)
     assistant = _wrapper_from_open(asst_open, asst_header, asst_close)
-    closed_assistant_extra: str | None = None
-    closed_assistant_every_turn = False
-    if closed_extra is not None:
+    assistant_rewrite: str | None = None
+    assistant_rewrite_every_turn = False
+    if rewrite_text is not None:
         rewrite = _recover_rewrite(
             tokenizer,
             TurnGrammar(
@@ -569,12 +569,12 @@ def extract_turn_grammar(
                 gen_extra_thinking=gen_extra_thinking,
                 content_trim=content_trim, last_assistant_special=True,
             ),
-            closed_extra,
+            rewrite_text,
             render_kwargs,
             takes_thinking_kwarg=takes_thinking_kwarg,
         )
         if rewrite is not None:
-            closed_assistant_extra, closed_assistant_every_turn = rewrite
+            assistant_rewrite, assistant_rewrite_every_turn = rewrite
     return TurnGrammar(
         model_type=model_type,
         prelude=prelude,
@@ -590,8 +590,8 @@ def extract_turn_grammar(
         content_trim=content_trim,
         system_trim=system_trim,
         last_assistant_special=last_assistant_special,
-        closed_assistant_extra=closed_assistant_extra,
-        closed_assistant_every_turn=closed_assistant_every_turn,
+        assistant_rewrite=assistant_rewrite,
+        assistant_rewrite_every_turn=assistant_rewrite_every_turn,
         mid_system=mid_system,
         specials=_grammar_specials(
             tokenizer,
@@ -603,7 +603,7 @@ def extract_turn_grammar(
             mid_system.before if mid_system is not None else None,
             mid_system.after if mid_system is not None else None,
             system_fold_sep, gen_extra, gen_extra_thinking,
-            closed_assistant_extra,
+            assistant_rewrite,
             think_open, think_close,
         ),
     )
@@ -642,7 +642,7 @@ def _recover_rewrite(
         switches.append({**render_kwargs, "enable_thinking": True})
     for every_turn in (False, True):
         candidate = grammar.replace(
-            closed_assistant_extra=extra, closed_assistant_every_turn=every_turn,
+            assistant_rewrite=extra, assistant_rewrite_every_turn=every_turn,
         )
         if all(
             _probe_matches(tokenizer, candidate, messages, kwargs, generation=generation)
@@ -730,7 +730,7 @@ def validate_turn_grammar(
         {"role": "assistant", "content": "  theta\n"},
     ]
     later_turns = [SceneTurn(seat=m["role"], text=m["content"]) for m in later]
-    if not grammar.last_assistant_special or grammar.closed_assistant_extra is not None:
+    if not grammar.last_assistant_special or grammar.assistant_rewrite is not None:
         # Renders ending on an assistant turn (the capture-row and replay
         # shape closed, a loom continuation open), with a turn before the
         # last user turn left alone — proves the last-assistant probe's

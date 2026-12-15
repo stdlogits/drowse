@@ -48,8 +48,8 @@ fn gemma(name: &str, fold: bool) -> TurnGrammar {
         content_trim: true,
         system_trim: false,
         last_assistant_special: false,
-        closed_assistant_extra: None,
-        closed_assistant_every_turn: false,
+        assistant_rewrite: None,
+        assistant_rewrite_every_turn: false,
         mid_system: Some(SystemShape {
             before: s("<start_of_turn>system\n"),
             after: s("<end_of_turn>\n"),
@@ -80,8 +80,8 @@ fn chatml(name: &str, prelude: &str) -> TurnGrammar {
         content_trim: false,
         system_trim: false,
         last_assistant_special: false,
-        closed_assistant_extra: None,
-        closed_assistant_every_turn: false,
+        assistant_rewrite: None,
+        assistant_rewrite_every_turn: false,
         mid_system: Some(system),
         specials: vec![s("<|im_end|>"), s("<|im_start|>")],
     }
@@ -105,8 +105,8 @@ fn qwen(name: &str, thinking_extra: &str, v3_5: bool) -> TurnGrammar {
         content_trim: v3_5,
         system_trim: v3_5,
         last_assistant_special: true,
-        closed_assistant_extra: Some(s("<think>\n\n</think>\n\n")),
-        closed_assistant_every_turn: v3_5,
+        assistant_rewrite: Some(s("<think>\n\n</think>\n\n")),
+        assistant_rewrite_every_turn: v3_5,
         mid_system: if v3_5 { None } else { base.mid_system.clone() },
         specials: vec![
             s("</think>"),
