@@ -434,7 +434,7 @@ def render_case(tokenizer: Any, model: Any, case: dict[str, Any]) -> dict[str, A
 
 
 def _model_type(model: Any) -> str | None:
-    from drowse.generation.render import resolve_model_type
+    from drowse.model.chat import resolve_model_type
 
     return resolve_model_type(model)
 
@@ -465,6 +465,7 @@ def capture_case(tokenizer: Any, model: Any, case: dict[str, Any]) -> dict[str, 
 def score_case(tokenizer: Any, model: Any, case: dict[str, Any]) -> dict[str, Any]:
     """One scoring context: the context's render text, each choice's sequence and cut."""
     from drowse.generation.scoring import choice_sequences
+    from drowse.model.scene import chat_grammar
 
     recorder = _Recorder(tokenizer)
     try:
@@ -472,6 +473,7 @@ def score_case(tokenizer: Any, model: Any, case: dict[str, Any]) -> dict[str, An
             recorder, case["messages"], case["choices"],
             assistant_prefix=case["assistant_prefix"],
             system_prompt=case.get("system_prompt"),
+            scene=chat_grammar(tokenizer, _model_type(model)),
         )
     except Exception as error:  # noqa: BLE001 — a refusal is a pinned outcome
         return {"error": type(error).__name__}

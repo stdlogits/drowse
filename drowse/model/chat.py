@@ -74,6 +74,18 @@ def chat_eos_ids(model: Any, tokenizer: Any) -> set[int]:
     return eos_ids
 
 
+def resolve_model_type(model: Any) -> str | None:
+    """``model.config.model_type``, preferring a multimodal ``text_config``'s."""
+    model_cfg = getattr(model, "config", None)
+    if model_cfg is None:
+        return None
+    text_cfg = getattr(model_cfg, "text_config", None)
+    model_type = (
+        getattr(text_cfg, "model_type", None) if text_cfg is not None else None
+    )
+    return model_type or getattr(model_cfg, "model_type", None)
+
+
 def takes_enable_thinking(tokenizer: Any) -> bool:
     """Whether the chat template reads an ``enable_thinking`` switch."""
     template = getattr(tokenizer, "chat_template", None) or ""

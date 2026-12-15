@@ -551,8 +551,8 @@ def apply_with_per_turn_roles(
     family-support checks still raise.
 
     This is the fallback render path — it serves families whose chat template
-    defeats the scene autopsy (GLM-4.7-Flash) and label-carrying renders the
-    stitcher declines (a mid-conversation system turn).  A validated
+    defeats the scene autopsy (GLM-4.7-Flash) and label-carrying renders with
+    a part the grammar has no shape for (a ``tool`` turn).  A validated
     :class:`~drowse.model.scene.TurnGrammar` places labels in headers it
     *constructs* and never occurrence-matches at all.
     """

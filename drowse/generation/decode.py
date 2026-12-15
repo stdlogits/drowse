@@ -362,8 +362,8 @@ def scene_from_chat(
 
     A message's ``role`` is its seat and its optional ``label`` and
     ``thinking`` keys ride along; a system message after the first stays a
-    turn (with seat ``system``), which the scene render refuses and the
-    marker render labels.
+    turn (with seat ``system``), which a grammar renders in its
+    ``mid_system`` shape and the marker render labels.
     """
     system: str | None = None
     turn_msgs = chat
@@ -399,32 +399,31 @@ def _encode_prompt(
     return cast(torch.Tensor, encoded)
 
 
-def _try_scene_render(
-    tokenizer: PreTrainedTokenizerBase,
+def render_scene(
+    grammar: "TurnGrammar",
     chat: list[dict[str, Any]],
-    scene: "TurnGrammar | None",
     *,
-    thinking: bool,
-    add_generation_prompt: bool,
-    gen_role: str | None,
-    gen_seat: str,
-) -> torch.Tensor | None:
-    """Render ``chat`` through the stitcher, or ``None`` for chat-template paths.
+    thinking: bool = False,
+    add_generation_prompt: bool = True,
+    gen_role: str | None = None,
+    gen_seat: str = "assistant",
+) -> Prompt | None:
+    """Render ``chat`` through drowse-core's stitcher under ``grammar``.
 
-    ``None`` means "this render is servable by the chat-template paths":
-    no grammar, a mid-conversation system turn (template semantics differ
-    per family — preserve them), or an assistant-seat render the grammar
-    can't produce (e.g. a missing thinking-mode appendix).  A render the
-    chat-template paths *cannot* serve (non-assistant ``gen_seat``) re-raises
-    instead of degrading.
+    ``None`` when the grammar has no shape for part of the conversation and
+    the generation opens the assistant seat, so the chat template renders or
+    refuses it on its own terms: a system prompt on a family without one
+    (Gemma 2), a system turn mid-conversation on a family whose template
+    refuses one (Qwen 3.5), a seat the grammar has no wrapper for
+    (``tool``), and on a partial grammar a thinking-mode generation appendix
+    or a closed-render rewrite the autopsy could not recover.  Those are
+    exactly the stitcher's ``SceneRenderError`` refusals; on another seat
+    the chat template cannot open the generation, so the refusal raises, as
+    every other refusal does.
     """
-    if scene is None:
-        return None
     system, turns = scene_from_chat(chat)
-    if any(turn.seat not in ("user", "assistant") for turn in turns):
-        return None
     try:
-        prompt = scene.render(
+        return grammar.render(
             turns,
             system=system,
             gen_seat=gen_seat if add_generation_prompt else None,
@@ -435,7 +434,6 @@ def _try_scene_render(
         if gen_seat == "assistant":
             return None
         raise
-    return _encode_prompt(tokenizer, prompt)
 
 
 def build_chat_input(
@@ -454,13 +452,17 @@ def build_chat_input(
     """Render a chat history to ``input_ids``.
 
     When ``scene`` (a validated :class:`~drowse.model.scene.TurnGrammar`) is
-    supplied, rendering goes through the **stitcher** — the one render
-    authority of the cast model: per-turn ``"label"`` keys land in
-    constructed headers, seat sequences need not alternate, and
-    ``gen_seat`` selects which seat's header the generation prompt opens
-    (``gen_role`` is its cast label).  Round-trip validation guarantees the
-    stitched bytes match ``apply_chat_template`` on standard alternating
-    conversations, so passing ``scene`` never changes an existing render.
+    supplied, rendering goes through the **stitcher** (:func:`render_scene`)
+    — the one render authority of the cast model: per-turn ``"label"`` keys
+    land in constructed headers, seat sequences need not alternate, system
+    turns may follow the first, closed renders take the family's final-turn
+    rewrite, and ``gen_seat`` selects which seat's header the generation
+    prompt opens (``gen_role`` is its cast label).  Round-trip validation
+    guarantees the stitched bytes match ``apply_chat_template`` on the
+    conversations the template renders, so passing ``scene`` never changes
+    an existing render.  The stitcher's refusals raise; only a part the
+    grammar has no shape for (a seat it has no wrapper for, a system turn
+    its template refuses) goes to the chat template.
 
     Without ``scene`` the standard chat-template paths apply: a zero-overhead
     ``apply_chat_template`` pass-through when no label is present, else the
@@ -486,14 +488,15 @@ def build_chat_input(
             cached = traits.cached_render(key)
             if cached is not None:
                 return cached
-        scene_result = _try_scene_render(
-            tokenizer, chat, scene,
+        prompt = None if scene is None else render_scene(
+            scene, chat,
             thinking=thinking,
             add_generation_prompt=add_generation_prompt,
             gen_role=gen_role,
             gen_seat=gen_seat,
         )
-        if scene_result is not None:
+        if prompt is not None:
+            scene_result = _encode_prompt(tokenizer, prompt)
             if traits is not None and key is not None:
                 traits.remember_render(key, scene_result)
             return scene_result

@@ -418,6 +418,7 @@ class DrowseSession:
             model=self._model, tokenizer=self._tokenizer,
             open_scope=self._steering_composer.open_scope,
             exclusive=self._model_exclusive,
+            scene=lambda: self.scene_grammar,
         )
         # One unified Monitor for every probe shape (flat axes, flat discover
         # fits, curved manifolds), then the three read instruments over it.

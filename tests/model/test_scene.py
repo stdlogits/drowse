@@ -12,11 +12,13 @@ from __future__ import annotations
 import pytest
 
 from drowse.errors import DrowseError
+from drowse.generation.decode import render_scene
 from drowse.model.scene import (
     SceneGrammarError,
     SceneRenderError,
     SceneThinkingUnsupportedError,
     SceneTurn,
+    chat_grammar,
     extract_turn_grammar,
     render_markers,
     validate_turn_grammar,
@@ -452,24 +454,56 @@ def test_autopsy_recovers_the_closed_render_rewrite(
     assert grammar.render(turns[1:], system="be terse").text == expected
 
 
-def test_a_rewrite_the_core_cannot_model_is_left_out():
-    """A final turn the template closes differently: no rewrite data, and
-    the stitcher refuses a closed render ending on the assistant seat."""
-    _, grammar = _grammar(FINAL_CLOSE_TEMPLATE, "qwen3")
+def test_a_rewrite_the_core_cannot_model_stays_the_templates():
+    """A final turn the template closes differently: no rewrite data, so a
+    closed render on the assistant seat goes back to the template, and one on
+    the user seat (or with a generation prompt) stays the stitcher's."""
+    tok, grammar = _grammar(FINAL_CLOSE_TEMPLATE, "qwen3")
     assert grammar.last_assistant_special
     assert grammar.closed_assistant_extra is None
+    chat = [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"}]
+    assert render_scene(grammar, chat, add_generation_prompt=False) is None
     with pytest.raises(SceneRenderError):
-        grammar.render([SceneTurn(seat="user", text="a"), SceneTurn(seat="assistant", text="b")])
+        render_scene(grammar, chat, add_generation_prompt=False, gen_seat="user")
+    closed_on_user = [*chat, {"role": "user", "content": "c"}]
+    rendered = render_scene(grammar, closed_on_user, add_generation_prompt=False)
+    assert rendered is not None
+    assert rendered.text == tok.apply_chat_template(
+        closed_on_user, add_generation_prompt=False, tokenize=False,
+    )
 
 
 def test_a_system_turn_mid_conversation_takes_the_templates_shape():
     tok, grammar = _grammar(QWEN3_REWRITE_TEMPLATE, "qwen3")
     assert grammar.mid_system is not None
-    messages, turns = _messages_and_turns(
-        ("user", "a"), ("assistant", "b"), ("system", "  now c  "), ("user", "d"),
+    chat = [
+        {"role": "user", "content": "a"},
+        {"role": "assistant", "content": "b"},
+        {"role": "system", "content": "  now c  "},
+        {"role": "user", "content": "d"},
+    ]
+    rendered = render_scene(grammar, chat, add_generation_prompt=True)
+    assert rendered is not None
+    assert rendered.text == tok.apply_chat_template(
+        chat, add_generation_prompt=True, tokenize=False, enable_thinking=False,
     )
-    assert grammar.render(turns, gen_seat="assistant").text == tok.apply_chat_template(
-        messages, add_generation_prompt=True, tokenize=False, enable_thinking=False,
-    )
-    _, qwen3_5 = _grammar(QWEN3_5_REWRITE_TEMPLATE, "qwen3_5")
-    assert qwen3_5.mid_system is None
+
+
+def test_a_family_that_refuses_a_later_system_turn_leaves_it_to_the_template():
+    _, grammar = _grammar(QWEN3_5_REWRITE_TEMPLATE, "qwen3_5")
+    assert grammar.mid_system is None
+    chat = [
+        {"role": "user", "content": "a"},
+        {"role": "system", "content": "b"},
+        {"role": "user", "content": "c"},
+    ]
+    assert render_scene(grammar, chat) is None
+
+
+def test_chat_grammar_is_resolved_once_per_tokenizer():
+    tok = FakeTokenizer(QWEN3_REWRITE_TEMPLATE)
+    grammar = chat_grammar(tok, "qwen3")
+    assert grammar is not None
+    assert chat_grammar(tok, "qwen3") is grammar
+    assert chat_grammar(tok, None) is None
+    assert chat_grammar(FakeTokenizer(MISTRAL_TEMPLATE), "mistral3") is None

@@ -11,7 +11,8 @@ import torch
 
 from drowse.errors import RoleBaselineMismatchWarning
 from drowse.generation.decode import build_chat_input
-from drowse.generation.render import PromptRenderer, resolve_model_type
+from drowse.generation.render import PromptRenderer
+from drowse.model.chat import resolve_model_type
 from drowse.generation.sampling import INHERIT_SYSTEM_PROMPT
 from drowse.loom.tree import LoomTree
 from drowse.model.chat import ChatTraits

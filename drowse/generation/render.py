@@ -16,7 +16,6 @@ role baseline (set and cleared by the steering scope around a generation).
 
 from __future__ import annotations
 
-import logging
 import warnings
 from typing import TYPE_CHECKING, Any, Callable, Protocol, cast
 
@@ -25,18 +24,11 @@ import torch
 from drowse.errors import GenerationRequestError, RoleBaselineMismatchWarning
 from drowse.generation.decode import build_chat_input
 from drowse.generation.sampling import INHERIT_SYSTEM_PROMPT, InheritSystemPrompt
-from drowse.model.scene import (
-    SceneGrammarError,
-    TurnGrammar,
-    extract_turn_grammar,
-    validate_turn_grammar,
-)
+from drowse.model.chat import resolve_model_type
+from drowse.model.scene import TurnGrammar, chat_grammar
 
 if TYPE_CHECKING:
     from drowse.model.chat import ChatTraits
-
-_log = logging.getLogger(__name__)
-
 
 class ConversationHistory(Protocol):
     """The two reads a render makes of the loom tree."""
@@ -46,18 +38,6 @@ class ConversationHistory(Protocol):
     def messages_for(
         self, leaf_id: str | None = None, *, with_labels: bool = False,
     ) -> list[dict[str, Any]]: ...
-
-
-def resolve_model_type(model: Any) -> str | None:
-    """``model.config.model_type``, preferring a multimodal ``text_config``'s."""
-    model_cfg = getattr(model, "config", None)
-    if model_cfg is None:
-        return None
-    text_cfg = getattr(model_cfg, "text_config", None)
-    model_type = (
-        getattr(text_cfg, "model_type", None) if text_cfg is not None else None
-    )
-    return model_type or getattr(model_cfg, "model_type", None)
 
 
 class PromptRenderer:
@@ -89,7 +69,8 @@ class PromptRenderer:
         """The validated turn grammar for the loaded chat template, or None.
 
         Lazily runs the template autopsy + byte-exact round-trip validation
-        (``model/scene.py``) once.  A passing grammar makes the stitcher the
+        (``model/scene.py``'s :func:`~drowse.model.scene.chat_grammar`, which
+        fit capture and choice scoring share) once.  A passing grammar makes the stitcher the
         render authority — arbitrary seat sequences, per-turn cast labels,
         generation prompts on either seat — with renders bit-identical to
         ``apply_chat_template`` on standard alternating conversations.
@@ -100,24 +81,7 @@ class PromptRenderer:
         """
         if not self._scene_grammar_resolved:
             self._scene_grammar_resolved = True
-            template = getattr(self._tokenizer, "chat_template", None)
-            if template:
-                think = (
-                    ("<think>", "</think>") if "<think>" in template else None
-                )
-                try:
-                    grammar = extract_turn_grammar(
-                        self._tokenizer,
-                        self.model_type or "",
-                        think_delimiters=think,
-                    )
-                    validate_turn_grammar(grammar, self._tokenizer)
-                    self._scene_grammar = grammar
-                except SceneGrammarError as e:
-                    _log.warning(
-                        "scene mode unavailable for this model (%s); "
-                        "rendering falls back to the chat template", e,
-                    )
+            self._scene_grammar = chat_grammar(self._tokenizer, self.model_type)
         return self._scene_grammar
 
     def resolve_system_prompt(

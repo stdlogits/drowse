@@ -29,6 +29,7 @@ from typing import Any, Callable
 import torch
 
 from drowse.fit import capture as _capture
+from drowse.model.chat import resolve_model_type
 from drowse.model.fingerprint import loaded_model_fingerprint
 from drowse.store.neutral import (
     NEUTRAL_CAPTURE_VERSION,
@@ -185,7 +186,7 @@ def _load_or_compute_neutral_cache_locked(
     prompts = [prompt for prompt, _ in pairs]
     responses = [response for _, response in pairs]
     prepared = _capture._prepare_capture_batch(
-        tokenizer, prompts, responses,
+        tokenizer, prompts, responses, model_type=resolve_model_type(model),
     )
     rendered_payload = [
         {"input_ids": ids[0].tolist(), "content_end": int(content_end)}

@@ -43,6 +43,7 @@ from drowse.generation.decode import build_chat_input
 from drowse.model.chat import logits_keep_kwarg
 
 if TYPE_CHECKING:
+    from drowse.model.scene import TurnGrammar
     from drowse.steering.terms import Steering
     from drowse.store.templates import TemplateFolder
 
@@ -134,8 +135,10 @@ class ChoiceScorer:
     """Restricted-choice completion scoring over one loaded model.
 
     Dependencies: the ``model`` and ``tokenizer``, ``open_scope`` (opens a
-    steering scope for an expression) and ``exclusive`` (the exclusive-GPU
-    section every scoring forward holds).
+    steering scope for an expression), ``exclusive`` (the exclusive-GPU
+    section every scoring forward holds) and ``scene`` (a provider for the
+    validated turn grammar the context renders through, resolved lazily by
+    its owner).
     """
 
     def __init__(
@@ -145,11 +148,13 @@ class ChoiceScorer:
         tokenizer: Any,
         open_scope: Callable[["str | Steering"], AbstractContextManager[Any]],
         exclusive: ExclusiveGuard,
+        scene: "Callable[[], TurnGrammar | None]" = lambda: None,
     ) -> None:
         self._model = model
         self._tokenizer = tokenizer
         self._open_scope = open_scope
         self._exclusive = exclusive
+        self._scene = scene
 
     @contextlib.contextmanager
     def _scope(self, steering: "str | Steering | None") -> Iterator[None]:
@@ -193,7 +198,7 @@ class ChoiceScorer:
             return _score_choice_set(
                 self._model, self._tokenizer, messages, choices, labels,
                 assistant_prefix=assistant_prefix, system_prompt=system_prompt,
-                steering=steering,
+                steering=steering, scene=self._scene(),
             )
 
     def score_template(
@@ -214,12 +219,13 @@ class ChoiceScorer:
             if not spec["choices"]:
                 raise GenerationRequestError("score_choices: empty choice set")
         with self._scope(steering):
+            scene = self._scene()
             return [
                 _score_choice_set(
                     self._model, self._tokenizer,
                     spec["messages"], spec["choices"], spec["labels"],
                     assistant_prefix=spec["assistant_prefix"],
-                    system_prompt=system_prompt, steering=steering,
+                    system_prompt=system_prompt, steering=steering, scene=scene,
                 )
                 for spec in specs
             ]
@@ -232,16 +238,20 @@ def choice_sequences(
     *,
     assistant_prefix: str,
     system_prompt: str | None,
+    scene: "TurnGrammar | None" = None,
 ) -> tuple[list[list[int]], list[int]]:
     """Each candidate's scored sequence and the start of its completion span.
 
-    The context renders with a generation prompt, then ``assistant_prefix +
-    choice`` is tokenized after it.  A cut of ``len(full)`` marks a degenerate
-    candidate (no distinct token); position 0 has no predictor, so a span
-    never starts there.  Needs a tokenizer, never a model.
+    The context renders with a generation prompt, thinking off (through
+    drowse-core's stitcher under ``scene``, the model's validated grammar),
+    then ``assistant_prefix + choice`` is tokenized after it.  A cut of
+    ``len(full)`` marks a degenerate candidate (no distinct token); position
+    0 has no predictor, so a span never starts there.  Needs a tokenizer,
+    never a model.
     """
     render = build_chat_input(
         tokenizer, messages, system_prompt=system_prompt, add_generation_prompt=True,
+        scene=scene,
     )
     render_ids = [int(t) for t in render[0].tolist()]
     prefix_ids = render_ids + _tok_ids(tokenizer, assistant_prefix)
@@ -264,12 +274,13 @@ def _score_choice_set(
     assistant_prefix: str,
     system_prompt: str | None,
     steering: "str | Steering | None",
+    scene: "TurnGrammar | None" = None,
 ) -> ChoiceScores:
     """The forward + gather for one context; the caller holds the model."""
     device = next(model.parameters()).device
     seqs, cuts = choice_sequences(
         tokenizer, messages, choices,
-        assistant_prefix=assistant_prefix, system_prompt=system_prompt,
+        assistant_prefix=assistant_prefix, system_prompt=system_prompt, scene=scene,
     )
 
     pad_id = _pad_id(tokenizer)

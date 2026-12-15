@@ -28,10 +28,11 @@ from the tokenizer, and the round-trip check.
 ``validate_turn_grammar`` is the load-bearing check: stitch canonical
 conversations (alternating, closed on either seat, with system turns leading
 and mid-conversation) and byte-compare against the template's own render.  A
-family that passes gets scene mode, and because extraction renders exactly
-such conversations, routing extraction through the stitcher is bit-identical
-to ``apply_chat_template`` (the baseline-match contract holds with no
-manifold re-fit).  A family that fails keeps the chat-template and
+family that passes gets scene mode, and because extraction, capture and
+scoring render exactly such conversations, routing them through the stitcher
+is bit-identical to ``apply_chat_template`` (the baseline-match contract
+holds with no manifold re-fit).  :func:`chat_grammar` runs both once per
+tokenizer and model type.  A family that fails keeps the chat-template and
 per-turn splice renders (``build_chat_input``) with a one-time warning;
 ``render_markers`` serves only template-less base models.
 
@@ -45,6 +46,9 @@ keep it everywhere.
 """
 from __future__ import annotations
 
+import logging
+import threading
+import weakref
 from typing import Any, Literal
 
 from drowse._core import (
@@ -69,6 +73,7 @@ __all__ = [
     "SeatWrapper",
     "SystemShape",
     "TurnGrammar",
+    "chat_grammar",
     "extract_turn_grammar",
     "render_markers",
     "validate_turn_grammar",
@@ -76,6 +81,7 @@ __all__ = [
 
 Seat = Literal["user", "assistant"]
 
+_log = logging.getLogger(__name__)
 
 # Sentinel contents for the autopsy probes.  Single alphanumeric "words" so
 # any reasonable template passes them through verbatim (no whitespace for a
@@ -780,3 +786,63 @@ def validate_turn_grammar(
                 f"{expected[-60:]!r} vs stitched {got[-60:]!r}"
             )
 
+
+# One autopsy per tokenizer, model type and template inputs: the session's
+# renderer, fit capture and choice scoring all ask for the same grammar, and a
+# tokenizer's entries die with it.
+_GRAMMARS: weakref.WeakKeyDictionary[Any, dict[tuple[Any, ...], TurnGrammar | None]] = (
+    weakref.WeakKeyDictionary()
+)
+_GRAMMARS_LOCK = threading.Lock()
+
+
+def _grammar_key(tokenizer: Any, model_type: str, template: Any) -> tuple[Any, ...]:
+    if isinstance(template, dict):
+        template = tuple(sorted(template.items()))
+    return (
+        model_type,
+        template,
+        tuple(
+            (name, tuple(value) if isinstance(value, list) else value)
+            for name, value in sorted(getattr(tokenizer, "special_tokens_map", {}).items())
+        ),
+        len(getattr(tokenizer, "added_tokens_encoder", {})),
+    )
+
+
+def chat_grammar(tokenizer: Any, model_type: str | None) -> TurnGrammar | None:
+    """The validated turn grammar of ``tokenizer``'s chat template, or ``None``.
+
+    Runs :func:`extract_turn_grammar` (with Qwen's think pair when the
+    template mentions ``<think>``) and :func:`validate_turn_grammar` once per
+    tokenizer, model type and template inputs.  ``None`` means scene mode is
+    unavailable (no chat template, no ``model_type``, a label-free family, a
+    template shape that defeated the autopsy); the warning naming the reason
+    is logged once, and rendering falls back to the chat template.
+    """
+    template = getattr(tokenizer, "chat_template", None)
+    if not template or not model_type:
+        return None
+    key = _grammar_key(tokenizer, model_type, template)
+    cache: dict[tuple[Any, ...], TurnGrammar | None] = {}
+    try:
+        with _GRAMMARS_LOCK:
+            cache = _GRAMMARS.setdefault(tokenizer, cache)
+            if key in cache:
+                return cache[key]
+    except TypeError:
+        pass  # a tokenizer stand-in that cannot be weakly keyed: no cache
+    think = ("<think>", "</think>") if "<think>" in template else None
+    grammar: TurnGrammar | None = None
+    try:
+        grammar = extract_turn_grammar(tokenizer, model_type, think_delimiters=think)
+        validate_turn_grammar(grammar, tokenizer)
+    except SceneGrammarError as e:
+        grammar = None
+        _log.warning(
+            "scene mode unavailable for this model (%s); "
+            "rendering falls back to the chat template", e,
+        )
+    with _GRAMMARS_LOCK:
+        cache[key] = grammar
+    return grammar

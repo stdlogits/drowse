@@ -335,8 +335,13 @@ per-seat `SeatWrapper`s (open around the label site, close), the system shape (a
 real turn, a gemma-style fold into the first turn, or unsupported as on gemma-2),
 `gen_extra` (bytes the generation prompt adds after the assistant open, probed
 with `enable_thinking=False` where available, plus its `True` variant), trim
-flags, `last_assistant_special` (qwen3's empty-think insert into a closing
-assistant turn), and the think pair with its history policy.
+flags, the shape of a system turn mid-conversation (`mid_system`, probed at an
+odd index so Gemma's alternation check takes it; none on Qwen 3.5, whose template
+refuses one), `last_assistant_special` with the rewrite as data
+(`closed_assistant_extra`, Qwen's `<think>\n\n</think>\n\n`, after the open of
+the final assistant turn or, on Qwen 3.5, every assistant turn after the last user
+turn; `_recover_rewrite` proves that model against probe renders), and the think
+pair with its history policy.
 
 The grammar type and the stitcher are drowse-core's
 (`crates/drowse-core/src/prompt/`, `drowse._core`), shared with drowse.ai:
@@ -350,14 +355,17 @@ segment by segment. `render_markers` is the template-less `Label: text` render.
 Python keeps what needs the live template: the autopsy, the specials, and
 validation. drowse-core also builds in the grammars of the families drowse.ai
 runs (`TurnGrammar.builtin`); `tests/generation/test_prompt_goldens.py` checks
-the autopsy derives each of them. `validate_turn_grammar` stitches canonical alternating conversations
-(plain, generation prompt, padded content, closed on assistant, system, thinking
-prompt, as applicable) and byte-compares each with `apply_chat_template`, so a
-passing family's alternating renders are bit-identical through the stitcher. That
-is why generation can render through it while fit capture uses the template or
-`apply_with_role` and extract baseline still equals steer baseline, and why a
-template revision drops the family to the template paths rather than corrupting
-renders.
+the autopsy derives each of them. `validate_turn_grammar` stitches canonical
+conversations (plain, generation prompt, padded content, closed on assistant with
+and without history, system, mid-conversation system, thinking prompt, as
+applicable) and byte-compares each with `apply_chat_template`, so a passing
+family's renders are bit-identical through the stitcher. That is why generation,
+fit capture (`fit/capture.py::_render_capture_text`) and choice scoring
+(`generation/scoring.py::choice_sequences`) all render through it and extract
+baseline still equals steer baseline, and why a template revision drops the
+family to the template paths rather than corrupting renders. `chat_grammar`
+runs autopsy and validation once per tokenizer and model type; the session's
+renderer, capture and scoring share it.
 
 `SceneGrammarError` (autopsy failure) loses scene mode: a label-free or
 unregistered family, a raising probe render, a transformed or repeated sentinel,
@@ -366,20 +374,25 @@ render, misplaced system content, an asymmetric or non-plain trim (GLM-4.7-Flash
 fails). Narrower defeats drop one feature (system support, `gen_extra_thinking`,
 committed thinking).
 
-Thinking takes a literal `(open, close)` pair: `PromptRenderer.scene_grammar`
+Thinking takes a literal `(open, close)` pair: `chat_grammar`
 passes `("<think>", "</think>")` when the template mentions `<think>`, else `None`
 (channel formats like gpt-oss have none). If the template strips history thinking,
 a turn's thinking renders only while it is the last before the generation header.
 Thinking without a pair raises `SceneThinkingUnsupportedError` at commit time
 (`loom/ops.py::check_thinking_commit`).
 
-Routing (`build_chat_input`): with a template and a validated grammar the stitcher
-serves an optional leading system turn plus user/assistant turns. A
-mid-conversation system turn, no grammar, or an assistant-seat shape the grammar
-declines goes to `apply_chat_template` or `apply_with_per_turn_roles`; a
-non-assistant `gen_seat` has no fallback and raises `SceneRenderError`. A
-template-less tokenizer uses `render_markers` (`Label: text` blocks). The
-session resolves the grammar lazily once (`DrowseSession.scene_grammar`). Errors:
+Routing (`build_chat_input`, `decode.render_scene`): with a template and a
+validated grammar the stitcher serves every shape it has a part for: a leading
+system turn, user/assistant turns, later system turns, closed renders on either
+seat. A shape the grammar has no part for (a `tool` seat, a system prompt on
+Gemma 2, a later system turn on Qwen 3.5, a rewrite or thinking appendix a
+partial grammar could not recover; the stitcher's `SceneRenderError`s) goes to
+`apply_chat_template` or `apply_with_per_turn_roles` when the generation opens
+the assistant seat, so the template renders or refuses it as before; a
+non-assistant `gen_seat` has no fallback and raises. Without a grammar the
+template paths serve everything. A template-less tokenizer uses `render_markers`
+(`Label: text` blocks). The session resolves the grammar lazily once
+(`DrowseSession.scene_grammar`). Errors:
 `SceneRenderError` (400), `SceneGrammarError` (422), `SceneThinkingUnsupportedError`
 (400); drowse-core raises the first and third.
 

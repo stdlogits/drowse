@@ -21,7 +21,9 @@ import torch
 
 from drowse import _core
 from drowse.geometry.coreconv import np32
-from drowse.model.chat import takes_enable_thinking
+from drowse.generation.decode import render_scene
+from drowse.model.chat import resolve_model_type, takes_enable_thinking
+from drowse.model.scene import chat_grammar
 from drowse.model.tokens import last_content_index, special_token_ids
 
 
@@ -432,27 +434,40 @@ def _render_capture_text(
     The system turn is the shared :data:`_LENGTH_DIRECTIVE` (the framing the
     corpus was generated under, common-mode against neutral).  ``prompt`` is a
     single user turn or a multi-turn history (templated capture); ``role``
-    substitutes the assistant label for a persona-baselined fit.
+    labels every assistant turn for a persona-baselined fit.  A chat model
+    whose template has a validated grammar (``model_type`` names the family)
+    renders through drowse-core's stitcher, a closed render with thinking
+    off; any other chat model through its chat template.
     """
     history: list[dict[str, str]] = (
         [{"role": "user", "content": prompt}] if isinstance(prompt, str)
         else [dict(t) for t in prompt]
     )
     if getattr(tokenizer, "chat_template", None) is not None:
-        kwargs: dict[str, Any] = {}
-        if takes_enable_thinking(tokenizer):
-            kwargs["enable_thinking"] = False
-        messages = [{"role": "system", "content": _LENGTH_DIRECTIVE}, *history]
-        messages.append({"role": "assistant", "content": response})
-        if role is None:
-            return tokenizer.apply_chat_template(
-                messages, tokenize=False, add_generation_prompt=False, **kwargs,
-            )
-        if model_type is None:
+        if role is not None and model_type is None:
             raise ValueError(
                 "capture rendering: role= requires model_type= "
                 "so the family's role-header registry entry can be looked up"
             )
+        messages = [{"role": "system", "content": _LENGTH_DIRECTIVE}, *history]
+        messages.append({"role": "assistant", "content": response})
+        grammar = chat_grammar(tokenizer, model_type)
+        if grammar is not None:
+            labelled = [
+                {**m, "label": role} if m["role"] == "assistant" else m
+                for m in messages
+            ]
+            prompt_render = render_scene(grammar, labelled, add_generation_prompt=False)
+            if prompt_render is not None:
+                return prompt_render.text
+        kwargs: dict[str, Any] = {}
+        if takes_enable_thinking(tokenizer):
+            kwargs["enable_thinking"] = False
+        if role is None:
+            return tokenizer.apply_chat_template(
+                messages, tokenize=False, add_generation_prompt=False, **kwargs,
+            )
+        assert model_type is not None
         from drowse.model.role_templates import apply_with_role
 
         return apply_with_role(
@@ -576,13 +591,16 @@ def compute_neutral_activations(
     pairs = _neutral_pairs()
     prompts = [prompt for prompt, _ in pairs]
     responses = [response for _, response in pairs]
+    model_type = resolve_model_type(model)
     if rendered is not None and len(rendered) != len(pairs):
         raise ValueError(
             "prepared neutral rows must align with the neutral corpus "
             f"({len(rendered)} != {len(pairs)})"
         )
     if observer is not None and rendered is None:
-        rendered = _prepare_capture_batch(tokenizer, prompts, responses)
+        rendered = _prepare_capture_batch(
+            tokenizer, prompts, responses, model_type=model_type,
+        )
     n = len(pairs)
 
     active_batch = _CAPTURE_BATCH_MAX
@@ -607,6 +625,7 @@ def compute_neutral_activations(
                     model, tokenizer,
                     prompts[start:end], responses[start:end],
                     layers, device,
+                    model_type=model_type,
                     rendered=None if rendered is None else rendered[start:end],
                     capture_context=capture_context,
                 )
