@@ -41,6 +41,9 @@ export interface HostedSessionSettings {
 
 export interface HostedSessionBinding {
   modelVariantId: string;
+  /** The variant's `modelIdentitySha256` (contracts.ts), so a session outlives engine releases.
+   *  The persisted name predates the model/engine split; a rename would turn sessions kept as
+   *  incompatible into corrupt ones and delete them. */
   runtimeIdentitySha256: string;
   contextTokens: number;
   ownerEpoch: string;

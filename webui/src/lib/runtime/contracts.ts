@@ -182,31 +182,64 @@ export interface RuntimeCapabilities {
 
 export type ModelTier = "fastest" | "balanced" | "quality";
 export type ModelPreference = "speed" | "balanced" | "quality";
-/** Hook ABI v5's two capacity profiles: units sites on the dense gated architectures, residual
- *  elsewhere. */
-export type StructuredHookProfileId = "standard-v4" | "standard-v4-residual";
+/** The engine a hosted model runs on. */
+export type RuntimeEngine = "melatonin";
+/** melatonin's hook-program wire as drowse-core emits it (`HOOK_WIRE_FORMAT` 1). */
+export type HookWireFormat = "melatonin-hook-program-v1";
+/** How a variant's weights are stored: f16 safetensors, or MLC's published q4f32_1 shards, which
+ *  melatonin reads as they are (drowse-core DESIGN.md §8, decision 7). */
+export type WeightFormat = "safetensors-f16" | "mlc-q4f32_1";
 
-export interface RuntimeIdentity {
+/** The build a variant runs on. A melatonin or drowse-core release changes it, and with it
+ *  `runtimeIdentitySha256`, but not the model identity, so packs, context bindings, fitted
+ *  artifacts and saved sessions outlive engine releases. */
+export interface EngineIdentity {
+  engine: RuntimeEngine;
+  melatoninVersion: string;
+  melatoninWasmSha256: string;
+  drowseCoreVersion: string;
+  drowseCoreWasmSha256: string;
+}
+
+/** What a variant is apart from the engine build: the bytes it loads and the wire its hook sites
+ *  are read through. Packs, context profiles, fitted artifacts and saved sessions bind to its
+ *  digest, `modelIdentitySha256`: a pack is bound to the weights, tokenizer and wire format its
+ *  statistics were read through, not to an engine build. */
+export interface ModelIdentity {
   sourceModel: string;
   sourceRevision: string;
-  convertedManifestSha256: string;
-  quantization: string;
+  weightFormat: WeightFormat;
+  /** The canonical digest of the `{path, sha256}` list, sorted by path, of the variant's
+   *  `configuration`, `weight_manifest` and `weight` files. */
+  weightsSha256: string;
   tokenizerSha256: string;
-  chatTemplateSha256: string;
-  modelLibrarySha256: string;
-  runtimeAbi: string;
-  hookAbi: string;
+  tokenizerConfigSha256: string;
+  /** The `chat_template` file's sha256; null when the variant has none (a base model, or a
+   *  template kept inside `tokenizer_config.json`, which `tokenizerConfigSha256` covers). */
+  chatTemplateSha256: string | null;
+  wireFormat: HookWireFormat;
   hiddenSize: number;
   layerMap: number[];
 }
 
+/** A variant on its engine. `runtimeIdentitySha256` is the digest of the whole, for what an engine
+ *  build can change (device load records); `modelIdentitySha256` the digest of `model`. */
+export interface RuntimeIdentity {
+  model: ModelIdentity;
+  engine: EngineIdentity;
+}
+
+/** What each catalog file is to the runtime. A model variant ships `configuration`,
+ *  `weight_manifest`, `weight` and the tokenizer side as `MODEL_FILE_LAYOUT` (modelFiles.ts) gives
+ *  them for its weight format; `core_pack` and `instrument` files belong to packs. */
 export type CatalogFileRole =
+  | "configuration"
+  | "weight_manifest"
   | "weight"
   | "tokenizer"
-  | "configuration"
-  | "converted_manifest"
+  | "tokenizer_config"
   | "chat_template"
-  | "model_library"
+  | "generation_config"
   | "core_pack"
   | "instrument";
 
@@ -221,6 +254,8 @@ export interface CatalogFile {
 
 export interface ModelContextProfile {
   contextTokens: number;
+  /** The variant's `modelIdentitySha256` bound to `contextTokens`; a pack lists the bindings it
+   *  holds for in `compatibleContextBindingSha256`. */
   bindingSha256: string;
   minimumCalibrationScore: number | null;
   minimumDeviceMemoryGiB: number | null;
@@ -251,7 +286,8 @@ export interface CatalogInstrumentPack {
   sourceRevision: string;
   bytes: number;
   required: boolean;
-  runtimeIdentitySha256: string;
+  /** The variant's `modelIdentitySha256`: an engine release leaves a pack valid. */
+  modelIdentitySha256: string;
   compatibleContextBindingSha256: string[];
   files: CatalogFile[];
 }
@@ -259,14 +295,17 @@ export interface CatalogInstrumentPack {
 export interface ModelVariant {
   id: string;
   tier: ModelTier;
-  structuredHookProfile: StructuredHookProfileId;
   thinkingProfile: ModelThinkingProfile | null;
   contextProfiles: ModelContextProfile[];
   downloadBytes: number;
   requiredCorePackBytes: number;
   requirements: ModelVariantRequirements;
+  /** `runtimeIdentity.engine` equals the catalog's `engine`. */
   runtimeIdentity: RuntimeIdentity;
   runtimeIdentitySha256: string;
+  /** The digest packs, context profiles (`bindingSha256` binds it to a context size), fitted
+   *  artifacts and saved sessions bind to. */
+  modelIdentitySha256: string;
   files: CatalogFile[];
   packs: CatalogInstrumentPack[];
 }
@@ -287,7 +326,8 @@ export interface CatalogDocument {
   sequence: number;
   issuedAt: string;
   expiresAt: string;
-  runtimeAbi: string;
+  /** The one engine build every variant in this catalog runs on. */
+  engine: EngineIdentity;
   models: CatalogModel[];
 }
 
@@ -314,6 +354,7 @@ export interface CatalogWorkerRequest {
 
 export interface DeviceLoadRecord {
   modelVariantId: string;
+  /** The whole runtime identity: an engine release can change how a device loads a model. */
   runtimeIdentitySha256: string;
   deviceSignature: string;
   contextTokens: number;
