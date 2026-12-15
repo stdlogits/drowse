@@ -168,6 +168,12 @@ class SaeBackendImportError(ImportError, DrowseError):
         return (400, str(self) or self.__class__.__name__)
 
 
+class MelatoninImportError(ImportError, DrowseError):
+    """Raised when the melatonin host loop
+    (:mod:`drowse.generation.melatonin`) runs without melatonin-py
+    installed."""
+
+
 class SaeReleaseNotFoundError(RequestError):
     """Raised when a requested SAELens release does not exist."""
 
