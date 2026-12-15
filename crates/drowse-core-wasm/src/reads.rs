@@ -14,15 +14,18 @@ use std::sync::Arc;
 use drowse_core::fit::manifold::Manifold;
 use drowse_core::fit::whitener::Whitener;
 use drowse_core::naming::UnitKind;
-use drowse_core::reads::geometry::{DEFAULT_NEAREST_TOP_N, GeometryProbe, ReadRequest};
+use drowse_core::reads::geometry::{
+    DEFAULT_NEAREST_TOP_N, GeometryProbe, LayerTerms, ReadRequest, Reading,
+};
 use drowse_core::reads::{Channel, GateRef, MixerNorm, ReadFamily, UnitGate, lens, scales};
-use js_sys::{Array, Float32Array};
+use js_sys::{Array, Float32Array, Object};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
 use crate::fit::{JsManifold, JsWhitener};
 use crate::values::{
-    f64_array, indices, is_absent, layer_object, layer_vectors, rows_or_vector, vector,
+    f64_array, indices, is_absent, known_keys, layer_object, layer_vectors, optional_field, put,
+    rows_or_vector, vector,
 };
 use crate::{JsResult, core, to_js, type_error};
 
@@ -30,6 +33,24 @@ use crate::{JsResult, core, to_js, type_error};
 const TYPES: &'static str = r#"
 /** A verbatim gate key, parsed: the attached probe name and the channel it reads. */
 export interface GateRef { probe: string; channel: Channel }
+/** What `GeometryProbe.read` computes beyond the fraction: the curved foot solve (coordinates,
+ *  membership), the per-candidate distances (nearest, assignment), the per-layer terms and, with
+ *  `nLayers`, the depth statistics; `subspace` adds each layer's whitened query. Every flag but
+ *  `subspace` defaults on. */
+export interface GeometryReadOptions {
+    foot?: boolean; distances?: boolean; traces?: boolean; subspace?: boolean; nLayers?: number | null;
+}
+/** A geometry probe's host reading of one state, with the Python binding's keys
+ *  (`GeometryProbe.read`): layer-keyed maps are objects keyed by layer, distances are in label
+ *  spacings in `nearest`, and `feet` carries a curved read's feet to warm-start the next one. */
+export interface GeometryReading {
+    empty: boolean; fraction: number; coords: number[] | null; residual: number; membership: number;
+    distances: number[] | null; probabilities: number[] | null;
+    nearest: [string, number][]; assignment: [string, number][];
+    fraction_per_layer: Record<number, number>; coords_per_layer: Record<number, number[]>;
+    residual_per_layer: Record<number, number>; subspace_coords_per_layer?: Record<number, number[]>;
+    depth_com: number[]; depth_spread: number[]; feet: number[][];
+}
 "#;
 
 // ------------------------------------------------------------- gate keys ---
@@ -54,7 +75,122 @@ pub fn validate_gate_channel(key: &str, family: &str) -> JsResult<()> {
 
 // --------------------------------------------------------- geometry probe ---
 
-/// A manifold attached as a whitened geometry probe, read on the host.
+/// `read`'s options as a [`ReadRequest`], with Python's keyword defaults
+/// (every flag but `subspace`); an unknown key is refused.
+fn read_request(options: Option<JsValue>) -> JsResult<ReadRequest> {
+    let mut request = ReadRequest::full(None);
+    let Some(options) = options.filter(|o| !is_absent(o)) else {
+        return Ok(request);
+    };
+    known_keys(
+        &options,
+        &["foot", "distances", "traces", "subspace", "nLayers"],
+        "options",
+    )?;
+    let flag = |key: &str, default: bool| -> JsResult<bool> {
+        match optional_field(&options, key)? {
+            None => Ok(default),
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| type_error(format!("options.{key} must be a boolean"))),
+        }
+    };
+    request.foot = flag("foot", true)?;
+    request.distances = flag("distances", true)?;
+    request.traces = flag("traces", true)?;
+    request.subspace = flag("subspace", false)?;
+    if let Some(value) = optional_field(&options, "nLayers")? {
+        request.n_layers = Some(
+            value
+                .as_f64()
+                .filter(|x| x.fract() == 0.0 && *x >= 1.0 && *x <= f64::from(u32::MAX))
+                .ok_or_else(|| type_error("options.nLayers must be a positive integer"))?
+                as usize,
+        );
+    }
+    Ok(request)
+}
+
+/// A reading as the Python binding's `read` returns it (`reading_out`), key
+/// for key: vectors as arrays of numbers, per-layer maps as objects keyed by
+/// layer, ranked candidates as `[label, value]` pairs.
+fn reading_out(probe: &GeometryProbe, reading: &Reading, subspace: bool) -> JsValue {
+    let numbers = |values: &[f64]| -> JsValue {
+        values
+            .iter()
+            .map(|v| JsValue::from_f64(*v))
+            .collect::<Array>()
+            .into()
+    };
+    let optional =
+        |values: &Option<Vec<f64>>| -> JsValue { values.as_deref().map_or(JsValue::NULL, numbers) };
+    let ranked = |pairs: Vec<(usize, f64)>| -> JsValue {
+        pairs
+            .into_iter()
+            .map(|(c, v)| -> JsValue {
+                Array::of2(
+                    &JsValue::from_str(&probe.candidate_labels[c]),
+                    &JsValue::from_f64(v),
+                )
+                .into()
+            })
+            .collect::<Array>()
+            .into()
+    };
+    let per_layer = |value: &dyn Fn(&LayerTerms) -> JsValue| -> JsValue {
+        let object = Object::new();
+        for terms in &reading.layers {
+            put(&object, &terms.layer.to_string(), &value(terms));
+        }
+        object.into()
+    };
+    let out = Object::new();
+    put(&out, "empty", &JsValue::from_bool(reading.is_empty()));
+    put(&out, "fraction", &JsValue::from_f64(reading.fraction));
+    put(&out, "coords", &optional(&reading.coords));
+    put(&out, "residual", &JsValue::from_f64(reading.residual));
+    put(&out, "membership", &JsValue::from_f64(reading.membership));
+    put(&out, "distances", &optional(&reading.distances));
+    put(&out, "probabilities", &optional(&reading.probabilities));
+    put(&out, "nearest", &ranked(reading.nearest(probe)));
+    put(&out, "assignment", &ranked(reading.assignment(probe)));
+    put(
+        &out,
+        "fraction_per_layer",
+        &per_layer(&|t| JsValue::from_f64(t.fraction)),
+    );
+    put(
+        &out,
+        "coords_per_layer",
+        &per_layer(&|t| numbers(&t.coords)),
+    );
+    put(
+        &out,
+        "residual_per_layer",
+        &per_layer(&|t| JsValue::from_f64(t.residual)),
+    );
+    if subspace {
+        put(
+            &out,
+            "subspace_coords_per_layer",
+            &per_layer(&|t| numbers(&t.query)),
+        );
+    }
+    put(&out, "depth_com", &numbers(&reading.depth_com));
+    put(&out, "depth_spread", &numbers(&reading.depth_spread));
+    put(
+        &out,
+        "feet",
+        &reading
+            .feet
+            .iter()
+            .map(|f| numbers(f))
+            .collect::<Array>()
+            .into(),
+    );
+    out.into()
+}
+
 #[wasm_bindgen(js_name = GeometryProbe)]
 pub struct JsGeometryProbe {
     inner: GeometryProbe,
@@ -180,6 +316,43 @@ impl JsGeometryProbe {
                     .read(&self.manifold, &self.whitener, &hidden, request, None),
             )?;
         Ok(reading.value(&self.inner, &gate.channel))
+    }
+
+    /// The probe's host reading of one state (`hidden`: `{layer: D values}`;
+    /// the read sees the probe layers among them), as the Python binding's
+    /// `read` returns it. `warm` carries a curved probe's feet from the
+    /// previous sequential read (its `feet`, aligned with the layers this
+    /// read sees); without it the foot solve starts cold.
+    #[wasm_bindgen(unchecked_return_type = "GeometryReading")]
+    pub fn read(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "LayerVectors")] hidden: JsValue,
+        #[wasm_bindgen(unchecked_optional_param_type = "GeometryReadOptions | null")]
+        options: Option<JsValue>,
+        #[wasm_bindgen(unchecked_optional_param_type = "ArrayLike<number>[] | null")] warm: Option<
+            JsValue,
+        >,
+    ) -> JsResult<JsValue> {
+        let hidden = layer_vectors(&hidden, "hidden")?;
+        let request = read_request(options)?;
+        let warm = match warm.filter(|w| !is_absent(w)) {
+            None => None,
+            Some(w) if Array::is_array(&w) => Some(
+                Array::from(&w)
+                    .iter()
+                    .map(|foot| vector(&foot, "warm"))
+                    .collect::<JsResult<Vec<_>>>()?,
+            ),
+            Some(_) => return Err(type_error("warm must be an array of feet")),
+        };
+        let reading = core(self.inner.read(
+            &self.manifold,
+            &self.whitener,
+            &hidden,
+            request,
+            warm.as_deref(),
+        ))?;
+        Ok(reading_out(&self.inner, &reading, request.subspace))
     }
 }
 

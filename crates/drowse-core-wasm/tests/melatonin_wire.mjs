@@ -5,7 +5,8 @@
 // keeps them current). This side rebuilds every case through the wasm surface
 // from the same inputs and asserts the same wire JSON bytes, buffers, curved
 // kernels, frames and active masks over the trigger grid, geometry-probe and
-// unit-gate scores, compose-function answers and refusals, so the two bindings
+// unit-gate scores, geometry-probe host readings, compose-function answers and
+// refusals, so the two bindings
 // are pinned to each other byte for byte.
 
 import { test } from "node:test";
@@ -185,6 +186,31 @@ function probeOut(probe) {
   return probe.hidden.map((hidden) => probe.keys.map((key) => numberOut(attached.gateValue(hidden, key))));
 }
 
+// A read in the fixture's encoding (`"nan"` for NaN; every container plain).
+const readingOut = (value) =>
+  value === null || value === undefined
+    ? null
+    : typeof value === "number"
+      ? numberOut(value)
+      : Array.isArray(value)
+        ? value.map(readingOut)
+        : typeof value === "object"
+          ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, readingOut(item)]))
+          : value;
+
+function probeReadOut(probe) {
+  const attached = new core.GeometryProbe(probe.manifold, MANIFOLDS[probe.manifold], WHITENER, probe.top_n);
+  const nLayers = INPUTS.model.n_layers;
+  let feet = null;
+  return probe.hidden.map((hidden) => {
+    const whole = attached.read(hidden, { nLayers, subspace: true });
+    const warm = feet === null ? null : attached.read(hidden, { nLayers }, feet);
+    const bare = attached.read(hidden, { foot: false, distances: false, traces: false });
+    feet = whole.feet;
+    return { whole: readingOut(whole), warm: readingOut(warm), bare: readingOut(bare) };
+  });
+}
+
 function unitGateOut(gate) {
   const unit = new core.UnitGate(gate.kind, gate.scale.map(num), gate.gram ?? null, gate.norm ?? null);
   return numberOut(unit.value(gate.act, gate.proj ?? null));
@@ -230,6 +256,16 @@ for (const spec of INPUTS.cases) {
 test("geometry probes and unit gates score as the Python binding does", () => {
   assert.deepEqual(INPUTS.probes.map(probeOut), EXPECTED.probes);
   assert.deepEqual(INPUTS.unit_gates.map(unitGateOut), EXPECTED.unit_gates);
+});
+
+test("geometry probes read whole, warm-started and bare as the Python binding does", () => {
+  assert.deepEqual(INPUTS.probes.map(probeReadOut), EXPECTED.probe_reads);
+});
+
+test("a geometry read refuses options it does not know", () => {
+  const attached = new core.GeometryProbe("fan", MANIFOLDS.fan, WHITENER, 3);
+  assert.throws(() => attached.read(INPUTS.probes[2].hidden[0], { nlayers: 4 }), { name: "TypeError", message: /unknown key "nlayers"/ });
+  assert.throws(() => attached.read(INPUTS.probes[2].hidden[0], { foot: 1 }), /options.foot must be a boolean/);
 });
 
 test("the compose functions answer as the Python binding does", () => {

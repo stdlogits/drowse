@@ -68,6 +68,7 @@ export const geometryprobe_listed: (a: number) => number;
 export const geometryprobe_logvolBias: (a: number) => [number, number];
 export const geometryprobe_name: (a: number) => [number, number];
 export const geometryprobe_new: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+export const geometryprobe_read: (a: number, b: any, c: number, d: number) => [number, number, number];
 export const geometryprobe_tau: (a: number) => [number, number];
 export const geometryprobe_topN: (a: number) => number;
 export const groupRowMeans: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];

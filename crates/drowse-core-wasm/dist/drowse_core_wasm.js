@@ -357,9 +357,6 @@ export class FitInputs {
 }
 if (Symbol.dispose) FitInputs.prototype[Symbol.dispose] = FitInputs.prototype.free;
 
-/**
- * A manifold attached as a whitened geometry probe, read on the host.
- */
 export class GeometryProbe {
     __destroy_into_raw() {
         const ptr = this.__wbg_ptr;
@@ -504,6 +501,24 @@ export class GeometryProbe {
         this.__wbg_ptr = ret[0];
         GeometryProbeFinalization.register(this, this.__wbg_ptr, this);
         return this;
+    }
+    /**
+     * The probe's host reading of one state (`hidden`: `{layer: D values}`;
+     * the read sees the probe layers among them), as the Python binding's
+     * `read` returns it. `warm` carries a curved probe's feet from the
+     * previous sequential read (its `feet`, aligned with the layers this
+     * read sees); without it the foot solve starts cold.
+     * @param {LayerVectors} hidden
+     * @param {GeometryReadOptions | null} [options]
+     * @param {ArrayLike<number>[] | null} [warm]
+     * @returns {GeometryReading}
+     */
+    read(hidden, options, warm) {
+        const ret = wasm.geometryprobe_read(this.__wbg_ptr, hidden, isLikeNone(options) ? 0 : addToExternrefTable0(options), isLikeNone(warm) ? 0 : addToExternrefTable0(warm));
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
     }
     /**
      * Each candidate's soft-assignment bandwidth `τ`, if any.
@@ -2883,6 +2898,10 @@ function __wbg_get_imports() {
             const ret = arg0.next();
             return ret;
         }, arguments); },
+        __wbg_of_e7ea0fcd535c1444: function(arg0, arg1) {
+            const ret = Array.of(arg0, arg1);
+            return ret;
+        },
         __wbg_prototypesetcall_13162965d1fe7aa3: function(arg0, arg1, arg2) {
             Uint8Array.prototype.set.call(getArrayU8FromWasm0(arg0, arg1), arg2);
         },

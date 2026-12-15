@@ -52,6 +52,8 @@ def test_reads_score_as_pinned(built: tuple[Any, dict[str, Any]]) -> None:
     assert _plain(probes) == EXPECTED["probes"]
     gates = [wire_identity.unit_gate_output(g) for g in INPUTS["unit_gates"]]
     assert _plain(gates) == EXPECTED["unit_gates"]
+    reads = [wire_identity.probe_read_outputs(p, *built) for p in INPUTS["probes"]]
+    assert _plain(reads) == EXPECTED["probe_reads"]
 
 
 def test_the_compose_functions_answer_as_pinned(built: tuple[Any, dict[str, Any]]) -> None:

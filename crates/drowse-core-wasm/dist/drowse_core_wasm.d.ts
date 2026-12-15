@@ -66,6 +66,24 @@ export type LayerRows = LayerMap<ArrayLike<number> | Rows>;
 
 /** A verbatim gate key, parsed: the attached probe name and the channel it reads. */
 export interface GateRef { probe: string; channel: Channel }
+/** What `GeometryProbe.read` computes beyond the fraction: the curved foot solve (coordinates,
+ *  membership), the per-candidate distances (nearest, assignment), the per-layer terms and, with
+ *  `nLayers`, the depth statistics; `subspace` adds each layer's whitened query. Every flag but
+ *  `subspace` defaults on. */
+export interface GeometryReadOptions {
+    foot?: boolean; distances?: boolean; traces?: boolean; subspace?: boolean; nLayers?: number | null;
+}
+/** A geometry probe's host reading of one state, with the Python binding's keys
+ *  (`GeometryProbe.read`): layer-keyed maps are objects keyed by layer, distances are in label
+ *  spacings in `nearest`, and `feet` carries a curved read's feet to warm-start the next one. */
+export interface GeometryReading {
+    empty: boolean; fraction: number; coords: number[] | null; residual: number; membership: number;
+    distances: number[] | null; probabilities: number[] | null;
+    nearest: [string, number][]; assignment: [string, number][];
+    fraction_per_layer: Record<number, number>; coords_per_layer: Record<number, number[]>;
+    residual_per_layer: Record<number, number>; subspace_coords_per_layer?: Record<number, number[]>;
+    depth_com: number[]; depth_spread: number[]; feet: number[][];
+}
 
 
 
@@ -361,9 +379,6 @@ export class FitInputs {
     setStack(layer: number, centroids: Float32Array | number[], nodes: number): void;
 }
 
-/**
- * A manifold attached as a whitened geometry probe, read on the host.
- */
 export class GeometryProbe {
     free(): void;
     [Symbol.dispose](): void;
@@ -383,6 +398,14 @@ export class GeometryProbe {
      * nearest count (default 3; negative counts back from the candidates).
      */
     constructor(name: string, manifold: Manifold, whitener: Whitener, topN?: number | null);
+    /**
+     * The probe's host reading of one state (`hidden`: `{layer: D values}`;
+     * the read sees the probe layers among them), as the Python binding's
+     * `read` returns it. `warm` carries a curved probe's feet from the
+     * previous sequential read (its `feet`, aligned with the layers this
+     * read sees); without it the foot solve starts cold.
+     */
+    read(hidden: LayerVectors, options?: GeometryReadOptions | null, warm?: ArrayLike<number>[] | null): GeometryReading;
     readonly candidateLabels: string[];
     readonly hasSigma: boolean;
     readonly injectNeutral: boolean;
@@ -1073,6 +1096,7 @@ export interface InitOutput {
     readonly geometryprobe_logvolBias: (a: number) => [number, number];
     readonly geometryprobe_name: (a: number) => [number, number];
     readonly geometryprobe_new: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly geometryprobe_read: (a: number, b: any, c: number, d: number) => [number, number, number];
     readonly geometryprobe_tau: (a: number) => [number, number];
     readonly geometryprobe_topN: (a: number) => number;
     readonly groupRowMeans: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];

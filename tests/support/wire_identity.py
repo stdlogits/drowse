@@ -6,8 +6,9 @@ each program's terms, target sites and gate-score grid) with what the Python
 binding builds from them: the program's controls, gate keys and reads, the
 wire's JSON (by sha256) and buffers (by length and sha256 of their
 little-endian f32 bytes), the curved kernels, and the frame and active mask
-at every point of the grid. It also pins geometry-probe and unit-gate scores
-and the compose functions the term editor uses.
+at every point of the grid. It also pins geometry-probe and unit-gate scores,
+geometry-probe host readings (cold, warm-started and bare) and the compose
+functions the term editor uses.
 
 ``crates/drowse-core-wasm/tests/melatonin_wire.mjs`` rebuilds every case
 through the wasm binding and asserts the same outputs, byte for byte;
@@ -652,6 +653,38 @@ def probe_outputs(probe: dict[str, Any], whitener: _core.Whitener,
     ]
 
 
+def _reading_json(value: Any) -> Any:
+    """A read's dict in the fixture's encoding: lists, string layer keys, ``"nan"``."""
+    if isinstance(value, dict):
+        return {str(key): _reading_json(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, np.ndarray)):
+        return [_reading_json(item) for item in value]
+    if isinstance(value, float):
+        return _number_out(value)
+    return value
+
+
+def probe_read_outputs(probe: dict[str, Any], whitener: _core.Whitener,
+                       manifolds: dict[str, _core.Manifold]) -> list[dict[str, Any]]:
+    """Each hidden state's host reading, in order: whole (with the depth axis and the
+    per-layer whitened queries), warm-started from the previous state's feet, and bare
+    (no foot, distances or traces)."""
+    attached = _core.GeometryProbe(probe["manifold"], manifolds[probe["manifold"]], whitener,
+                                   probe["top_n"])
+    out = []
+    feet = None
+    for hidden in probe["hidden"]:
+        state = _int_keys(hidden, _arr)
+        whole = attached.read(state, n_layers=N_LAYERS, subspace=True)
+        warm = None if feet is None else attached.read(
+            state, n_layers=N_LAYERS, warm=[np.asarray(foot) for foot in feet])
+        bare = attached.read(state, foot=False, distances=False, traces=False)
+        feet = whole["feet"]
+        out.append({"whole": _reading_json(whole), "warm": _reading_json(warm),
+                    "bare": _reading_json(bare)})
+    return out
+
+
 def unit_gate_output(gate: dict[str, Any]) -> Any:
     unit = _core.UnitGate(
         gate["kind"], [_num(s) for s in gate["scale"]],
@@ -757,6 +790,7 @@ def outputs(inputs: dict[str, Any]) -> dict[str, Any]:
         "cases": {case["name"]: case_outputs(case, inputs, whitener, manifolds)
                   for case in inputs["cases"]},
         "probes": [probe_outputs(p, whitener, manifolds) for p in inputs["probes"]],
+        "probe_reads": [probe_read_outputs(p, whitener, manifolds) for p in inputs["probes"]],
         "unit_gates": [unit_gate_output(g) for g in inputs["unit_gates"]],
         "functions": function_outputs(inputs["functions"], inputs, whitener, manifolds),
         "errors": {spec["name"]: error_output(spec, inputs, whitener, manifolds)

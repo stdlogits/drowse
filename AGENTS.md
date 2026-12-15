@@ -74,13 +74,14 @@ arrays (`crates/drowse-core-wasm/src/lib.rs`, `fit.rs` and the `.d.ts`),
 and from stage 5b.0 the runtime drowse.ai drives melatonin with: the
 `Composer`, the `Program` (`frame`, `toMelatoninWire`, `packCurved`), the
 `MelatoninWire` (`json`, `buffers`, `mask`, `reads`, `state`), the
-`GeometryProbe` and `UnitGate` that score gates from a readback, and the
-compose functions (`compose.rs`, `melatonin.rs`, `reads.rs`; `values.rs`
+`GeometryProbe` and `UnitGate` that score gates from a readback (the probe
+also `read`s a state whole, as `_core.GeometryProbe.read` does, for the
+measurement envelopes), and the compose functions (`compose.rs`, `melatonin.rs`, `reads.rs`; `values.rs`
 says how vectors, matrices and per-layer maps cross). Whitener and manifold
 handles stay in wasm memory and can be passed any number of times.
 `tests/fixtures/melatonin_wire.json` pins the two bindings to each other:
 `crates/drowse-core-wasm/tests/melatonin_wire.mjs` asserts the wasm build
-emits the wire bytes, frames, masks, gate scores and refusals the Python
+emits the wire bytes, frames, masks, gate scores, probe readings and refusals the Python
 binding does, and `tests/steering/test_melatonin_wire_identity.py` that the
 Python binding still does (regenerate with `python -m
 tests.support.wire_identity` after a deliberate change). A fit's capture
