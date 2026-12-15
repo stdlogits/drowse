@@ -21,10 +21,10 @@ Internal order: `domains`, `rbf` → `subspace` → `invert`, `manifold`, `tube`
 | Module | Owns |
 |---|---|
 | `domains.py` | `ManifoldDomain` and its five domains; the `manifold.json` domain spec |
-| `rbf.py` | `RbfFitPlan`, `RbfFit`, `eval_rbf`/`_jacobian`/`_jet` (one layer or an `(L, X, m)` stack), `rbf_cardinal_weights` |
-| `subspace.py` | `LayerSubspace`, `StackedRbf`, `pca_basis`, `dual_read`, `fit_affine_subspace`, `fit_curved_subspace`, `subspace_share`, `DEFAULT_N_COMPONENTS = 64` |
+| `rbf.py` | `RbfFitPlan`, `RbfFit`, `eval_rbf`/`_jacobian`/`_jet` (one layer), `rbf_cardinal_weights` |
+| `subspace.py` | `LayerSubspace`, `pca_basis`, `dual_read`, `fit_affine_subspace`, `fit_curved_subspace`, `subspace_share`, `DEFAULT_N_COMPONENTS = 64` |
 | `manifold.py`, `packing.py` | `Manifold`, `MANIFOLD_FIT_POLICY_VERSION`; `pack_to_device` (one buffer per dtype) |
-| `invert.py`, `tube.py` | foot solve (`_gn_step`, `invert_parameterization`, `invert_stacked`, `neutral_origin`); the σ-field |
+| `invert.py`, `tube.py` | torch foot solve for steering and fits (`_gn_step`, `invert_parameterization`, `neutral_origin`); the σ-field |
 | `inject.py` | `subspace_inject` (the curved kernel; its affine branch is the algebra `AffineOp` splits) |
 | `topology.py` | `derive_pca_coords`, `derive_spectral_coords`, `neutral_layout_coord`, `select_topology` |
 | `whitener.py` | `LayerWhitener` (over `_core.Whitener`) |
@@ -61,12 +61,13 @@ Internal order: `domains`, `rbf` → `subspace` → `invert`, `manifold`, `tube`
   runs in the wheel and the browser and hashes identically
   (`crates/drowse-core/tests/fit_hash.txt`). Hook-time norms are fp32 (fp16
   sum-of-squares overflows at hidden sizes ≥ 2048).
-- **Stays in Python:** `eval_rbf*`, `_gn_step` and `invert_parameterization` /
-  `invert_stacked` (warm feet per token), the domains' torch methods,
-  `LayerSubspace.sigma_at`, `StackedRbf`, `dual_read` for synthesis, and
+- **Stays in Python:** `eval_rbf*`, `_gn_step` (the steering follower's step),
+  `invert_parameterization` (fit-side naturalness), the domains' torch
+  methods, `LayerSubspace.sigma_at`, `dual_read` for synthesis, and
   `subspace_inject`. Everything fitted (frames, PCA, RBF/GCV, σ-field, topology,
   neutral origin, fold, `project_profile`, Procrustes, transfer, the whitener
-  factors) is a core call.
+  factors) is a core call, and so is every probe read, curved foot solve
+  included (`readout/AGENTS.md`).
 - **No host sync on the hot path.** `subspace_inject`, `eval_rbf*`, `_gn_step`
   and `LayerSubspace.sigma_at` run in forward hooks. Two known exceptions,
   curved n ≥ 3 only: `_gn_step` uses `torch.linalg.solve` and
@@ -115,8 +116,8 @@ and transport (singularity-free at the poles); `KleinBottleDomain`
 (`(u + 2π, v) ~ (u, −v)` in R⁴) and `ProjectivePlaneDomain` (Veronese embedding
 in R⁵) are quotient-aware; `CustomDomain` is the identity carrier for discover
 coordinates and synthesized affine subspaces. Sphere, Klein and projective are
-authored-only; `readout/monitor.py` uses their `project_mean` to average a
-coordinate across layers.
+authored-only; drowse-core's `Domain::average` averages a probe's coordinate
+across layers in the embedding (`crates/drowse-core/tests/domain_average.rs`).
 
 ## Fitting a frame
 
@@ -172,10 +173,10 @@ folds with rank < n stay honest) and divides by the normal degrees of freedom;
 
 `_gn_step` is one Levenberg-Marquardt step of `argmin_p ‖s(p) − q‖` with the
 analytic RBF Jacobian chained through `tangent_jacobian` and a diagonal floor
-for folds (n ≤ 2 closed form). `invert_parameterization` runs cold with 12
-iterations from the 3 nearest nodes (best residual wins, which guards periodic
-and fold minima) or warm with 4 from the carried foot plus the nearest node;
-`invert_stacked` is the same solve over a `StackedRbf`, one query per layer.
+for folds (n ≤ 2 closed form). `invert_parameterization` runs 12 iterations
+from the 3 nearest nodes (best residual wins, which guards periodic and fold
+minima), the same cold solve drowse-core's `fit/invert.rs` runs for every
+probe read.
 `neutral_origin` projects ν onto a curved layer's surface. Origins are per
 layer, and the steering follower takes one step with no restarts, so its seed
 must already be in the right basin.

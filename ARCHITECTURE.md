@@ -322,9 +322,10 @@ parts through hooks present only while something consumes them. Live reads,
 aggregates and replays come from one scorer, so they compare directly.
 The host algebra behind them is drowse-core's `reads`: gate keys and which
 family produces which channel, the geometry probe's attach (whitened factors,
-bandwidths, `label_scale`) and its f64 host read, the conformance oracle for
-the torch engines that read on the device per token; the unit taps' reading
-scales; the lens family's depth weights and its read raise.
+bandwidths, `label_scale`) and its f64 host read, which every curved probe
+reads through (so drowse and drowse.ai share one foot solve) and which checks
+the torch engine that reads flat probes on the device per token; the unit
+taps' reading scales; the lens family's depth weights and its read raise.
 
 The R readout is `softmax(W_U · norm(J_l h))` per layer; the S read pulls a
 residual back, `K_lᵀ(h − μ_l)`, and scores it against the input embedding. A
@@ -513,8 +514,11 @@ the GPU suite is one smoke test plus the throughput gates (`tests/AGENTS.md`).
 - Unit ablations and taps are hooks the compiled graph was not traced with,
   so they run eager. Without a bound catalog, unit scales are relative to the
   neutral corpus.
-- A generated token's curved reading came from a warm foot and its replay
-  solves cold, so foot-dependent details can land in another local minimum.
+- Off its surface (relative residual near 1) a curved probe's coordinates
+  name the nearest surface point of a state that is not near any, and that
+  point turns on small differences in the state: a live decode and a
+  teacher-forced replay can land months apart on a ring. The reading's
+  `residual` says when, and the dashboard fades such coordinates.
 - `fit_mode=auto` can resolve flat on one model and curved on another, where
   a negative `%` coefficient raises.
 - The fit identity omits `dls` and the neutral cache, so `--no-dls` or a

@@ -204,7 +204,6 @@ pub fn fixture_hash() -> crate::Result<String> {
             &circle.manifold.domain,
             &queries,
             &circle.manifold.node_coords,
-            None,
             InvertOptions::default(),
         )?;
         hash.value(&feet);

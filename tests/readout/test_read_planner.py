@@ -168,40 +168,40 @@ def _plan(
 
 
 # (case, demand, plans, has monitor probes) -> (mode, layers, depth, tail
-# layers, sink, warm, gating subset)
+# layers, sink, gating subset)
 _MATRIX = [
     ("gated subset + final ring", {**_SUBSET}, _MONITOR, True,
-     (CaptureMode.GATING_SUBSET, (2, 4), AGG_TAIL_DEPTH, None, "subset", True, {"gate"})),
+     (CaptureMode.GATING_SUBSET, (2, 4), AGG_TAIL_DEPTH, None, "subset", {"gate"})),
     ("gated subset, control call", {**_SUBSET, "final_probe_aggregate": False}, _MONITOR, True,
-     (CaptureMode.GATING_SUBSET, (2, 4), 1, None, "subset", True, {"gate"})),
+     (CaptureMode.GATING_SUBSET, (2, 4), 1, None, "subset", {"gate"})),
     ("lean loom row", {**_LEAN}, _MONITOR, True,
-     (CaptureMode.LEAN_INCREMENTAL, (2, 4), AGG_TAIL_DEPTH, None, "lean", True, None)),
+     (CaptureMode.LEAN_INCREMENTAL, (2, 4), AGG_TAIL_DEPTH, None, "lean", None)),
     ("lean even without a final aggregate", {**_LEAN, "final_probe_aggregate": False}, _MONITOR, True,
-     (CaptureMode.LEAN_INCREMENTAL, (2, 4), AGG_TAIL_DEPTH, None, "lean", True, None)),
+     (CaptureMode.LEAN_INCREMENTAL, (2, 4), AGG_TAIL_DEPTH, None, "lean", None)),
     ("full incremental, length-1", {**_FULL}, _MONITOR, True,
-     (CaptureMode.INCREMENTAL, (2, 4), 1, None, "full", True, None)),
+     (CaptureMode.INCREMENTAL, (2, 4), 1, None, "full", None)),
     ("full incremental + readout ring",
      {**_FULL}, {**_MONITOR, "lens": _fam("lens", tail=(3,), final=True),
                  "sae": _fam("sae", tail=(5,), final=True)}, True,
-     (CaptureMode.INCREMENTAL, (2, 3, 4, 5), AGG_TAIL_DEPTH, {3, 5}, "full", True, None)),
+     (CaptureMode.INCREMENTAL, (2, 3, 4, 5), AGG_TAIL_DEPTH, {3, 5}, "full", None)),
     ("full incremental + lens gate, no final",
      {**_FULL, "final_probe_aggregate": False},
      {**_MONITOR, "lens": _fam("lens", (3,), gates=("jlens/g",))}, True,
-     (CaptureMode.INCREMENTAL, (2, 3, 4), 1, None, "full", True, None)),
+     (CaptureMode.INCREMENTAL, (2, 3, 4), 1, None, "full", None)),
     ("full incremental + sae gate",
      {**_FULL}, {**_MONITOR, "sae": _fam("sae", (5,), gates=("sae/1",))}, True,
-     (CaptureMode.INCREMENTAL, (2, 4, 5), AGG_TAIL_DEPTH, None, "full", True, None)),
+     (CaptureMode.INCREMENTAL, (2, 4, 5), AGG_TAIL_DEPTH, None, "full", None)),
     ("aggregate only", {**_AGG}, _MONITOR, True,
-     (CaptureMode.AGGREGATE_ONLY, (2, 4), AGG_TAIL_DEPTH, None, None, False, None)),
+     (CaptureMode.AGGREGATE_ONLY, (2, 4), AGG_TAIL_DEPTH, None, None, None)),
     ("aggregate only, no final", {**_AGG, "final_probe_aggregate": False}, _MONITOR, True,
-     (CaptureMode.AGGREGATE_ONLY, (2, 4), AGG_TAIL_DEPTH, None, None, False, None)),
+     (CaptureMode.AGGREGATE_ONLY, (2, 4), AGG_TAIL_DEPTH, None, None, None)),
     ("lens live only", {**_AGG}, {**_NONE, "lens": _fam("lens", (1, 3))}, False,
-     (CaptureMode.AGGREGATE_ONLY, (1, 3), AGG_TAIL_DEPTH, None, None, False, None)),
+     (CaptureMode.AGGREGATE_ONLY, (1, 3), AGG_TAIL_DEPTH, None, None, None)),
     ("lens live only, no final", {**_AGG, "final_probe_aggregate": False},
      {**_NONE, "lens": _fam("lens", (1, 3))}, False,
-     (CaptureMode.AGGREGATE_ONLY, (1, 3), 1, None, None, False, None)),
+     (CaptureMode.AGGREGATE_ONLY, (1, 3), 1, None, None, None)),
     ("sae tail only", {**_FULL}, {**_NONE, "sae": _fam("sae", tail=(5,), final=True)}, False,
-     (CaptureMode.AGGREGATE_ONLY, (5,), AGG_TAIL_DEPTH, None, None, False, None)),
+     (CaptureMode.AGGREGATE_ONLY, (5,), AGG_TAIL_DEPTH, None, None, None)),
 ]
 
 
@@ -214,7 +214,7 @@ def test_plan_capture_matrix(
     demand: dict[str, Any], plans: dict[str, InstrumentPlan], monitor: bool,
     expected: tuple[Any, ...],
 ) -> None:
-    mode, layers, depth, tail_layers, sink, warm, subset = expected
+    mode, layers, depth, tail_layers, sink, subset = expected
     plan = _plan(demand, plans, monitor=monitor)
     assert plan.attach is True
     assert plan.mode is mode
@@ -222,7 +222,6 @@ def test_plan_capture_matrix(
     assert plan.tail_depth == depth
     assert plan.tail_layers == (frozenset(tail_layers) if tail_layers else None)
     assert plan.sink == sink
-    assert plan.warm is warm
     assert plan.gating_subset == (frozenset(subset) if subset else None)
     state = plan.state()
     assert state.mode is mode
@@ -233,7 +232,6 @@ def test_no_declared_layer_attaches_nothing() -> None:
     plan = _plan({**_SUBSET, "final_probe_aggregate": False}, _NONE)
     assert plan.attach is False
     assert plan.layers == ()
-    assert plan.warm is None
     state = plan.state()
     assert state.mode is CaptureMode.FULL
     assert state.persistent is False
@@ -247,7 +245,6 @@ def test_widen_covers_every_layer_with_full_retention() -> None:
     assert plan.mode is CaptureMode.FULL
     assert plan.tail_depth is None and plan.sink is None
     assert plan.persistent is False
-    assert plan.warm is False
 
 
 def test_widen_still_captures_with_no_probe_layers() -> None:
@@ -474,9 +471,6 @@ class _QuietMonitor:
     def probe_layers(self, _names: set[str] | None = None) -> set[int]:
         return set()
 
-    def enable_curved_warm(self, _enabled: bool) -> None:
-        pass
-
 
 _NO_FINAL: dict[str, Any] = dict(
     need_per_token=False, per_token_full_consumer=False, final_probe_aggregate=False,
@@ -603,20 +597,16 @@ def test_begin_takes_per_token_full_consumer_from_the_demand() -> None:
         assert [r.per_token_consumers for r in instrument.requests] == [False]
 
 
-def test_monitor_final_aggregate_arms_a_cold_aggregate_ring() -> None:
+def test_monitor_final_aggregate_arms_an_aggregate_ring() -> None:
     class Monitor:
         probe_names = ["monitor"]
 
         def __init__(self) -> None:
             self.layer_query: Any = "unset"
-            self.warm: bool | None = None
 
         def probe_layers(self, names: set[str] | None = None) -> set[int]:
             self.layer_query = names
             return {2, 4}
-
-        def enable_curved_warm(self, enabled: bool) -> None:
-            self.warm = enabled
 
     monitor = Monitor()
     session = _probe_session(monitor=monitor)
@@ -630,7 +620,6 @@ def test_monitor_final_aggregate_arms_a_cold_aggregate_ring() -> None:
     assert capture.depth is not None and capture.depth > 1
     assert capture.sink is None
     assert session.plane.state.mode is CaptureMode.AGGREGATE_ONLY
-    assert monitor.warm is False
 
 
 class _GateMonitor:
@@ -644,12 +633,6 @@ class _GateMonitor:
     def probe_layers(self, names: set[str] | None = None) -> set[int]:
         self.layer_query = names
         return {2} if names == {"gate"} else {2, 5}
-
-    def reset_curved_feet(self) -> None:
-        pass
-
-    def enable_curved_warm(self, _enabled: bool) -> None:
-        pass
 
     def plan_gate_scalars(self, gate_keys: set[str], *, probe_names: Any = None) -> Any:
         self.plan_calls.append((
@@ -709,12 +692,6 @@ def test_full_incremental_capture_deep_rings_only_the_readout_aggregate_layers()
         def probe_layers(self, names: set[str] | None = None) -> set[int]:
             assert names is None
             return {0, 1}
-
-        def reset_curved_feet(self) -> None:
-            pass
-
-        def enable_curved_warm(self, _enabled: bool) -> None:
-            pass
 
     session = _probe_session(
         monitor=Monitor(),

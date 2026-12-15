@@ -11,6 +11,7 @@
   import type { GeometryTokenReadout, ReplayReadout } from "./readout.svelte";
   import ReadingWait from "./ReadingWait.svelte";
   import { depthTint, formatSigned, readingText } from "./layers";
+  import { coordOpacity, offSurface, offSurfaceNote } from "../../lib/charts/geometryTrust";
   import { axisName, layersNote, probeNote } from "./readings";
 
   let { readout, pinned, hasGeometryProbes, hasReplayContext, replayAvailable, returnToToken }: {
@@ -141,10 +142,12 @@
     {@const reading = row.geometry}
     {@const rank = reading.coords.length}
     {@const layerCoords = pickedLayer !== null ? reading.coords_per_layer?.[String(pickedLayer)] ?? null : null}
+    {@const residual = layerCoords ? reading.residual_per_layer?.[String(pickedLayer)] : reading.residual}
     <div class="detail">
       {#each layerCoords ?? reading.coords as coord, axis (axis)}
-        <div class="kv"><span>{axisLabel(row.name, axis, rank)}</span>{@render signed(coord, probeAxisScale(row.name, axis))}<span class="v">{formatSigned(coord, 3)}</span></div>
+        <div class="kv" style:opacity={coordOpacity(residual)}><span>{axisLabel(row.name, axis, rank)}</span>{@render signed(coord, probeAxisScale(row.name, axis))}<span class="v">{formatSigned(coord, 3)}</span></div>
       {/each}
+      {#if offSurface(residual)}<p class="meta">{offSurfaceNote(residual)}</p>{/if}
       {#if pickedLayer !== null}
         {@const fraction = reading.fraction_per_layer?.[String(pickedLayer)]}
         {#if fraction != null}<div class="kv"><span data-tip="The share of the centred activation in this subspace, 0 to 1. Not confidence.">share at L{pickedLayer}</span><span class="share"><i style:width="{Math.min(1, fraction) * 100}%"></i></span><span class="v">{fraction.toFixed(3)}</span></div>{/if}

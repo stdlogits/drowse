@@ -1,15 +1,14 @@
-"""The torch read engines against drowse-core's f64 host read.
+"""The Monitor's readings against drowse-core's f64 host read.
 
 drowse-core owns a geometry probe's attach algebra and holds the reference
-read (``_core.GeometryProbe.read``): the same whitened projection, foot
-solve, cross-layer averaging, nearest ranking, soft assignment and depth
-statistics, on the host in f64.  The Monitor reads on the device in fp32
-(the batched flat engine, the stacked curved read).  Over every domain, flat
-and curved, at random states near and off each surface, the two must agree
-to fp32 rounding; the tolerances leave a wide margin over it so they hold on
-any BLAS.  States sit near the surface at a random point, so the foot is
-unambiguous (an exactly symmetric query can tie two feet, which the solvers
-may break differently).
+read (``_core.GeometryProbe.read``): the whitened projection, foot solve,
+cross-layer averaging, nearest ranking, soft assignment and depth
+statistics, on the host in f64.  The Monitor reads flat probes on the device
+in fp32 (the batched flat engine) and curved probes through that same core
+read on fp32 rows.  Over every domain, flat and curved, at random states near
+and off each surface, the two must agree to fp32 rounding; the tolerances
+leave a wide margin over it so they hold on any BLAS.  States sit near the
+surface at a random point, so the foot is unambiguous.
 """
 
 from __future__ import annotations

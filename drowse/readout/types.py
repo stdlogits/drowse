@@ -270,8 +270,8 @@ class ProbeReading:
 
     * ``coords`` — EV-weighted whitened in-subspace coordinate in the fit's
       domain frame (``M_R⁻¹ B Σ⁻¹ (h − mean)`` mapped through the affine
-      inverse for a flat fit, the ``invert_parameterization`` foot solve for
-      a curved fit), an ``R``-tuple for a rank-``R`` fit (a 1-tuple for a
+      inverse for a flat fit, drowse-core's cold foot solve for a curved
+      fit), an ``R``-tuple for a rank-``R`` fit (a 1-tuple for a
       2-node concept axis).  Neutral-anchored, pole-normalized at rank-1
       (``1.0`` at the positive node).
     * ``fraction`` — ``||P_M(h−mean)||_M / ||h−mean||_M`` EV-weighted across
@@ -290,7 +290,12 @@ class ProbeReading:
       Suppressed when a manifold already carries a real node named ``neutral``.
     * ``residual`` — EV-weighted normalized off-manifold residual
       ``dist_L / ||c_L||``; identically ``0.0`` for a flat fit (the surface
-      fills its subspace), the off-surface distance for a curved fit.
+      fills its subspace), the off-surface distance for a curved fit.  It says
+      how far to trust a curved ``coords``: the foot is the nearest surface
+      point whether or not the state is near the surface, and near 1 (the
+      surface as far as neutral) that point turns on small differences in
+      the state.  The dashboard fades coordinates past 0.25 and names a
+      reading off its surface at 0.75 (``webui/src/lib/charts/geometryTrust.ts``).
 
     The ``*_per_layer`` maps carry the un-EV-collapsed per-layer trace of
     the same three geometric quantities (coords / fraction / residual).

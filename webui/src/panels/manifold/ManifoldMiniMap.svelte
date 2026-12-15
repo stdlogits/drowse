@@ -22,6 +22,7 @@
 
   import type { AxisSpec, GeometryProbeInfo } from "../../lib/types";
   import { chartValue } from "../../lib/charts/chartValues";
+  import { coordOpacity, offSurface, offSurfaceNote } from "../../lib/charts/geometryTrust";
 
   interface Props {
     info: GeometryProbeInfo;
@@ -31,12 +32,15 @@
     /** Settled coords from the final ``done`` aggregate.  ``null`` while
      *  streaming. */
     settled: number[] | null;
+    /** The settled reading's residual: its dot fades as far as it sits off
+     *  the surface (``lib/charts/geometryTrust``). */
+    settledResidual?: number | null;
     /** Square edge length in CSS pixels.  Defaults to a value tuned for
      *  the inspector strip width. */
     size?: number;
   }
 
-  let { info, trajectory, settled, size = 168 }: Props = $props();
+  let { info, trajectory, settled, settledResidual = null, size = 168 }: Props = $props();
 
   /** Pull the exact two box-domain axes out of the probe row. The caller
    *  (``_isMiniMapCandidate``) guarantees this is a 2D box. */
@@ -182,7 +186,8 @@
         cx={settledPx.cx}
         cy={settledPx.cy}
         r="5"
-      ><desc>Final coordinates [{settled?.map((v) => chartValue(v)).join(", ")}]</desc></circle>
+        opacity={coordOpacity(settledResidual)}
+      ><desc>Final coordinates [{settled?.map((v) => chartValue(v)).join(", ")}]{offSurface(settledResidual) ? `, ${offSurfaceNote(settledResidual)}` : ""}</desc></circle>
     {/if}
   </svg>
 

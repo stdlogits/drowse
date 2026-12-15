@@ -10,8 +10,7 @@ without a session or a model:
   :class:`~drowse.readout.types.InstrumentPlan`\\ s into a :class:`CapturePlan`:
   which layers to hook, persistent buffers or transient hooks, the retention
   (unarmed full stack, a length-1 buffer, or a bounded tail ring), which
-  per-token step sink scores, the resulting :class:`CaptureMode`, and the
-  curved-foot warm-start policy.
+  per-token step sink scores, and the resulting :class:`CaptureMode`.
 
 The session's read plane (:class:`drowse.generation.read_plane.ReadPlane`) binds
 the instrument runs, calls :func:`plan_capture`, and applies the plan to its
@@ -248,9 +247,6 @@ class CapturePlan:
     leaves the capture unarmed (full retention, a clone per step); an int
     arms a ring that deep (``1`` = one in-place buffer), restricted to
     ``tail_layers`` when set, with ``sink`` scoring each forward when set.
-    ``warm`` is the curved-foot policy: ``True`` cold-starts the feet and
-    enables warm-starting (sequential per-token scoring), ``False`` disables
-    it (one-shot reads), ``None`` leaves the Monitor alone.
     """
 
     attach: bool
@@ -260,7 +256,6 @@ class CapturePlan:
     tail_depth: int | None = None
     tail_layers: frozenset[int] | None = None
     sink: SinkKind | None = None
-    warm: bool | None = None
     gating_subset: frozenset[str] | None = None
     gating_keys: frozenset[str] | None = None
     final_probe_aggregate: bool = True
@@ -339,7 +334,6 @@ def plan_capture(
             mode=CaptureMode.GATING_SUBSET,
             tail_depth=AGG_TAIL_DEPTH if final else 1,
             sink="subset",
-            warm=True,
             gating_subset=demand.gating_only_probes,
         )
     if monitor and demand.need_per_token and demand.lean_per_token:
@@ -350,7 +344,6 @@ def plan_capture(
             mode=CaptureMode.LEAN_INCREMENTAL,
             tail_depth=AGG_TAIL_DEPTH,
             sink="lean",
-            warm=True,
         )
     if monitor and demand.need_per_token:
         # Full incremental: score the roster once per forward while its slice
@@ -370,20 +363,14 @@ def plan_capture(
                 tail_depth=AGG_TAIL_DEPTH if final else 1,
                 tail_layers=readout_tail or None,
                 sink="full",
-                warm=True,
             )
-        return replace(
-            base, mode=CaptureMode.INCREMENTAL, tail_depth=1, sink="full",
-            warm=True,
-        )
+        return replace(base, mode=CaptureMode.INCREMENTAL, tail_depth=1, sink="full")
     if monitor:
         # Aggregate-only: probes attached, no per-token consumer.  A bounded
         # tail ring, nothing scored per token; finalize pools the last content
-        # token once, on a cold foot (warm-start is a sequential-live
-        # optimization).
+        # token once.
         return replace(
             base, mode=CaptureMode.AGGREGATE_ONLY, tail_depth=AGG_TAIL_DEPTH,
-            warm=False,
         )
     if not widen and (
         lens.latest_layers or lens.tail_layers
@@ -398,11 +385,9 @@ def plan_capture(
             base,
             mode=CaptureMode.AGGREGATE_ONLY,
             tail_depth=AGG_TAIL_DEPTH if final else 1,
-            warm=False,
         )
-    # FULL retention: the ``return_hidden`` stack.  Scored one-shot, so
-    # curved probes keep the cold foot solve for reproducibility.
-    return replace(base, warm=False)
+    # FULL retention: the ``return_hidden`` stack, scored one-shot.
+    return base
 
 
 __all__ = [

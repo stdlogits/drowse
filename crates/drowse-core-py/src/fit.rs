@@ -1272,9 +1272,9 @@ fn neutral_origin<'py>(
 }
 
 /// `(coords (B, n), residuals (B,))`: the nearest surface foot per reduced
-/// query, warm-started from `warm` when given.
+/// query, solved cold from its nearest nodes.
 #[pyfunction]
-#[pyo3(signature = (subspace, domain, queries, node_coords, warm=None, max_iter=12, n_restarts=3, warm_iter=4, damping=1e-3))]
+#[pyo3(signature = (subspace, domain, queries, node_coords, max_iter=12, n_restarts=3, damping=1e-3))]
 #[allow(clippy::too_many_arguments)]
 fn invert<'py>(
     py: Python<'py>,
@@ -1282,15 +1282,12 @@ fn invert<'py>(
     domain: Bound<'py, PyAny>,
     queries: Mat<'py>,
     node_coords: Mat<'py>,
-    warm: Option<Mat<'py>>,
     max_iter: usize,
     n_restarts: usize,
-    warm_iter: usize,
     damping: f64,
 ) -> PyResult<InvertOut<'py>> {
     let sub = subspace_of(&subspace)?;
     let view = core(py, SurfaceView::of(&sub))?;
-    let warm = warm.as_ref().map(mat);
     let (coords, residuals) = core(
         py,
         core_invert::invert(
@@ -1298,11 +1295,9 @@ fn invert<'py>(
             &domain_of(&domain)?,
             &mat(&queries),
             &mat(&node_coords),
-            warm.as_ref(),
             InvertOptions {
                 max_iter,
                 n_restarts,
-                warm_iter,
                 damping,
             },
         ),

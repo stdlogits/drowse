@@ -201,13 +201,10 @@ const readingOut = (value) =>
 function probeReadOut(probe) {
   const attached = new core.GeometryProbe(probe.manifold, MANIFOLDS[probe.manifold], WHITENER, probe.top_n);
   const nLayers = INPUTS.model.n_layers;
-  let feet = null;
   return probe.hidden.map((hidden) => {
     const whole = attached.read(hidden, { nLayers, subspace: true });
-    const warm = feet === null ? null : attached.read(hidden, { nLayers }, feet);
     const bare = attached.read(hidden, { foot: false, distances: false, traces: false });
-    feet = whole.feet;
-    return { whole: readingOut(whole), warm: readingOut(warm), bare: readingOut(bare) };
+    return { whole: readingOut(whole), bare: readingOut(bare) };
   });
 }
 
@@ -258,7 +255,7 @@ test("geometry probes and unit gates score as the Python binding does", () => {
   assert.deepEqual(INPUTS.unit_gates.map(unitGateOut), EXPECTED.unit_gates);
 });
 
-test("geometry probes read whole, warm-started and bare as the Python binding does", () => {
+test("geometry probes read whole and bare as the Python binding does", () => {
   assert.deepEqual(INPUTS.probes.map(probeReadOut), EXPECTED.probe_reads);
 });
 

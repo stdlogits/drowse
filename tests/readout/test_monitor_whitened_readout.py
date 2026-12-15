@@ -17,7 +17,7 @@ from drowse.geometry.domains import BoxAxis, BoxDomain
 from drowse.geometry.subspace import LayerSubspace
 from drowse.geometry.manifold import Manifold
 from drowse.geometry.subspace import fit_curved_subspace
-from drowse.readout.monitor import Monitor, _curved_geometry
+from drowse.readout.monitor import Monitor
 from tests.support.whitener import isotropic_whitener
 
 
@@ -96,7 +96,7 @@ class TestMonitorWhitened:
         mon = Monitor(whitener=w)
         mon.add_probe("toy", m)
         probe = mon.attached_probes()["toy"]
-        assert set(probe.whitened.keys()) == {0, 1}
+        assert probe.core.layers == [0, 1]
 
         # Whitener missing a layer → hard error (Mahalanobis is mandatory;
         # no Euclidean fallback).
@@ -112,18 +112,18 @@ class TestMonitorWhitened:
         w = _make_whitener(layers=(0,), d=8, cov_scale=cov)
         mon = Monitor(whitener=w)
         mon.add_probe("toy", m)
+        mon.set_subspace_coords(True)
         probe = mon.attached_probes()["toy"]
+        factors = probe.core.layer(0)
+        chol = torch.as_tensor(factors["chol"], dtype=torch.float64)
+        v_reduced = torch.as_tensor(factors["node_reduced"], dtype=torch.float64)
         sub = m.layers[0]
 
         torch.manual_seed(3)
         for _ in range(5):
             h = torch.randn(8)
-            assert probe.curved is not None
-            frac_t, cdist_q, invert_q, _node_dist = _curved_geometry(
-                probe.curved, h.reshape(1, -1), w.apply_inv(0, h).reshape(1, -1),
-            )
-            cdist_nodes = probe.whitened[0].node_white
-            frac = float(frac_t.item())
+            reading = mon.score_single_token({0: h})["toy"]
+            frac = reading.fraction
             assert 0.0 <= frac <= 1.0 + 1e-6
 
             # Reference M-orthogonal projection fraction.
@@ -132,22 +132,24 @@ class TestMonitorWhitened:
             x_m = float(torch.sqrt((x * sx).sum().clamp_min(0.0)))
             g = sub.basis @ sx
             m_r = w.subspace_gram(0, sub.basis)
-            c_ref = torch.linalg.solve(m_r, g)
-            par_m = float(torch.sqrt((g * c_ref).sum().clamp_min(0.0)))
+            c_ref = torch.linalg.solve(m_r, g).double()
+            par_m = float(torch.sqrt((g.double() * c_ref).sum().clamp_min(0.0)))
             frac_ref = par_m / max(x_m, 1e-12)
             assert frac == pytest.approx(frac_ref, abs=1e-4)
 
-            # M-projection coords feed invert_parameterization.
-            assert torch.allclose(invert_q, c_ref, atol=1e-4)
+            # The whitened query is the M-projection coords through the
+            # Cholesky factor: a plain distance against the whitened nodes
+            # is the Mahalanobis distance.
+            assert reading.subspace_coords_per_layer is not None
+            query = torch.tensor(reading.subspace_coords_per_layer[0], dtype=torch.float64)
+            assert torch.allclose(query, c_ref @ chol, atol=1e-4)
 
-            # Mahalanobis nearest-node distances: cdist in whitened space
-            # equals sqrt((c - v_k)ᵀ M_R (c - v_k)).
-            dists = torch.cdist(cdist_q, cdist_nodes).reshape(-1)
-            v_reduced = probe.node_values_reduced[0]
+            # Mahalanobis nearest-node distances: sqrt((c - v_k)ᵀ M_R (c - v_k)).
+            host = probe.core.read({0: h.numpy()})
             for k in range(v_reduced.shape[0]):
                 delta = c_ref - v_reduced[k]
-                ref_d = float(torch.sqrt((delta @ m_r @ delta).clamp_min(0.0)))
-                assert float(dists[k]) == pytest.approx(ref_d, abs=1e-4)
+                ref_d = float(torch.sqrt((delta @ m_r.double() @ delta).clamp_min(0.0)))
+                assert host["distances"][k] == pytest.approx(ref_d, abs=1e-4)
 
     def test_isotropic_reduces_to_euclidean(self) -> None:
         """Under an isotropic whitener (Σ ≈ I) the M-orthogonal fraction
@@ -163,16 +165,12 @@ class TestMonitorWhitened:
         iso = isotropic_whitener((0,), 8, n=4000)  # Σ ≈ I
         mon = Monitor(whitener=iso)
         mon.add_probe("toy", m)
-        p = mon.attached_probes()["toy"]
         sub = m.layers[0]
 
         torch.manual_seed(11)
         for _ in range(5):
             h = torch.randn(8)
-            assert p.curved is not None
-            f = float(_curved_geometry(
-                p.curved, h.reshape(1, -1), iso.apply_inv(0, h).reshape(1, -1),
-            )[0].item())
+            f = mon.score_single_token({0: h})["toy"].fraction
             assert 0.0 <= f <= 1.0 + 1e-6
 
             # Euclidean reference: L2-orthogonal projection energy share onto
@@ -193,10 +191,12 @@ class TestMonitorWhitened:
         w1 = _make_whitener(layers=(0,), d=8, seed=1)
         mon = Monitor(whitener=w1)
         mon.add_probe("toy", m)
-        assert set(mon.attached_probes()["toy"].whitened.keys()) == {0}
-        # Swap in a different covering whitener → cache rebuilt for layer 0.
+        before = mon.attached_probes()["toy"].core.layer(0)["chol"]
+        # Swap in a different covering whitener → factors rebuilt for layer 0.
         w2 = _make_whitener(layers=(0,), d=8, seed=2)
         mon.set_whitener(w2)
-        assert set(mon.attached_probes()["toy"].whitened.keys()) == {0}
+        after = mon.attached_probes()["toy"].core.layer(0)["chol"]
+        assert mon.attached_probes()["toy"].core.layers == [0]
+        assert not torch.allclose(torch.as_tensor(before), torch.as_tensor(after))
 
 

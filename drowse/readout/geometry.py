@@ -46,9 +46,9 @@ if TYPE_CHECKING:
 class GeometryRun:
     """Per-generation measurement executor for the geometry family.
 
-    Deliberately thin: the Monitor engine owns the whitened reads and its own
-    generation-scoped warm state (curved feet), and the capture modes'
-    per-token scoring is the read plane's.  The run carries the
+    Deliberately thin: the Monitor engine owns the whitened reads (stateless
+    across tokens: a curved foot is solved cold at every read), and the
+    capture modes' per-token scoring is the read plane's.  The run carries the
     per-generation :class:`InstrumentBinding`, the token tap's per-forward
     read (:meth:`observe`) and the finalize read.
     Idle reads hold the geometry-state lock (the Monitor's roster walk tears
@@ -95,7 +95,7 @@ class GeometryRun:
         return monitor.score_aggregate(pooled)
 
     def close(self) -> None:
-        """Nothing generation-scoped to release (the Monitor owns warm feet)."""
+        """Nothing generation-scoped to release."""
 
 
 class GeometryInstrument:
@@ -525,9 +525,8 @@ class GeometryInstrument:
         frame) whether or not a generation streamed them.  It reads
         generations that ran aggregate-only and probes attached after the
         fact; ``apply_steering=False`` reads the unsteered counterfactual.
-        Curved probes score with a cold foot solve: warm-start is the
-        sequential live path's optimization, and a foot left over from a
-        prior generation must not seed a one-shot read.
+        A curved probe's foot is solved cold, as at every read, so a replayed
+        token reads what it read live.
 
         ``top_k`` and ``layers`` are **rejected**, not ignored: the roster's
         own fitted layers drive the capture and a whitened reading has no
@@ -567,7 +566,6 @@ class GeometryInstrument:
             return sorted(monitor.probe_layers())
 
         def read(hidden: dict[int, torch.Tensor]) -> dict[str, Any]:
-            monitor.enable_curved_warm(False)
             with monitor.subspace_coords_emitted():
                 return monitor.score_single_token(hidden)
 

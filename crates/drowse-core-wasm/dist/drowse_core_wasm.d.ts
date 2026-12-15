@@ -74,15 +74,17 @@ export interface GeometryReadOptions {
     foot?: boolean; distances?: boolean; traces?: boolean; subspace?: boolean; nLayers?: number | null;
 }
 /** A geometry probe's host reading of one state, with the Python binding's keys
- *  (`GeometryProbe.read`): layer-keyed maps are objects keyed by layer, distances are in label
- *  spacings in `nearest`, and `feet` carries a curved read's feet to warm-start the next one. */
+ *  (`GeometryProbe.read`): layer-keyed maps are objects keyed by layer, and distances are in label
+ *  spacings in `nearest`. `residual` is the off-surface distance over the in-subspace norm,
+ *  share-weighted (0 for a flat probe): how far the state is from the surface point a curved
+ *  probe's coordinates name. */
 export interface GeometryReading {
     empty: boolean; fraction: number; coords: number[] | null; residual: number; membership: number;
     distances: number[] | null; probabilities: number[] | null;
     nearest: [string, number][]; assignment: [string, number][];
     fraction_per_layer: Record<number, number>; coords_per_layer: Record<number, number[]>;
     residual_per_layer: Record<number, number>; subspace_coords_per_layer?: Record<number, number[]>;
-    depth_com: number[]; depth_spread: number[]; feet: number[][];
+    depth_com: number[]; depth_spread: number[];
 }
 
 
@@ -401,11 +403,10 @@ export class GeometryProbe {
     /**
      * The probe's host reading of one state (`hidden`: `{layer: D values}`;
      * the read sees the probe layers among them), as the Python binding's
-     * `read` returns it. `warm` carries a curved probe's feet from the
-     * previous sequential read (its `feet`, aligned with the layers this
-     * read sees); without it the foot solve starts cold.
+     * `read` returns it. A curved probe's foot solve starts cold at every
+     * read, so a reading depends on its state alone.
      */
-    read(hidden: LayerVectors, options?: GeometryReadOptions | null, warm?: ArrayLike<number>[] | null): GeometryReading;
+    read(hidden: LayerVectors, options?: GeometryReadOptions | null): GeometryReading;
     readonly candidateLabels: string[];
     readonly hasSigma: boolean;
     readonly injectNeutral: boolean;
@@ -1096,7 +1097,7 @@ export interface InitOutput {
     readonly geometryprobe_logvolBias: (a: number) => [number, number];
     readonly geometryprobe_name: (a: number) => [number, number];
     readonly geometryprobe_new: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
-    readonly geometryprobe_read: (a: number, b: any, c: number, d: number) => [number, number, number];
+    readonly geometryprobe_read: (a: number, b: any, c: number) => [number, number, number];
     readonly geometryprobe_tau: (a: number) => [number, number];
     readonly geometryprobe_topN: (a: number) => number;
     readonly groupRowMeans: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];

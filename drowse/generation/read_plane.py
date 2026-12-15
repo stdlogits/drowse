@@ -326,14 +326,6 @@ class ReadPlane:
                 step_sink=self._step_sink(plan, demand),
                 tail_layers=plan.tail_layers,
             )
-        monitor = self._monitor
-        if plan.warm:
-            # Sequential per-token scoring: curved probes warm-start their
-            # nearest-point foot from the previous token, cold-started here.
-            monitor.reset_curved_feet()
-            monitor.enable_curved_warm(True)
-        elif plan.warm is False:
-            monitor.enable_curved_warm(False)
 
     def _step_sink(
         self, plan: CapturePlan, demand: ReadDemand,
@@ -799,17 +791,10 @@ class ReadPlane:
     def _geometry_aggregate(
         self, names: list[str], pooled: dict[int, torch.Tensor],
     ) -> dict[str, ProbeReading]:
-        """The full roster's aggregate at the pooled slice (one read).
-
-        Curved probes score on the cold foot solve: the pooled position (the
-        last *content* token) may differ from the live loop's last forward, so
-        a warm foot seeded during per-token scoring would not be the right
-        start.
-        """
+        """The full roster's aggregate at the pooled slice (one read)."""
         empty = _empty_readings(names)
         if not pooled:
             return empty
-        self._monitor.enable_curved_warm(False)
         scored = self._geometry.current_run.observe_aggregate(pooled)
         # Fill any probe the pool missed (a layer absent from the ring).
         return {name: scored.get(name, empty[name]) for name in names}

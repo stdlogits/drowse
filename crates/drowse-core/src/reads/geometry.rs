@@ -11,8 +11,10 @@
 //! are; nothing here reads a model weight.
 //!
 //! [`GeometryProbe::read`] is the same read on the host in f64: the
-//! reference the torch engines are checked against, and the browser's
-//! geometry read from a residual readback (DESIGN.md §2.5). A read's
+//! reference the torch flat engine is checked against, native drowse's
+//! curved read, and the browser's geometry read from a residual readback
+//! (DESIGN.md §2.5). A curved read's foot solve is cold, so a reading
+//! depends on its state alone. A read's
 //! nearest-node ranking and soft assignment ([`rank_nearest`],
 //! [`assignment_probabilities`], [`rank_largest`]) and its gate scalars
 //! ([`Reading::value`]) are this module's too.
@@ -894,9 +896,6 @@ pub struct Reading {
     pub probabilities: Option<Vec<f64>>,
     pub depth_com: Vec<f64>,
     pub depth_spread: Vec<f64>,
-    /// A curved read's feet per layer read (carry them to warm-start the
-    /// next sequential read).
-    pub feet: Vec<Vec<f64>>,
 }
 
 impl Reading {
@@ -948,16 +947,14 @@ impl GeometryProbe {
     /// Read the probe at one state: `hidden` holds the residual row at each
     /// captured layer, and the read sees the probe layers among them.
     /// `manifold` is the one attached (its means, bases and surfaces) and
-    /// `whitener` the one attached under. `warm` carries a curved probe's
-    /// feet from the previous sequential read, aligned with the layers this
-    /// read sees; `None` solves cold.
+    /// `whitener` the one attached under. A curved probe's foot solve starts
+    /// cold, from the nearest nodes, at every read.
     pub fn read(
         &self,
         manifold: &Manifold,
         whitener: &Whitener,
         hidden: &BTreeMap<usize, Vec<f64>>,
         request: ReadRequest,
-        warm: Option<&[Vec<f64>]>,
     ) -> crate::Result<Reading> {
         let seen: Vec<&ProbeLayer> = self
             .layers
@@ -978,7 +975,6 @@ impl GeometryProbe {
         let mut coord_sum: Option<Vec<f64>> = None;
         let mut membership = 0.0;
         let mut residual = 0.0;
-        let mut feet = Vec::new();
         let mut reference = 0;
         for (i, (layer, w)) in seen.iter().zip(&weights).enumerate() {
             if *w > weights[reference] {
@@ -1042,17 +1038,11 @@ impl GeometryProbe {
                     cols: r,
                     data: c.clone(),
                 };
-                let carried = warm.and_then(|feet| feet.get(i)).map(|p| Matrix {
-                    rows: 1,
-                    cols: p.len(),
-                    data: p.clone(),
-                });
                 let (pos, res) = invert(
                     &view,
                     domain,
                     &queries,
                     &matrix_of(&self.node_coords),
-                    carried.as_ref(),
                     InvertOptions::default(),
                 )?;
                 let p = pos.row(0).to_vec();
@@ -1081,8 +1071,7 @@ impl GeometryProbe {
                     res / par_norm.max(FRACTION_EPSILON)
                 };
                 residual += w * layer_residual;
-                layer_coords = p.clone();
-                feet.push(p);
+                layer_coords = p;
             }
             terms.push(LayerTerms {
                 layer: layer.layer,
@@ -1138,7 +1127,6 @@ impl GeometryProbe {
             probabilities,
             depth_com,
             depth_spread,
-            feet,
         })
     }
 }

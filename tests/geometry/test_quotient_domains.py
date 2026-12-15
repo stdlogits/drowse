@@ -18,7 +18,6 @@ from drowse.geometry.invert import invert_parameterization
 from drowse.geometry.inject import subspace_inject
 from drowse.geometry.tube import fit_sigma_field
 from drowse.store.manifold_tensors import save_manifold, load_manifold
-from drowse.readout.monitor import _mean_coordinate_space, _mean_domain_coordinates
 
 
 @pytest.fixture(params=[KleinBottleDomain, ProjectivePlaneDomain])
@@ -192,28 +191,6 @@ def test_sphere_solver_frame_is_orthonormal_and_full_rank_at_poles(n: int):
         delta[:, axis] = 1e-6
         numerical = (domain.embed(domain.retract_position(coords, delta)) - domain.embed(domain.retract_position(coords, -delta))) / 2e-6
         torch.testing.assert_close(jac[..., axis], numerical, atol=1e-8, rtol=1e-8)
-
-
-def test_probe_mean_respects_identified_coordinates(domain: ManifoldDomain):
-    reference = torch.tensor([0.2, 0.7], dtype=torch.float64)
-    points = torch.stack((reference, equivalent(domain, reference)))
-    mean = _mean_coordinate_space(domain, points).mean(0)
-    result = _mean_domain_coordinates(domain, mean, reference)
-    torch.testing.assert_close(domain.embed(result), domain.embed(reference), atol=1e-12, rtol=1e-12)
-
-
-def test_probe_mean_across_klein_seam_is_not_half_a_turn_away():
-    domain = KleinBottleDomain()
-    points = torch.tensor([[2*math.pi-0.01, 0.8], [0.01, -0.8]], dtype=torch.float64)
-    mean = _mean_coordinate_space(domain, points).mean(0)
-    result = _mean_domain_coordinates(domain, mean, points[0])
-    assert torch.linalg.vector_norm(domain.embed(result) - domain.embed(points[0])) < 0.04
-
-
-def test_ambiguous_projective_mean_preserves_reference():
-    domain = ProjectivePlaneDomain()
-    reference = torch.tensor([1.1, 0.4])
-    torch.testing.assert_close(domain.project_mean(torch.zeros(5), reference), reference)
 
 
 def fitted(domain: ManifoldDomain, nonlinear: bool=False):

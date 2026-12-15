@@ -29,7 +29,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 
 use super::core;
-use super::fit::{Mat, PyManifold, PyWhitener, mat, vec_map, vec_of};
+use super::fit::{Mat, PyManifold, PyWhitener, mat, vec_map};
 
 fn f32_mat<'py>(py: Python<'py>, rows: &Rows) -> PyResult<Bound<'py, PyArray2<f32>>> {
     PyArray1::from_slice(py, &rows.data).reshape([rows.rows, rows.cols])
@@ -187,7 +187,6 @@ fn reading_out<'py>(
     }
     out.set_item("depth_com", PyTuple::new(py, &reading.depth_com)?)?;
     out.set_item("depth_spread", PyTuple::new(py, &reading.depth_spread)?)?;
-    out.set_item("feet", reading.feet.clone())?;
     Ok(out)
 }
 
@@ -375,11 +374,11 @@ impl PyGeometryProbe {
     }
 
     /// The probe read on the host in f64 at one state (`hidden`: `{layer:
-    /// (D,)}`; the read sees the probe layers among them). `warm` carries a
-    /// curved probe's feet from the previous sequential read.
+    /// (D,)}`; the read sees the probe layers among them). A curved probe's
+    /// foot solve starts cold at every read.
     #[pyo3(signature = (
         hidden, foot=true, distances=true, traces=true, subspace=false,
-        n_layers=None, warm=None,
+        n_layers=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn read<'py>(
@@ -391,12 +390,8 @@ impl PyGeometryProbe {
         traces: bool,
         subspace: bool,
         n_layers: Option<usize>,
-        warm: Option<Vec<Bound<'py, PyAny>>>,
     ) -> PyResult<Bound<'py, PyDict>> {
         let hidden = vec_map(&hidden)?;
-        let warm = warm
-            .map(|feet| feet.iter().map(vec_of).collect::<PyResult<Vec<_>>>())
-            .transpose()?;
         let request = ReadRequest {
             foot,
             distances,
@@ -407,13 +402,8 @@ impl PyGeometryProbe {
         let reading = core(
             py,
             py.detach(|| {
-                self.inner.read(
-                    &self.manifold,
-                    &self.whitener,
-                    &hidden,
-                    request,
-                    warm.as_deref(),
-                )
+                self.inner
+                    .read(&self.manifold, &self.whitener, &hidden, request)
             }),
         )?;
         reading_out(py, &self.inner, &reading, subspace)
@@ -442,7 +432,7 @@ impl PyGeometryProbe {
         let reading = core(
             py,
             self.inner
-                .read(&self.manifold, &self.whitener, &hidden, request, None),
+                .read(&self.manifold, &self.whitener, &hidden, request),
         )?;
         Ok(reading.value(&self.inner, &gate.channel))
     }

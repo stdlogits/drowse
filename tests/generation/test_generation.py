@@ -527,9 +527,6 @@ def test_finalize_lean_incremental_probe_path() -> None:
         probe_names = ["toy"]
         _agg_calls = 0
 
-        def enable_curved_warm(self, _flag: bool) -> None:
-            pass
-
         def score_aggregate(
             self, captured: dict[int, torch.Tensor], **_kw: Any
         ) -> dict[str, ProbeReading]:
@@ -588,9 +585,6 @@ def test_finalize_gating_subset_probe_path() -> None:
         probe_names = ["toy"]
         _agg_calls = 0
 
-        def enable_curved_warm(self, _flag: bool) -> None:
-            pass
-
         def score_aggregate(
             self, captured: dict[int, torch.Tensor], **_kw: Any
         ) -> dict[str, ProbeReading]:
@@ -647,9 +641,6 @@ def test_finalize_reuses_one_aggregate_pool_for_monitor_lens_and_sae() -> None:
 
     class Monitor:
         probe_names = ["toy"]
-
-        def enable_curved_warm(self, _flag: bool) -> None:
-            pass
 
         score_aggregate = staticmethod(_scorer("monitor", monitor_reading, "toy"))
 
