@@ -8,10 +8,13 @@ The program is emitted once as melatonin hook-program wire v1
 (``Program.to_melatonin_wire``) and prepared once.  Each forward then:
 
 1. evaluates the program's controls (``Program.frame``) from the prefill
-   flag, the thinking phase, the decode step and the last forward's gate
-   scores;
+   flag, the thinking phase, the decode step, the last forward's gate
+   scores and the forward's row count.  The one prefill carries the whole
+   prompt, so it ends it: its last row samples generated token 0, and a
+   generated-scope control fires there alone;
 2. turns the frame into melatonin's per-action active mask
-   (``MelatoninWire.mask``) and sets it on the prepared program;
+   (``MelatoninWire.mask``: a control firing on the last row alone runs its
+   writes' last-row forms) and sets it on the prepared program;
 3. runs the forward (``Model.forward_prepared``, or ``Model.sample_next``
    to sample on the device);
 4. reads the program's readbacks into gate scores for the *next* forward
@@ -136,7 +139,8 @@ class ForwardRecord:
 
     prefill: bool
     gen_step: int
-    frame: list[bool]
+    #: ``Program.frame``'s fire codes (0 off, 1 every row, 2 the last row).
+    frame: list[int]
     scores: dict[str, float] | None
     mask: list[bool] = field(repr=False)
 
@@ -222,9 +226,10 @@ class MelatoninSteering:
         self.scores = None
         self.records = []
 
-    def _begin(self, prefill: bool, thinking: bool, gen_step: int) -> None:
+    def _begin(self, prefill: bool, thinking: bool, gen_step: int, rows: int) -> None:
         frame = self.program.frame(
             prefill=prefill, thinking=thinking, gen_step=gen_step, scores=self.scores,
+            ends_prompt=prefill, rows=rows,
         )
         mask = self.wire.mask(frame) + self._extra
         self.prepared.set_active(mask)
@@ -237,10 +242,11 @@ class MelatoninSteering:
         self, ids: Sequence[int], *, prefill: bool, gen_step: int, thinking: bool = False,
         return_logits: bool = True,
     ) -> Any:
-        """One steered forward of the new tokens ``ids``; returns
-        melatonin's ``ForwardOutput`` (logits ``[1, T, V]``, readbacks by
-        tag) and scores the gates for the next forward."""
-        self._begin(prefill, thinking, gen_step)
+        """One steered forward of the new tokens ``ids`` (with ``prefill``,
+        the whole prompt); returns melatonin's ``ForwardOutput`` (logits
+        ``[1, T, V]``, readbacks by tag) and scores the gates for the next
+        forward."""
+        self._begin(prefill, thinking, gen_step, len(ids))
         out, _uploads = self.model.forward_prepared(
             [list(ids)], prepared=self.prepared, session=self.session,
             return_logits=return_logits,
@@ -303,6 +309,7 @@ class MelatoninSteering:
                 prefill=step == 0,
                 thinking=thinking(generated) if thinking is not None else False,
                 gen_step=step,
+                rows=len(pending),
             )
             sample = self.model.sample_next(
                 [pending], session=self.session, hooks=self.prepared,

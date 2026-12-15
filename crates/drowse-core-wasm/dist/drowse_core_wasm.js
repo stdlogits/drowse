@@ -999,6 +999,17 @@ export class MelatoninWire {
         return v1;
     }
     /**
+     * Whether each action (`1`) is a write's last-row form, active when its
+     * control fires on the last row alone.
+     * @returns {Uint8Array}
+     */
+    get actionLast() {
+        const ret = wasm.melatoninwire_actionLast(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
      * The `f32` payloads the JSON's `*_buf_idx` fields index.
      * @returns {Float32Array[]}
      */
@@ -1035,7 +1046,7 @@ export class MelatoninWire {
     }
     /**
      * melatonin's active mask (`1` active) for a forward whose controls
-     * fire as `frame` (`Program.frame`).
+     * fire as `frame` (`Program.frame`'s fire codes).
      * @param {Uint8Array | boolean[]} frame
      * @returns {Uint8Array}
      */
@@ -1129,28 +1140,34 @@ export class Program {
         return ret >>> 0;
     }
     /**
-     * Which controls fire in one forward (`1` fires), from the prefill
-     * flag, the thinking phase, `genStep` (the index of the generated token
-     * the forward produces: 0 for the prefill, 1 for the first decode step)
-     * and the last forward's gate scores (a missing one leaves its gate
-     * shut).
+     * Where each control fires in one forward, as fire codes (`0` off, `1`
+     * every row, `2` the last row alone), from the prefill flag, the
+     * thinking phase, `genStep` (the index of the generated token the
+     * forward produces: 0 for the prefill, whose last row samples the first
+     * token, 1 for the first decode step), the last forward's gate scores (a
+     * missing one leaves its gate shut), `endsPrompt` (a prefill whose last
+     * row is the prompt's last position, generated position 0) and `rows`
+     * (the forward's row count; 0 when unknown).
      * @param {boolean} prefill
      * @param {boolean} thinking
      * @param {number} genStep
      * @param {GateScores | null} [scores]
+     * @param {boolean} [endsPrompt]
+     * @param {number} [rows]
      * @returns {Uint8Array}
      */
-    frame(prefill, thinking, genStep, scores) {
+    frame(prefill, thinking, genStep, scores, endsPrompt, rows) {
         const val1 = +prefill;
         const val2 = +thinking;
         const val3 = +genStep;
-        const ret = wasm.program_frame(this.__wbg_ptr, val1, val2, val3, isLikeNone(scores) ? 0 : addToExternrefTable0(scores));
+        const val4 = +(isLikeNone(rows) ? Number.MAX_SAFE_INTEGER : (rows) >>> 0);
+        const ret = wasm.program_frame(this.__wbg_ptr, val1, val2, val3, isLikeNone(scores) ? 0 : addToExternrefTable0(scores), isLikeNone(endsPrompt) ? 0xFFFFFF : endsPrompt ? 1 : 0, val4);
         if (ret[3]) {
             throw takeFromExternrefTable0(ret[2]);
         }
-        var v4 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        var v5 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
-        return v4;
+        return v5;
     }
     /**
      * The program `toJson` wrote, checked so it executes as safely as a
@@ -2513,7 +2530,9 @@ export function termParts(steering) {
 }
 
 /**
- * Whether `control` fires in one forward (`scores` by probe key).
+ * Whether `control` fires at one position (`scores` by probe key): a
+ * prompt position (`prefill`) or generated position `genStep` (0 is the
+ * prompt's last position, which samples the first generated token).
  * @param {Control} control
  * @param {boolean} prefill
  * @param {boolean} thinking

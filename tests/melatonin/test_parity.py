@@ -75,7 +75,7 @@ CURVED_CASES = [
 ]
 
 
-def _gates_mixed(frames: list[list[bool]], program: Any) -> bool:
+def _gates_mixed(frames: list[list[int]], program: Any) -> bool:
     """Whether some gated control fired and some stayed shut on a decode
     step (no gate fires in the prefill: it has no last forward)."""
     gated = [i for i, c in enumerate(program.controls) if c[6] is not None]
@@ -166,3 +166,32 @@ def test_curved_writes_match_torch_and_the_reference(
     print(  # noqa: T201 — the parity run reports its numbers
         f"{expr}: layer-local vs f64 reference {worst:.1e}")
     assert worst <= 1e-5
+
+
+@pytest.mark.parametrize("n", [1, 3])
+@pytest.mark.parametrize("family", ["qwen3", "gpt2"])
+def test_first_n_steers_exactly_n_generated_tokens(
+    parity_rigs: dict[str, Any], family: str, n: int,
+) -> None:
+    """``@first:N`` steers generated positions 0 to N − 1 (a9, 2026-12-15):
+    the prompt's last position, on the prefill's last row alone, then the
+    decode steps producing tokens 1 to N − 1.  The prefill's other rows match
+    an unsteered prefill and its last row does not; torch and melatonin (the
+    push and the unit write each in its last-row form there) agree."""
+    session, model = parity_rigs[family]
+    expr = f"2 a@first:{n} + !neuron/L1n3@first:{n}"
+    t = run_torch(session, expr)
+    m = run_melatonin(model, t)
+    p = compare(t, m)
+    print(  # noqa: T201 — the parity run reports its numbers
+        f"{family} {expr}: {p.summary()}")
+    assert [frame[1] for frame in t.frames] == [2] + [1] * (n - 1) + [0] * (len(t.frames) - n)
+    assert p.frames_match, (t.frames, m.frames)
+    assert p.resid <= 1e-5 and p.logits <= 1e-5, p.summary()
+    assert p.tokens_match and p.generated_match, (t.tokens, m.argmax, m.generated)
+    # A control that never fires within the run: the program's shape, unsteered.
+    u = run_torch(session, "2 a@after:1000")
+    for layer, rows in t.resid[0].items():
+        assert np.abs(rows[:-1] - u.resid[0][layer][:-1]).max() <= 1e-6, layer
+    assert rel(t.resid[0][max(t.resid[0])][-1], u.resid[0][max(u.resid[0])][-1]) > 1e-3
+    assert rel(t.logits[0], u.logits[0]) > 1e-3, "the first token's distribution moved"

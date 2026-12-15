@@ -127,6 +127,7 @@ function wireOut(wire) {
     buffers: wire.buffers.map(f32Digest),
     num_actions: wire.numActions,
     action_controls: Array.from(wire.actionControls),
+    action_last: Array.from(wire.actionLast, (last) => last === 1),
     control_actions: wire.controlActions,
     reads: wire.reads(),
     state: wire.state,
@@ -150,15 +151,18 @@ function caseOut(spec) {
     };
   });
   const frames = [];
-  for (const [prefill, thinking, genStep] of INPUTS.states) {
+  for (const [prefill, endsPrompt, rows, thinking, genStep] of INPUTS.states) {
     for (const scores of spec.scores) {
       // The aligned form (null where a score is missing) and the keyed form agree.
       const aligned = keys.map((key) => (key in scores ? num(scores[key]) : null));
       const keyed = Object.fromEntries(Object.entries(scores).map(([k, v]) => [k, num(v)]));
-      const frame = program.frame(prefill, thinking, genStep, aligned);
-      assert.deepEqual(program.frame(prefill, thinking, genStep, keyed), frame);
-      assert.deepEqual(program.frame(prefill, thinking, genStep, new Map(Object.entries(keyed))), frame);
-      frames.push(`${bits(frame)}|${bits(wire.mask(frame))}`);
+      const frame = program.frame(prefill, thinking, genStep, aligned, endsPrompt, rows);
+      assert.deepEqual(program.frame(prefill, thinking, genStep, keyed, endsPrompt, rows), frame);
+      assert.deepEqual(
+        program.frame(prefill, thinking, genStep, new Map(Object.entries(keyed)), endsPrompt, rows),
+        frame,
+      );
+      frames.push(`${Array.from(frame).join("")}|${bits(wire.mask(frame))}`);
     }
   }
   return {

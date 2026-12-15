@@ -88,6 +88,10 @@ class ReplayForward:
     #: authored turn's thinking rows, then its visible rows, each at its
     #: channel's render position.
     runs: tuple[tuple[int, int], ...] = ()
+    #: Whether ``ids[:, :prompt_length]`` is a generation's whole prompt, so
+    #: its last position produced raw token 0 (a generated node) rather than
+    #: lying inside a prompt (an authored turn's token).
+    ends_prompt: bool = False
 
     @property
     def position(self) -> int:
@@ -132,7 +136,9 @@ def _forward(model: nn.Module, ids: torch.Tensor) -> None:
 class ReplaySegment:
     """One forward of a replay: positions ``[start, stop)`` under one trigger
     state (the prompt's ``prefill``, or decode step ``gen_step``: the forward
-    producing raw token ``gen_step``).  ``gate``, when set, scores the probe
+    producing raw token ``gen_step``).  ``ends_prompt``: a prefill whose last
+    position is the generation prompt's, which produced raw token 0, so a
+    generated-scope trigger steers it.  ``gate``, when set, scores the probe
     gates after this forward for the next one (the decode loop's
     ``score_callback``)."""
 
@@ -140,23 +146,29 @@ class ReplaySegment:
     stop: int
     prefill: bool
     gen_step: int
+    ends_prompt: bool = False
     gate: GateScores | None = field(default=None, compare=False, repr=False)
 
 
 def replay_segments(
     prompt_length: int, length: int, triggers: Iterable[Trigger], *, can_think: bool,
-    gate: GateScores | None = None,
+    ends_prompt: bool, gate: GateScores | None = None,
 ) -> tuple[ReplaySegment, ...]:
     """The forwards that replay ``length`` positions the way generation ran
     them under ``triggers`` (every open steering term's trigger).
 
-    Generation prefills ``[0, prompt_length)`` in one forward, then decode
-    step ``k`` produces raw token ``k`` at position ``prompt_length + k − 1``.
-    With every trigger ``Trigger.BOTH`` each position is steered alike and
-    one forward over ``[0, length)`` is exact.  Otherwise the prefill is one
-    segment and the decode positions split wherever a trigger's activity
-    changes (``@first:N``, ``@after:N``), each segment evaluated by
-    :meth:`Trigger.active` itself.  A probe gate fires on the generation's
+    Generation prefills ``[0, prompt_length)`` in one forward, whose last
+    position produces raw token 0, then decode step ``k`` produces raw token
+    ``k`` at position ``prompt_length + k − 1``.  With every trigger
+    ``Trigger.BOTH`` each position is steered alike and one forward over
+    ``[0, length)`` is exact.  Otherwise the prefill is one segment and the
+    decode positions split wherever a trigger's activity changes
+    (``@first:N``, ``@after:N``), each segment evaluated by
+    :meth:`Trigger.active` itself.  ``ends_prompt`` says the prompt is a
+    generation's (a generated node, not an authored turn's token): the
+    prefill segment reaching ``prompt_length`` then ends it, and its last
+    position, generated position 0, takes the generated-scope triggers
+    there (``Program.frame``).  A probe gate fires on the generation's
     live probe scores, which the node does not record: with ``gate`` (the
     replay's own gate scorer) every decode position is its own forward and
     the gates read the replay's scores after each one, as the decode loop
@@ -164,19 +176,23 @@ def replay_segments(
     refused.  Raises :class:`~drowse.errors.SteeringCompositionError` (422)
     for a probe gate without ``gate`` and, when the family can think
     (``can_think``), for a thinking-phase window (``@after``, ``@thinking``),
-    whose firing follows the decode loop's thinking state, both only when
-    there is a decode position to replay (``length > prompt_length``): the
-    prefill fires neither.
+    whose firing follows the decode loop's thinking state.  The gate only
+    when there is a decode position to replay (``length > prompt_length``),
+    since no prefill row fires one; the phase window as soon as the replay
+    reaches generated position 0 (the prompt's last position, with
+    ``ends_prompt``), whose phase is the one the prompt ended in.
     """
     windowed = list(dict.fromkeys(t for t in triggers if t != Trigger.BOTH))
     if not windowed:
         return (ReplaySegment(0, int(length), prefill=False, gen_step=0),)
     # A replay with no decode position (a prompt token, or raw token 0) is
-    # the prefill alone, where every trigger reads its prompt slot and a
-    # probe gate stays shut (``Trigger.active``): nothing to refuse.
+    # the prefill alone, where a probe gate stays shut (``Trigger.active``);
+    # raw token 0's prefill ends the prompt, whose last row a phase window
+    # reads in the phase the prompt ended in, which the node does not record.
     decoded = int(length) > int(prompt_length)
+    ends = ends_prompt and int(length) >= int(prompt_length)
     gated = decoded and any(t.generated and t.gate is not None for t in windowed)
-    phased = decoded and can_think and any(
+    phased = ends and can_think and any(
         t.generated and t.thinking != t.response for t in windowed
     )
     if (gated and gate is None) or phased:
@@ -197,7 +213,9 @@ def replay_segments(
         prefill_stop = min(int(prompt_length), int(length))
         stepped: list[ReplaySegment] = []
         if prefill_stop > 0:
-            stepped.append(ReplaySegment(0, prefill_stop, prefill=True, gen_step=0, gate=gate))
+            stepped.append(ReplaySegment(
+                0, prefill_stop, prefill=True, gen_step=0, ends_prompt=ends, gate=gate,
+            ))
         stepped.extend(
             ReplaySegment(
                 position, position + 1, prefill=False,
@@ -213,7 +231,7 @@ def replay_segments(
     prefill_stop = min(int(prompt_length), int(length))
     segments: list[ReplaySegment] = []
     if prefill_stop > 0:
-        segments.append(ReplaySegment(0, prefill_stop, prefill=True, gen_step=0))
+        segments.append(ReplaySegment(0, prefill_stop, prefill=True, gen_step=0, ends_prompt=ends))
     start = prefill_stop
     while start < length:
         step = start - int(prompt_length) + 1
@@ -271,6 +289,7 @@ def drive_segments(
                 window.final = i == len(segments) - 1
                 steering.begin_forward(
                     prefill=segment.prefill,
+                    ends_prompt=segment.ends_prompt,
                     gen_step=segment.gen_step,
                     sink_column=0 if segment.start == 0 else None,
                     scores=scores,
@@ -401,7 +420,8 @@ class TokenReplayer:
         (422) for a term whose firing the node does not record."""
         return replay_segments(
             forward.prompt_length, int(forward.ids.shape[1]), self._open_triggers(),
-            can_think=bool(self._traits.supports_thinking), gate=forward.gate,
+            can_think=bool(self._traits.supports_thinking),
+            ends_prompt=forward.ends_prompt, gate=forward.gate,
         )
 
     def __call__(
@@ -509,8 +529,9 @@ class TokenReplayer:
         """Open ``steering``, take the exclusive-GPU section, build the
         producing ids there and hand ``run`` the :class:`ReplayForward`
         (its last ``raw_index`` positions decoded, the rest prompt; an
-        authored turn's ``runs`` place its rows, a generated node's one run
-        starts where its prompt ends)."""
+        authored turn's ``runs`` place its rows, a generated node's
+        (``gated``) one run starts where its prompt ends, and that prompt is
+        the generation's, ending at generated position 0)."""
         # The steering scope opens OUTSIDE the exclusive-GPU section: the
         # composer's push/pop take the generation lock blocking, so nesting
         # the scope inside the exclusive guard would self-deadlock.
@@ -542,6 +563,7 @@ class TokenReplayer:
                         raw_index=raw_index,
                         gate=gate,
                         runs=runs if runs is not None else ((0, prompt_length),),
+                        ends_prompt=gated,
                     ))
         return (
             ReplayedToken(

@@ -471,6 +471,7 @@ def _stepwise_pools(
             # column 0; an incremental step does not.
             steering.begin_forward(
                 prefill=step == 0,
+                ends_prompt=step == 0,
                 thinking=step < n_thinking,
                 gen_step=step,
                 sink_column=0 if past is None else None,

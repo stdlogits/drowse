@@ -168,7 +168,7 @@ across Python, YAML, OpenAI, Ollama, or the native API.
 | `%label` or `%x,y,…` | Choose a named node or coordinates on a manifold |
 | `{12-20}`, `{4-8,20}`, `{workspace}` | Act only at these layers (after the selector, before `@`) |
 | `@prompt`, `@response`, `@after`, `@thinking`, … | Restrict the token phase where a term applies |
-| `@first:N`, `@after:N` | Restrict a term to a counted decode window |
+| `@first:N`, `@after:N` | Restrict a term to the first N generated tokens, or those after them |
 | `@when:<probe><op><value>` | Apply a term only while a live probe gate is true |
 | `jlens/<word>`, `jlens/#<id>`, `sae/<id>` | Steer toward saying a token (the whitener-raised vector of its R-lens read) or along an SAE decoder row |
 | `slens/<word>`, `slens/#<id>` | Steer toward having read a token: its S-lens footprint at each layer, raised to a vector |

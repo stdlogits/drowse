@@ -13,7 +13,7 @@ use super::*;
 use crate::fit::subspace::Matrix;
 use crate::ir::{Cmp, Control, ProbeGate};
 use crate::program::{
-    Ablate, LayerOps, ModelShape, PROGRAM_FORMAT, ReadRows, Rows, SitePoint, SparseExpert,
+    Ablate, Fire, LayerOps, ModelShape, PROGRAM_FORMAT, ReadRows, Rows, SitePoint, SparseExpert,
     SparseNeuron, TriggerState, WriteRows,
 };
 use crate::reads::{Channel, GateSource, ReadOp};
@@ -245,7 +245,7 @@ fn affine_writes_match_the_reference() {
     let pushes = actions(&wire);
     assert_eq!(pushes[1]["rank"], 2);
     assert_eq!(pushes[1]["dim"], D);
-    for frame in [[true, false], [true, true]] {
+    for frame in [[Fire::All, Fire::Off], [Fire::All, Fire::All]] {
         let mask = wire.mask(&frame).unwrap();
         for layer in [1, 3] {
             let mut want = hidden(5, D as usize, 0.1 * layer as f32);
@@ -260,6 +260,77 @@ fn affine_writes_match_the_reference() {
             );
             assert!(max_diff(&want, &got) < 1e-5, "{}", max_diff(&want, &got));
         }
+    }
+}
+
+#[test]
+fn a_generated_scope_write_takes_the_prompts_last_row_in_its_last_row_form() {
+    // `@first:2` fires on generated positions 0 and 1: the last row of the
+    // forward that ends the prompt, then the first decode step.
+    let controls = vec![Control::BOTH, Control::first(2)];
+    let layers = BTreeMap::from([(
+        1,
+        LayerOps {
+            residual: vec![affine(1, true, 2)],
+            units: vec![UnitWrite::Dense(DenseUnits {
+                control: 1,
+                point: SitePoint::MlpAct,
+                width: 12,
+                coords: vec![1, 4],
+                keep: vec![0.0, 0.5],
+                shift: vec![0.25, -1.0],
+                from_position: 1,
+            })],
+        },
+    )]);
+    let p = program(controls, layers);
+    let wire = p.to_melatonin_wire(&sites(), &BTreeMap::new()).unwrap();
+    // Each action, then its last-row twin.
+    assert_eq!(wire.action_controls, [1, 1, 1, 1, 1, 1]);
+    assert_eq!(wire.action_last, [false, true, false, true, false, true]);
+    let acts = actions(&wire);
+    assert_eq!(
+        acts[0]["positions"],
+        serde_json::json!({"kind": "from_abs", "start": 1})
+    );
+    assert_eq!(acts[1]["positions"], serde_json::json!({"kind": "last"}));
+    let state = |prefill, ends_prompt, rows, gen_step| TriggerState {
+        prefill,
+        ends_prompt,
+        rows,
+        thinking: false,
+        gen_step,
+        gates: &[],
+    };
+    // A prompt chunk short of the end, the chunk that ends it, a prompt of
+    // one token (the attention sink alone), and decode steps 1 and 2.
+    for (st, offset) in [
+        (state(true, false, 5, 0), 0),
+        (state(true, true, 5, 0), 5),
+        (state(true, true, 1, 0), 0),
+        (state(false, false, 1, 1), 10),
+        (state(false, false, 1, 2), 11),
+    ] {
+        let frame = p.frame(&st);
+        let mask = wire.mask(&frame).unwrap();
+        let rows = st.rows as usize;
+        let sink = (offset == 0).then_some(0);
+        let mut want = hidden(rows, D as usize, 0.3);
+        let mut got = want.clone();
+        apply_residual(&p, 1, &mut want, &frame, &mut []).unwrap();
+        interpret(&wire, &mask, "blocks.1.resid_post", &mut got, offset);
+        assert!(max_diff(&want, &got) < 1e-5, "{st:?}");
+        let mut want = hidden(rows, 12, 0.4);
+        let mut got = want.clone();
+        apply_units(&p, 1, SitePoint::MlpAct, &mut want, &frame, sink).unwrap();
+        interpret(&wire, &mask, "blocks.1.mlp.act", &mut got, offset);
+        assert!(max_diff(&want, &got) < 1e-6, "{st:?}");
+        let fired = match (st.prefill, st.ends_prompt, st.gen_step) {
+            (true, false, _) | (false, _, 2) => Fire::Off,
+            (true, true, _) if rows > 1 => Fire::Last,
+            _ => Fire::All,
+        };
+        assert_eq!(frame[1], fired, "{st:?}");
     }
 }
 
@@ -296,14 +367,14 @@ fn dense_unit_writes_match_the_reference_past_the_sink() {
         acts[0]["positions"],
         serde_json::json!({"kind": "from_abs", "start": 1})
     );
-    let mask = wire.mask(&[true]).unwrap();
+    let mask = wire.mask(&[Fire::All]).unwrap();
     for (point, width) in [(SitePoint::MlpAct, 12), (SitePoint::AttnZ, 8)] {
         // A prefill from position 0 (the sink keeps its row), then a decode
         // step at position 5.
         for (t, offset, sink) in [(4, 0, Some(0)), (1, 5, None)] {
             let mut want = hidden(t, width, 0.4);
             let mut got = want.clone();
-            apply_units(&p, 2, point, &mut want, &[true], sink).unwrap();
+            apply_units(&p, 2, point, &mut want, &[Fire::All], sink).unwrap();
             interpret(
                 &wire,
                 &mask,
@@ -514,6 +585,8 @@ fn reads_follow_the_writes_and_share_residual_rows() {
     // The gated pushes run only when their controls fire; reads always.
     let frame = p.frame(&TriggerState {
         prefill: false,
+        ends_prompt: false,
+        rows: 1,
         thinking: false,
         gen_step: 1,
         gates: &[0.9, 0.1, f64::NAN, f64::NAN, f64::NAN, f64::NAN],
@@ -522,7 +595,7 @@ fn reads_follow_the_writes_and_share_residual_rows() {
         wire.mask(&frame).unwrap(),
         [true, false, true, true, true, true, true, true]
     );
-    assert_eq!(wire.mask(&[true]).unwrap_err().kind, ErrorKind::Value);
+    assert_eq!(wire.mask(&[Fire::All]).unwrap_err().kind, ErrorKind::Value);
 }
 
 #[test]

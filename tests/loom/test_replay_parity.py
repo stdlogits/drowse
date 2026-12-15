@@ -101,4 +101,4 @@ def test_a_thinking_phase_window_still_refuses_the_replay() -> None:
 
     for phase in (Trigger.AFTER_THINKING, Trigger.THINKING_ONLY):
         with pytest.raises(SteeringCompositionError, match="thinking-phase"):
-            replay_segments(5, 9, [phase], can_think=True, gate=lambda _step: {})
+            replay_segments(5, 9, [phase], can_think=True, ends_prompt=True, gate=lambda _step: {})

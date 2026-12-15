@@ -488,11 +488,14 @@ impl JsProgram {
         to_js(&out)
     }
 
-    /// Which controls fire in one forward (`1` fires), from the prefill
-    /// flag, the thinking phase, `genStep` (the index of the generated token
-    /// the forward produces: 0 for the prefill, 1 for the first decode step)
-    /// and the last forward's gate scores (a missing one leaves its gate
-    /// shut).
+    /// Where each control fires in one forward, as fire codes (`0` off, `1`
+    /// every row, `2` the last row alone), from the prefill flag, the
+    /// thinking phase, `genStep` (the index of the generated token the
+    /// forward produces: 0 for the prefill, whose last row samples the first
+    /// token, 1 for the first decode step), the last forward's gate scores (a
+    /// missing one leaves its gate shut), `endsPrompt` (a prefill whose last
+    /// row is the prompt's last position, generated position 0) and `rows`
+    /// (the forward's row count; 0 when unknown).
     pub fn frame(
         &self,
         prefill: bool,
@@ -501,18 +504,23 @@ impl JsProgram {
         #[wasm_bindgen(unchecked_optional_param_type = "GateScores | null")] scores: Option<
             JsValue,
         >,
+        #[wasm_bindgen(js_name = endsPrompt, unchecked_optional_param_type = "boolean")]
+        ends_prompt: Option<bool>,
+        #[wasm_bindgen(unchecked_optional_param_type = "number")] rows: Option<u32>,
     ) -> JsResult<Vec<u8>> {
         let gates = gates_of(&self.inner.gate_keys, scores)?;
         Ok(self
             .inner
             .frame(&TriggerState {
                 prefill,
+                ends_prompt: ends_prompt.unwrap_or(false),
+                rows: rows.unwrap_or(0),
                 thinking,
                 gen_step,
                 gates: &gates,
             })
             .into_iter()
-            .map(u8::from)
+            .map(|fire| fire.code())
             .collect())
     }
 
@@ -627,7 +635,9 @@ impl JsProgram {
 
 // -------------------------------------------------------------- functions ---
 
-/// Whether `control` fires in one forward (`scores` by probe key).
+/// Whether `control` fires at one position (`scores` by probe key): a
+/// prompt position (`prefill`) or generated position `genStep` (0 is the
+/// prompt's last position, which samples the first generated token).
 #[wasm_bindgen(js_name = triggerFires)]
 pub fn trigger_fires(
     #[wasm_bindgen(unchecked_param_type = "Control")] control: JsValue,

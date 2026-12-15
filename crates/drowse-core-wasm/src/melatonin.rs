@@ -155,6 +155,17 @@ impl JsMelatoninWire {
         self.inner.action_controls.clone()
     }
 
+    /// Whether each action (`1`) is a write's last-row form, active when its
+    /// control fires on the last row alone.
+    #[wasm_bindgen(getter, js_name = actionLast)]
+    pub fn action_last(&self) -> Vec<u8> {
+        self.inner
+            .action_last
+            .iter()
+            .map(|l| u8::from(*l))
+            .collect()
+    }
+
     /// The action ids each control gates, by control.
     #[wasm_bindgen(getter, js_name = controlActions, unchecked_return_type = "number[][]")]
     pub fn control_actions(&self) -> JsResult<JsValue> {
@@ -174,12 +185,12 @@ impl JsMelatoninWire {
     }
 
     /// melatonin's active mask (`1` active) for a forward whose controls
-    /// fire as `frame` (`Program.frame`).
+    /// fire as `frame` (`Program.frame`'s fire codes).
     pub fn mask(
         &self,
         #[wasm_bindgen(unchecked_param_type = "Uint8Array | boolean[]")] frame: &[u8],
     ) -> JsResult<Vec<u8>> {
-        let frame: Vec<bool> = frame.iter().map(|f| *f != 0).collect();
+        let frame = crate::frame_in(frame)?;
         Ok(core(self.inner.mask(&frame))?
             .into_iter()
             .map(u8::from)

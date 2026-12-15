@@ -95,6 +95,21 @@ pub(crate) fn core<T>(py: Python<'_>, result: drowse_core::Result<T>) -> PyResul
     result.map_err(|error| to_py_err(py, error))
 }
 
+/// A frame from Python: one fire code per control (`0` off, `1` every row,
+/// `2` the last row; `Program.frame` gives them, and `False` / `True` read
+/// as off / every row).
+pub(crate) fn frame_in(frame: Vec<u32>) -> PyResult<Vec<drowse_core::program::Fire>> {
+    frame
+        .into_iter()
+        .map(|code| {
+            u8::try_from(code)
+                .ok()
+                .and_then(drowse_core::program::Fire::from_code)
+                .ok_or_else(|| PyValueError::new_err(format!("fire code {code} is not 0, 1 or 2")))
+        })
+        .collect()
+}
+
 // ------------------------------------------------------- selector index ---
 
 /// The installed manifolds, built once per tree state by

@@ -40,8 +40,10 @@ use std::collections::BTreeMap;
 
 use crate::error::{CoreError, ErrorKind, Result};
 use crate::melatonin::wire::{Action, Envelope, HOOK_WIRE_FORMAT, Positions, Workgroups};
-use crate::melatonin::{MelatoninSites, SparseDownRows, WireRead, WireState, emit_program_into};
-use crate::program::{ControlId, Program};
+use crate::melatonin::{
+    MelatoninSites, SparseDownRows, WireRead, WireState, action_active, emit_program_into,
+};
+use crate::program::{ControlId, Fire, Program};
 use crate::reads::UNIT_SCALE_FLOOR;
 
 /// Name of the single shared `StateBank` slot holding all layers' reduced
@@ -407,6 +409,9 @@ pub struct ActivityWire {
     pub num_actions: usize,
     /// Control id for each steering write action (indices `replay_actions .. replay_actions + steering_write_controls.len()`).
     pub steering_write_controls: Vec<ControlId>,
+    /// Whether each steering write action is its write's last-row form
+    /// (parallel to `steering_write_controls`; see the wire's `action_last`).
+    pub steering_write_last: Vec<bool>,
     /// Number of trailing steering read actions (always active in `mask`).
     pub steering_read_actions: usize,
     /// The action ids in `json` each steering control gates, indexed by `ControlId` (empty when unsteered).
@@ -424,9 +429,11 @@ impl ActivityWire {
     ///
     /// Replay reducer actions and steering gate reads stay `true`
     /// unconditionally (measurements are never gated, including on out-of-span
-    /// all-false frames); steering write actions follow `frame[control]`.
-    /// When unsteered (`control_actions.is_empty()`), `frame` must be empty.
-    pub fn mask(&self, frame: &[bool]) -> Result<Vec<bool>> {
+    /// all-off frames); steering write actions follow `frame[control]`, a
+    /// write's last-row form running on [`Fire::Last`] and its ordinary form
+    /// on [`Fire::All`]. When unsteered (`control_actions.is_empty()`),
+    /// `frame` must be empty.
+    pub fn mask(&self, frame: &[Fire]) -> Result<Vec<bool>> {
         if frame.len() != self.control_actions.len() {
             return Err(value_err(format!(
                 "frame has {} entries for {} controls",
@@ -436,8 +443,12 @@ impl ActivityWire {
         }
         let mut out = Vec::with_capacity(self.num_actions);
         out.resize(self.replay_actions, true);
-        for &cid in &self.steering_write_controls {
-            out.push(frame[cid as usize]);
+        for (&cid, &last) in self
+            .steering_write_controls
+            .iter()
+            .zip(&self.steering_write_last)
+        {
+            out.push(action_active(frame, cid, last));
         }
         out.extend(std::iter::repeat_n(true, self.steering_read_actions));
         debug_assert_eq!(out.len(), self.num_actions);
@@ -924,26 +935,39 @@ pub fn build_activity_wire_with_steering(
     let replay_actions = actions.len();
 
     // Optionally append steering program writes and reads after replay reducers.
-    let (steering_write_controls, steering_read_actions, control_actions, reads) =
-        if let Some((program, sites, down)) = steering {
-            let (all_controls, n_writes, reads) =
-                emit_program_into(program, sites, down, &mut actions, &mut buffers, &mut state)?;
-            let n_reads = all_controls.len() - n_writes;
-            let write_controls = all_controls[..n_writes].to_vec();
-            let mut control_actions = vec![Vec::new(); program.controls.len()];
-            for (offset, &cid) in write_controls.iter().enumerate() {
-                let slot = control_actions.get_mut(cid as usize).ok_or_else(|| {
-                    value_err(format!(
-                        "a write names control {cid} of {}",
-                        program.controls.len()
-                    ))
-                })?;
-                slot.push((replay_actions + offset) as u32);
-            }
-            (write_controls, n_reads, control_actions, reads)
-        } else {
-            (Vec::new(), 0, Vec::new(), Vec::new())
-        };
+    let (
+        steering_write_controls,
+        steering_write_last,
+        steering_read_actions,
+        control_actions,
+        reads,
+    ) = if let Some((program, sites, down)) = steering {
+        let emitted =
+            emit_program_into(program, sites, down, &mut actions, &mut buffers, &mut state)?;
+        let n_writes = emitted.n_writes;
+        let n_reads = emitted.controls.len() - n_writes;
+        let write_controls = emitted.controls[..n_writes].to_vec();
+        let write_last = emitted.last[..n_writes].to_vec();
+        let mut control_actions = vec![Vec::new(); program.controls.len()];
+        for (offset, &cid) in write_controls.iter().enumerate() {
+            let slot = control_actions.get_mut(cid as usize).ok_or_else(|| {
+                value_err(format!(
+                    "a write names control {cid} of {}",
+                    program.controls.len()
+                ))
+            })?;
+            slot.push((replay_actions + offset) as u32);
+        }
+        (
+            write_controls,
+            write_last,
+            n_reads,
+            control_actions,
+            emitted.reads,
+        )
+    } else {
+        (Vec::new(), Vec::new(), 0, Vec::new(), Vec::new())
+    };
 
     let mut state_slots: BTreeMap<&str, u32> = BTreeMap::new();
     for s in &state {
@@ -965,6 +989,7 @@ pub fn build_activity_wire_with_steering(
         replay_actions,
         num_actions,
         steering_write_controls,
+        steering_write_last,
         steering_read_actions,
         control_actions,
         reads,

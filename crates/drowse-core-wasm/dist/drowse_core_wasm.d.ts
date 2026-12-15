@@ -558,7 +558,7 @@ export class MelatoninWire {
     [Symbol.dispose](): void;
     /**
      * melatonin's active mask (`1` active) for a forward whose controls
-     * fire as `frame` (`Program.frame`).
+     * fire as `frame` (`Program.frame`'s fire codes).
      */
     mask(frame: Uint8Array | boolean[]): Uint8Array;
     /**
@@ -569,6 +569,11 @@ export class MelatoninWire {
      * Each action's control (reads are control 0, always on).
      */
     readonly actionControls: Uint32Array;
+    /**
+     * Whether each action (`1`) is a write's last-row form, active when its
+     * control fires on the last row alone.
+     */
+    readonly actionLast: Uint8Array;
     /**
      * The `f32` payloads the JSON's `*_buf_idx` fields index.
      */
@@ -599,13 +604,16 @@ export class Program {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * Which controls fire in one forward (`1` fires), from the prefill
-     * flag, the thinking phase, `genStep` (the index of the generated token
-     * the forward produces: 0 for the prefill, 1 for the first decode step)
-     * and the last forward's gate scores (a missing one leaves its gate
-     * shut).
+     * Where each control fires in one forward, as fire codes (`0` off, `1`
+     * every row, `2` the last row alone), from the prefill flag, the
+     * thinking phase, `genStep` (the index of the generated token the
+     * forward produces: 0 for the prefill, whose last row samples the first
+     * token, 1 for the first decode step), the last forward's gate scores (a
+     * missing one leaves its gate shut), `endsPrompt` (a prefill whose last
+     * row is the prompt's last position, generated position 0) and `rows`
+     * (the forward's row count; 0 when unknown).
      */
-    frame(prefill: boolean, thinking: boolean, genStep: number, scores?: GateScores | null): Uint8Array;
+    frame(prefill: boolean, thinking: boolean, genStep: number, scores?: GateScores | null, endsPrompt?: boolean, rows?: number): Uint8Array;
     /**
      * The program `toJson` wrote, checked so it executes as safely as a
      * composed one (a `RequestError` otherwise).
@@ -996,7 +1004,9 @@ export function termLayers(name: string, source: TermSource, layers: LayerScope,
 export function termParts(steering: Steering): TermPart[];
 
 /**
- * Whether `control` fires in one forward (`scores` by probe key).
+ * Whether `control` fires at one position (`scores` by probe key): a
+ * prompt position (`prefill`) or generated position `genStep` (0 is the
+ * prompt's last position, which samples the first generated token).
  */
 export function triggerFires(control: Control, prefill: boolean, thinking: boolean, genStep: number, scores?: Map<string, number> | Record<string, number> | null): boolean;
 
@@ -1134,6 +1144,7 @@ export interface InitOutput {
     readonly manifold_share: (a: number, b: number) => [number, number];
     readonly manifold_sigmaLayers: (a: number) => [number, number];
     readonly melatoninwire_actionControls: (a: number) => [number, number];
+    readonly melatoninwire_actionLast: (a: number) => [number, number];
     readonly melatoninwire_buffers: (a: number) => any;
     readonly melatoninwire_controlActions: (a: number) => [number, number, number];
     readonly melatoninwire_json: (a: number) => [number, number];
@@ -1150,7 +1161,7 @@ export interface InitOutput {
     readonly program_controls: (a: number) => [number, number, number];
     readonly program_dModel: (a: number) => number;
     readonly program_format: (a: number) => number;
-    readonly program_frame: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly program_frame: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
     readonly program_fromJson: (a: number, b: number) => [number, number, number];
     readonly program_gateKeys: (a: number) => [number, number];
     readonly program_gateSources: (a: number) => [number, number, number];

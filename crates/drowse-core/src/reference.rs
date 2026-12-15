@@ -8,7 +8,8 @@
 //! writes. Sparse unit writes need the model's expert weights and are left
 //! to the executors. One forward is one sequence (`T × D` rows): more than
 //! one row is a cold forward (every row seeds its foot from the origin);
-//! one row with a carried foot is warm. The last row's foot carries.
+//! one row with a carried foot is warm. The last row's foot carries. A
+//! write whose control fires [`Fire::Last`] acts on the last row alone.
 
 use crate::error::{CoreError, ErrorKind, Result};
 use crate::fit::domain::Domain;
@@ -16,7 +17,9 @@ use crate::fit::invert::SurfaceView;
 use crate::fit::linalg::symmetric_eigen;
 use crate::fit::math;
 use crate::fit::subspace::{CurvedSurface, Matrix, dot, eval_rbf, eval_rbf_jet};
-use crate::program::{Curved, DenseUnits, Program, ResidualWrite, Rows, SitePoint, UnitWrite};
+use crate::program::{
+    Curved, DenseUnits, Fire, Program, ResidualWrite, Rows, SitePoint, UnitWrite,
+};
 
 /// The principal-angle guard: a plane whose `sin θ` (or a column whose
 /// norm) falls below it does not rotate.
@@ -34,7 +37,7 @@ fn vector(values: &[f32]) -> Vec<f64> {
     values.iter().map(|v| f64::from(*v)).collect()
 }
 
-fn check_frame(program: &Program, frame: &[bool]) -> Result<()> {
+fn check_frame(program: &Program, frame: &[Fire]) -> Result<()> {
     if frame.len() != program.controls.len() {
         return Err(CoreError::new(
             ErrorKind::Value,
@@ -55,7 +58,7 @@ pub fn apply_residual(
     program: &Program,
     layer: u32,
     h: &mut Matrix,
-    frame: &[bool],
+    frame: &[Fire],
     feet: &mut [Option<Vec<f64>>],
 ) -> Result<()> {
     check_frame(program, frame)?;
@@ -69,9 +72,11 @@ pub fn apply_residual(
         return Ok(());
     };
     for write in &ops.residual {
-        if !frame[write.control() as usize] {
-            continue;
-        }
+        let rows = match frame[write.control() as usize] {
+            Fire::Off => continue,
+            Fire::All => 0..h.rows,
+            Fire::Last => h.rows.saturating_sub(1)..h.rows,
+        };
         match write {
             ResidualWrite::Affine(affine) => {
                 let push = affine.push.as_deref().map(vector);
@@ -83,7 +88,7 @@ pub fn apply_residual(
                         vector(&a.mean_proj),
                     )
                 });
-                for t in 0..h.rows {
+                for t in rows {
                     let row = h.row_mut(t);
                     let q: Option<Vec<f64>> = ablate.as_ref().map(|(read, _, scale, mean_proj)| {
                         (0..read.rows)
@@ -117,7 +122,7 @@ pub fn apply_residual(
                     None => (kernel.origin.clone(), curved.cold_steps),
                 };
                 let mut last = seed.clone();
-                for t in 0..h.rows {
+                for t in rows {
                     let (h_new, foot) = kernel.apply(h.row(t), &seed, steps)?;
                     h.row_mut(t).copy_from_slice(&h_new);
                     last = foot;
@@ -137,7 +142,7 @@ pub fn apply_units(
     layer: u32,
     point: SitePoint,
     x: &mut Matrix,
-    frame: &[bool],
+    frame: &[Fire],
     sink_column: Option<usize>,
 ) -> Result<()> {
     check_frame(program, frame)?;
@@ -148,22 +153,32 @@ pub fn apply_units(
         let UnitWrite::Dense(dense) = write else {
             continue;
         };
-        if dense.point != point || !frame[dense.control as usize] {
+        if dense.point != point {
             continue;
         }
-        apply_dense(dense, x, sink_column)?;
+        let rows = match frame[dense.control as usize] {
+            Fire::Off => continue,
+            Fire::All => 0..x.rows,
+            Fire::Last => x.rows.saturating_sub(1)..x.rows,
+        };
+        apply_dense(dense, x, rows, sink_column)?;
     }
     Ok(())
 }
 
-fn apply_dense(dense: &DenseUnits, x: &mut Matrix, sink_column: Option<usize>) -> Result<()> {
+fn apply_dense(
+    dense: &DenseUnits,
+    x: &mut Matrix,
+    rows: std::ops::Range<usize>,
+    sink_column: Option<usize>,
+) -> Result<()> {
     if x.cols != dense.width as usize {
         return Err(CoreError::new(
             ErrorKind::Value,
             format!("unit input has width {}, the write {}", x.cols, dense.width),
         ));
     }
-    for t in 0..x.rows {
+    for t in rows {
         if sink_column == Some(t) {
             continue;
         }

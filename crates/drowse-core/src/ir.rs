@@ -67,14 +67,56 @@ pub struct ProbeGate {
     pub threshold: f64,
 }
 
+/// Where a control fires in one forward: on none of its rows, on every row,
+/// or on the last row alone (the prompt's last position in the forward that
+/// ends it, which produces the first generated token). The binding codes are
+/// `0`, `1` and `2`, so a frame of booleans reads as off and every row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum Fire {
+    Off = 0,
+    All = 1,
+    Last = 2,
+}
+
+impl Fire {
+    /// The binding code (`0` off, `1` every row, `2` the last row).
+    pub fn code(self) -> u8 {
+        self as u8
+    }
+
+    /// The fire a binding code names; any other code is `None`.
+    pub fn from_code(code: u8) -> Option<Fire> {
+        match code {
+            0 => Some(Fire::Off),
+            1 => Some(Fire::All),
+            2 => Some(Fire::Last),
+            _ => None,
+        }
+    }
+
+    /// Whether the control fires on any row.
+    pub fn any(self) -> bool {
+        self != Fire::Off
+    }
+}
+
 /// When a term fires: Python's `Trigger`, as data.
 ///
-/// `prompt` covers the prefill; `generated` every decode step, narrowed by
-/// `thinking` / `response` to the phase the step is in; `first_n` / `after_n`
-/// window decode steps by `gen_step`; `gate` requires a probe reading. A
-/// gate never fires in the prefill. [`Control::fires`] evaluates one per
-/// forward (`Program::frame` does every control of a program at once). A
-/// field missing from JSON takes its value from [`Control::BOTH`].
+/// `prompt` covers the prompt's positions; `generated` every generated
+/// position, narrowed by `thinking` / `response` to the phase it is in;
+/// `first_n` / `after_n` window generated positions by `gen_step`; `gate`
+/// requires a probe reading. Generated position `n` is the one whose output
+/// samples generated token `n`: position 0 is the prompt's last position,
+/// which the prefill runs, and position `n ≥ 1` the decode step feeding
+/// token `n − 1` back. So `@first:N` steers exactly `N` generated tokens and
+/// `@after:N` those after the first `N`, and a generated-scope term steers
+/// the prompt's last position too (2026-12-15, a9: "the response" includes
+/// its first token). A gate never fires in the prefill, its last position
+/// included: its score comes after a forward. [`Control::fires`] evaluates
+/// one position; [`Control::fire`] one forward (`Program::frame` does every
+/// control of a program at once). A field missing from JSON takes its value
+/// from [`Control::BOTH`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Control {
@@ -111,7 +153,7 @@ impl Control {
         }
     }
 
-    /// The first `n` generated tokens (`@first:N`).
+    /// The first `n` generated tokens (`@first:N`), the first one included.
     pub fn first(n: u32) -> Control {
         Control {
             first_n: Some(n),
@@ -152,11 +194,13 @@ impl Control {
         *self == Control::BOTH
     }
 
-    /// Whether this control fires on a forward: the prefill (`prefill`) or
-    /// the decode step `gen_step`, inside a thinking section or not, with
-    /// `score` the gate's reading after the previous forward (NaN when there
-    /// is none, which shuts the gate). A gate never fires in the prefill:
-    /// its score comes after a forward.
+    /// Whether this control fires at one position: a prompt position
+    /// (`prefill`), or generated position `gen_step`, inside a thinking
+    /// section or not, with `score` the gate's reading after the previous
+    /// forward (NaN when there is none, which shuts the gate). A gate never
+    /// fires on a prompt position: its score comes after a forward. The
+    /// prompt's last position is both: [`Control::fire`] says how a forward
+    /// that ends the prompt steers it.
     pub fn fires(&self, prefill: bool, thinking: bool, gen_step: u32, score: f64) -> bool {
         if prefill {
             return self.gate.is_none() && self.prompt;
@@ -174,11 +218,51 @@ impl Control {
         }
     }
 
-    /// Whether the control steers the prompt prefill (its phase includes the
-    /// prompt and it carries no gate), so a cached unsteered prefix stops
-    /// matching.
+    /// Where this control fires on one forward: a prefill (`prefill`) whose
+    /// last row is the prompt's last position or not (`ends_prompt`), of
+    /// `rows` rows, or the decode step producing token `gen_step`. In a
+    /// prefill a prompt-scope control fires on every row; one that fires
+    /// only at generated position 0 (the thinking phase the prompt ends in,
+    /// no score) fires on the last row of the forward that ends the prompt,
+    /// which in a forward of one row is the whole forward ([`Fire::All`], so
+    /// an executor runs its ordinary actions there, which leave the
+    /// attention sink alone as every unit write does). A decode step, or a
+    /// replayed span of generated positions, fires on every row or none.
+    pub fn fire(
+        &self,
+        prefill: bool,
+        ends_prompt: bool,
+        rows: u32,
+        thinking: bool,
+        gen_step: u32,
+        score: f64,
+    ) -> Fire {
+        if self.fires(prefill, thinking, gen_step, score) {
+            Fire::All
+        } else if prefill && ends_prompt && self.fires(false, thinking, 0, f64::NAN) {
+            if rows == 1 { Fire::All } else { Fire::Last }
+        } else {
+            Fire::Off
+        }
+    }
+
+    /// Whether the control steers the prompt's positions (its phase
+    /// includes the prompt and it carries no gate). The prompt's last
+    /// position is also generated position 0, which [`Control::fire`] may
+    /// steer when this is false; a prefix cache that never holds the
+    /// prompt's last position (drowse's and drowse.ai's) stays valid under
+    /// such a control.
     pub fn fires_in_prefill(&self) -> bool {
         self.fires(true, false, 0, f64::NAN)
+    }
+
+    /// Whether a forward that ends the prompt can fire this control on its
+    /// last row alone ([`Fire::Last`]), in either thinking phase: an
+    /// executor that cannot select rows per forward (melatonin) emits a
+    /// last-row form of its writes.
+    pub fn may_fire_last(&self) -> bool {
+        !self.fires_in_prefill()
+            && (self.fires(false, false, 0, f64::NAN) || self.fires(false, true, 0, f64::NAN))
     }
 
     /// Python's `repr` of the equivalent `Trigger`, for error text.

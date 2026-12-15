@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 
 use crate::fit::domain::Domain;
 use crate::ir::Control;
+pub use crate::ir::Fire;
 use crate::reads::{GateSource, ReadOp};
 
 /// The program format; an executor refuses any other.
@@ -273,19 +274,31 @@ pub struct ModelShape {
     pub d_model: u32,
 }
 
-/// What a forward is, for [`Program::frame`]: the prefill or a decode
-/// step, the thinking phase, the generated token it produces, and each
-/// gate's last score in [`Program::gate_keys`] order (NaN when missing).
+/// What a forward is, for [`Program::frame`]: a prefill (whose last row may
+/// be the prompt's last position) or a decode step, its row count, the
+/// thinking phase, the generated token it produces, and each gate's last
+/// score in [`Program::gate_keys`] order (NaN when missing).
 #[derive(Clone, Copy, Debug)]
 pub struct TriggerState<'a> {
     pub prefill: bool,
+    /// A prefill whose last row is the prompt's last position (the whole
+    /// prompt's prefill, its last chunk, a prefix-cache hit's suffix, a
+    /// replay's prefill that reaches the prompt's end): that row is
+    /// generated position 0, which a generated-scope control steers.
+    pub ends_prompt: bool,
+    /// The rows the forward carries; a prompt end of one row fires its
+    /// generated-scope controls on the whole forward ([`Control::fire`]).
+    pub rows: u32,
+    /// The thinking phase of the position the forward produces (in a
+    /// prefill, the phase the prompt ends in).
     pub thinking: bool,
     /// The index of the generated token the forward produces: 0 for the
-    /// prefill (whose logits sample the first token), `n` for the decode
+    /// prefill (whose last row samples the first token), `n` for the decode
     /// step that feeds token `n − 1` back. Every driver counts this way
     /// (Python's decode loop passes `len(generated_ids)`), so `@first:N`
-    /// steers the decode steps producing tokens 1 through `N − 1` and
-    /// `@after:N` those producing token `N` on.
+    /// steers the prompt's last position and the decode steps producing
+    /// tokens 1 through `N − 1`, `N` tokens in all, and `@after:N` those
+    /// producing token `N` on.
     pub gen_step: u32,
     pub gates: &'a [f64],
 }
@@ -296,6 +309,8 @@ impl TriggerState<'_> {
     /// takes (a replay or capture forward runs here).
     pub const REST: TriggerState<'static> = TriggerState {
         prefill: false,
+        ends_prompt: false,
+        rows: 0,
         thinking: false,
         gen_step: 0,
         gates: &[],
@@ -326,9 +341,9 @@ impl Program {
         self.layers.is_empty()
     }
 
-    /// Whether each control fires on a forward in `state`: one host
+    /// Where each control fires on a forward in `state`: one host
     /// evaluation per forward, read by every hook as `frame[control]`.
-    pub fn frame(&self, state: &TriggerState<'_>) -> Vec<bool> {
+    pub fn frame(&self, state: &TriggerState<'_>) -> Vec<Fire> {
         self.controls
             .iter()
             .map(|control| {
@@ -338,7 +353,14 @@ impl Program {
                     .and_then(|gate| self.gate_keys.iter().position(|k| *k == gate.probe))
                     .and_then(|i| state.gates.get(i).copied())
                     .unwrap_or(f64::NAN);
-                control.fires(state.prefill, state.thinking, state.gen_step, score)
+                control.fire(
+                    state.prefill,
+                    state.ends_prompt,
+                    state.rows,
+                    state.thinking,
+                    state.gen_step,
+                    score,
+                )
             })
             .collect()
     }
@@ -413,25 +435,41 @@ mod tests {
             ],
             vec!["angry.calm"],
         );
-        let frame = |prefill, thinking, gen_step, score: f64| {
+        let frame = |prefill, ends_prompt, rows, thinking, gen_step, score: f64| {
             p.frame(&TriggerState {
                 prefill,
+                ends_prompt,
+                rows,
                 thinking,
                 gen_step,
                 gates: &[score],
             })
         };
-        let t = true;
-        let f = false;
-        // Prefill: only prompt slots, never a gate.
-        assert_eq!(frame(t, f, 0, 0.9), vec![t, f, t, f, f, f, f, f]);
+        let (t, f) = (true, false);
+        let (o, a, l) = (Fire::Off, Fire::All, Fire::Last);
+        // A prefill that does not reach the prompt's end: only prompt slots,
+        // never a gate.
+        assert_eq!(frame(t, f, 8, f, 0, 0.9), vec![a, o, a, o, o, o, o, o]);
+        // The prompt's end: generated-scope controls take its last row, in
+        // the phase the prompt ends in; a gate still has no score.
+        assert_eq!(frame(t, t, 8, f, 0, 0.9), vec![a, l, a, l, o, l, o, o]);
+        assert_eq!(frame(t, t, 8, t, 0, 0.9), vec![a, l, a, o, l, l, o, o]);
+        // A prompt end of one row is the whole forward.
+        assert_eq!(frame(t, t, 1, f, 0, 0.9), vec![a, a, a, a, o, a, o, o]);
         // Rest state (decode step 0, response, no score).
-        assert_eq!(p.frame(&TriggerState::REST), vec![t, t, f, t, f, t, f, f]);
+        assert_eq!(p.frame(&TriggerState::REST), vec![a, a, o, a, o, a, o, o]);
+        // @first:2 steers generated positions 0 and 1, @after:2 from 2.
+        assert_eq!(frame(f, f, 1, f, 1, 0.9)[5..7], [a, o]);
+        assert_eq!(frame(f, f, 1, f, 2, 0.9)[5..7], [o, a]);
         // Thinking decode step 3 with a passing gate.
-        assert_eq!(frame(f, t, 3, 0.9), vec![t, t, f, f, t, f, t, t]);
+        assert_eq!(frame(f, f, 1, t, 3, 0.9), vec![a, a, o, o, a, o, a, a]);
         // A failing and a missing score shut the gate.
-        assert!(!frame(f, f, 3, 0.1)[7]);
-        assert!(!frame(f, f, 3, f64::NAN)[7]);
+        assert_eq!(frame(f, f, 1, f, 3, 0.1)[7], o);
+        assert_eq!(frame(f, f, 1, f, 3, f64::NAN)[7], o);
+        // Which controls may fire on a last row alone.
+        let last: Vec<bool> = p.controls.iter().map(Control::may_fire_last).collect();
+        assert_eq!(last, vec![f, t, f, t, t, t, f, f]);
+        assert!(!Control::first(0).may_fire_last());
     }
 
     #[test]

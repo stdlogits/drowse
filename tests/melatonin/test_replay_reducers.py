@@ -435,12 +435,15 @@ def test_live_steered_replay_matches_native_unit_activity(
         sess = m_model.new_session(len(ids) + 16)
         gated = any(c[6] is not None for c in program.controls)
         segs = replay_segments(
-            prompt_len, len(ids), triggers, can_think=False,
+            prompt_len, len(ids), triggers, can_think=False, ends_prompt=True,
             gate=(lambda _s: {}) if gated else None,
         )
         scores: dict[str, float] | None = None
         for seg in segs:
-            frame = program.frame(prefill=seg.prefill, thinking=False, gen_step=seg.gen_step, scores=scores)
+            frame = program.frame(
+                prefill=seg.prefill, thinking=False, gen_step=seg.gen_step, scores=scores,
+                ends_prompt=seg.ends_prompt, rows=seg.stop - seg.start,
+            )
             prep.set_active(wire.mask(frame))
             out, _ = m_model.forward_prepared(
                 [ids[seg.start:seg.stop]], prepared=prep, session=sess, return_logits=False,

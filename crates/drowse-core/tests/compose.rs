@@ -18,7 +18,7 @@ use drowse_core::fit::subspace::{
 };
 use drowse_core::fit::whitener::Whitener;
 use drowse_core::ir::{Control, LayerScope, Position};
-use drowse_core::program::{Program, ResidualWrite, SitePoint, TriggerState, UnitWrite};
+use drowse_core::program::{Fire, Program, ResidualWrite, SitePoint, TriggerState, UnitWrite};
 use drowse_core::reference::{apply_residual, apply_units};
 use drowse_core::{ErrorKind, Result};
 
@@ -234,7 +234,7 @@ fn domains() -> Vec<(&'static str, Domain, Vec<Vec<f64>>)> {
     ]
 }
 
-fn rest_frame(program: &Program) -> Vec<bool> {
+fn rest_frame(program: &Program) -> Vec<Fire> {
     program.frame(&TriggerState::REST)
 }
 
@@ -466,13 +466,15 @@ fn controls_compact_to_the_ones_writes_use() -> Result<()> {
     let fire = |score: f64| {
         program.frame(&TriggerState {
             prefill: false,
+            ends_prompt: false,
+            rows: 1,
             thinking: false,
             gen_step: 1,
             gates: &[score],
         })
     };
-    assert_eq!(fire(0.9), vec![true, true]);
-    assert_eq!(fire(0.1), vec![true, false]);
+    assert_eq!(fire(0.9), vec![Fire::All, Fire::All]);
+    assert_eq!(fire(0.1), vec![Fire::All, Fire::Off]);
     Ok(())
 }
 

@@ -248,8 +248,8 @@ impl PyActivityWire {
     }
 
     #[pyo3(signature = (frame=None))]
-    fn mask(&self, py: Python<'_>, frame: Option<Vec<bool>>) -> PyResult<Vec<bool>> {
-        let frame = frame.unwrap_or_default();
+    fn mask(&self, py: Python<'_>, frame: Option<Vec<u32>>) -> PyResult<Vec<bool>> {
+        let frame = super::frame_in(frame.unwrap_or_default())?;
         core(py, self.inner.mask(&frame))
     }
 

@@ -791,15 +791,26 @@ def test_an_authored_replay_refuses_a_prompt_that_renders_otherwise() -> None:
 
 
 def test_a_prompt_only_replay_fires_gated_and_phased_terms_as_the_prefill_did() -> None:
-    """A prompt token is a prefill position: a probe gate stays shut and a
-    phase window reads its prompt slot there (``Trigger.active``), so a
-    replay with no decode position refuses neither, gate scorer or not."""
+    """An authored turn's token is a prefill position inside a prompt: a
+    probe gate stays shut and a phase window reads its prompt slot there
+    (``Trigger.active``), so a replay with no decode position refuses
+    neither.  Raw token 0's replay ends a generation's prompt, whose last row
+    is generated position 0: a gate still stays shut there (no score yet),
+    but a phase window reads the phase the prompt ended in, which the node
+    does not record, so it refuses."""
+    from drowse.errors import SteeringCompositionError
     from drowse.loom.replay import ReplaySegment, replay_segments
     from drowse.steering.triggers import Trigger
 
     for trigger in (
         Trigger.when("x", ">", 0.1), Trigger.AFTER_THINKING, Trigger.THINKING_ONLY,
     ):
-        assert replay_segments(7, 7, [trigger], can_think=True) == (
+        assert replay_segments(7, 7, [trigger], can_think=True, ends_prompt=False) == (
             ReplaySegment(0, 7, True, 0),
         )
+    assert replay_segments(
+        7, 7, [Trigger.when("x", ">", 0.1)], can_think=True, ends_prompt=True,
+    ) == (ReplaySegment(0, 7, True, 0, ends_prompt=True),)
+    for phase in (Trigger.AFTER_THINKING, Trigger.THINKING_ONLY):
+        with pytest.raises(SteeringCompositionError, match="thinking-phase"):
+            replay_segments(7, 7, [phase], can_think=True, ends_prompt=True)

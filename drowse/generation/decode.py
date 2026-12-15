@@ -898,10 +898,13 @@ def generate_steered(
                 last_forward_step = forward_step
 
                 # Tell the steering what this forward is: ``prefill`` is the
-                # per-iter flag cleared after the first model call; ``tstate``
-                # the thinking-state machine from the previous iteration's
-                # bookkeeping; ``gen_step`` the raw token position the
-                # upcoming forward will produce.  Absolute position 0 (the
+                # per-iter flag cleared after the first model call (the one
+                # prefill carries the rest of the prompt, so it ends it: its
+                # last row samples generated token 0, which generated-scope
+                # triggers steer); ``tstate`` the thinking-state machine from
+                # the previous iteration's bookkeeping; ``gen_step`` the raw
+                # token position the upcoming forward will produce.  Absolute
+                # position 0 (the
                 # attention sink) is column 0 of a prefill from the start,
                 # and of every cacheless re-feed; an incremental step never
                 # carries it.  The program's controls are evaluated here,
@@ -909,6 +912,7 @@ def generate_steered(
                 if steering is not None:
                     steering.begin_forward(
                         prefill=prefill,
+                        ends_prompt=prefill,
                         thinking=tstate == _ThinkState.THINKING,
                         gen_step=forward_step,
                         sink_column=(

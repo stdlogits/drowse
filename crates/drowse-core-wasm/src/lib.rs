@@ -240,6 +240,19 @@ fn core<T>(result: drowse_core::Result<T>) -> JsResult<T> {
     result.map_err(core_error)
 }
 
+/// A frame from JS: one fire code per control (`0` off, `1` every row, `2`
+/// the last row; `Program.frame` gives them, and booleans read as off /
+/// every row).
+fn frame_in(frame: &[u8]) -> JsResult<Vec<drowse_core::program::Fire>> {
+    frame
+        .iter()
+        .map(|&code| {
+            drowse_core::program::Fire::from_code(code)
+                .ok_or_else(|| type_error(format!("fire code {code} is not 0, 1 or 2")))
+        })
+        .collect()
+}
+
 fn to_js<T: Serialize + ?Sized>(value: &T) -> JsResult<JsValue> {
     value
         .serialize(&serde_wasm_bindgen::Serializer::json_compatible())

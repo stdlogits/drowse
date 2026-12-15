@@ -272,7 +272,9 @@ fn every_write_kind_round_trips_exactly() {
     // The frame and the wire read the decoded program as they read the
     // original.
     let state = drowse_core::program::TriggerState {
-        prefill: false,
+        prefill: true,
+        ends_prompt: true,
+        rows: 4,
         thinking: false,
         gen_step: 2,
         gates: &[0.2, 0.5, -1.0],

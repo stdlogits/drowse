@@ -400,11 +400,7 @@ impl JsActivityWire {
         #[wasm_bindgen(unchecked_optional_param_type = "Uint8Array | boolean[] | null")]
         frame: Option<Vec<u8>>,
     ) -> JsResult<Vec<u8>> {
-        let frame: Vec<bool> = frame
-            .unwrap_or_default()
-            .into_iter()
-            .map(|f| f != 0)
-            .collect();
+        let frame = crate::frame_in(&frame.unwrap_or_default())?;
         Ok(core(self.inner.mask(&frame))?
             .into_iter()
             .map(u8::from)

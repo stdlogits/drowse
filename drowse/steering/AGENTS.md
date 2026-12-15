@@ -135,7 +135,7 @@ and `x` are one IR.
 
 ### Triggers
 
-| `@` form | `Trigger` | prefill | thinking tokens | response tokens |
+| `@` form | `Trigger` | prompt | thinking tokens | response tokens |
 |---|---|---|---|---|
 | none, `@both` | `Trigger.BOTH` | yes | yes | yes |
 | `@before` = `@prompt` | `Trigger.PROMPT_ONLY` | yes | no | no |
@@ -147,11 +147,20 @@ and `x` are one IR.
 | `@<phase>&when:G` | `replace(<phase>, gate=…)` | no | phase window while G holds | same |
 
 `@response` includes thinking tokens; only bare `@after` excludes them, and
-`@after:N` is a token window, not a phase. `gen_step` counts raw generated
-positions from 0, thinking included: a forward carries the index of the token it
-produces, so the prefill is 0 and the first decode step 1 (`@first:N` steers the
-decode steps producing tokens 1 to N − 1, and `@first:1` none). A gate cannot fire during prefill, so
-`@before&when:…` parses but never fires.
+`@after:N` is a token window, not a phase. A token column counts the position
+whose output samples that token. `gen_step` counts raw generated tokens from 0,
+thinking included, and a forward carries the index of the token it produces:
+the prompt's last position produces token 0 and the first decode step token 1.
+So a generated-scope trigger steers the prompt's last position, on the
+prefill's last row alone (`Program.frame` fires it there as `LAST_ROW`), in the
+phase the prompt ends in, and `@first:N` steers exactly N generated tokens
+(a9, 2026-12-15: before, that row counted as prompt and `@first:N` steered
+N − 1). The prompt column means every prompt position, its last included. A
+gate cannot fire during prefill, its last row included (no score yet), so
+`@before&when:…` parses but never fires and `@when:G` starts on the first
+decode step. A prefix cache never holds the prompt's last position (drowse's
+always leaves a suffix; drowse.ai's `SessionPrefix` keeps it out), so a
+generated-scope term keeps a cached unsteered prefix valid.
 
 ### Probe gates
 

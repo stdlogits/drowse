@@ -17,7 +17,10 @@ inverse.  Every driver calls :meth:`SteeringManager.begin_forward` before a
 steered forward and :meth:`SteeringManager.reset` at its rest points: the
 program's controls are evaluated once there (``Program.frame``), so a hook
 reads only ``frame[control]`` and the tensors it was built with.  No core
-call runs inside a hook.
+call runs inside a hook.  A control fires on none of a forward's rows, on
+every row, or (:data:`LAST_ROW`) on the last row alone: a generated-scope
+control at the forward that ends the prompt, whose last row is generated
+position 0 (it samples the first generated token).
 
 Every affine write (transient or compiled) runs through one
 :class:`AffineOp`; curved writes run the curved branch of
@@ -45,6 +48,16 @@ if TYPE_CHECKING:
 
 #: The always-on control: every program's ``controls[0]``.
 ALWAYS = 0
+
+#: ``frame[control]`` codes (``Program.frame``): the control fires on none
+#: of the forward's rows, on every row, or on the last row alone.
+OFF, EVERY_ROW, LAST_ROW = 0, 1, 2
+
+
+def _last_row(x: torch.Tensor) -> torch.Tensor:
+    """The view of ``x``'s last position (sequence dim ``-2``): in-place
+    writes through it steer that row alone."""
+    return x.narrow(-2, x.shape[-2] - 1, 1)
 
 
 
@@ -457,7 +470,7 @@ class SteeringPlan:
         )
         self.sites: dict[tuple[int, str], UnitSite] = dict(sites or {})
         self.layers: tuple[int, ...] = tuple(program.layers())
-        self.rest_frame: tuple[bool, ...] = tuple(program.frame())
+        self.rest_frame: tuple[int, ...] = tuple(program.frame())
         self._lowered: dict[tuple[torch.device, torch.dtype], dict[int, tuple[ResidualOp, ...]]] = {}
         self._lowered_units: dict[
             tuple[torch.device, torch.dtype], dict[tuple[int, str], Any],
@@ -536,16 +549,17 @@ class SteeringPlan:
 class _Forward:
     """What the hooks read about the coming forward, set by the manager.
 
-    ``frame[control]`` says whether a control fires; ``sink_column`` is the
-    input column holding absolute position 0 (the attention sink), which
-    unit writes leave alone, or ``None``; ``feet`` holds each curved write's
-    carried foot (``None``: cold).
+    ``frame[control]`` says where a control fires (:data:`OFF`,
+    :data:`EVERY_ROW`, :data:`LAST_ROW`); ``sink_column`` is the input column
+    holding absolute position 0 (the attention sink), which unit writes leave
+    alone, or ``None``; ``feet`` holds each curved write's carried foot
+    (``None``: cold).
     """
 
     __slots__ = ("feet", "frame", "sink_column")
 
     def __init__(self) -> None:
-        self.frame: "tuple[bool, ...] | list[bool]" = (True,)
+        self.frame: "tuple[int, ...] | list[int]" = (EVERY_ROW,)
         self.sink_column: int | None = 0
         self.feet: list[torch.Tensor | None] = []
 
@@ -557,7 +571,8 @@ class SteeringHook:
     :meth:`AffineOp.apply`, no frame read (what makes a steered generation
     StaticCache / ``torch.compile`` eligible, see
     :meth:`SteeringManager.static_steerable`).  Otherwise the ops run in
-    order, skipping those whose control is off this forward.
+    order, skipping those whose control is off this forward; one firing on
+    the last row alone steers that row's view.
     """
 
     def __init__(self, state: _Forward) -> None:
@@ -586,12 +601,14 @@ class SteeringHook:
         state = self._state
         frame = state.frame
         for op in self.ops:
-            if op.control and not frame[op.control]:
+            fire = frame[op.control] if op.control else EVERY_ROW
+            if not fire:
                 continue
+            rows = _last_row(hidden) if fire == LAST_ROW else hidden
             if isinstance(op, AffineOp):
-                op.apply(hidden)
+                op.apply(rows)
             else:
-                op.apply(hidden, state.feet)
+                op.apply(rows, state.feet)
         return output
 
     def attach(self, layer_module: torch.nn.Module) -> None:
@@ -609,7 +626,8 @@ class UnitHook:
     """One dense site carrying unit writes: a forward pre-hook running them.
 
     One always-on op makes the hook static (no frame read); otherwise the
-    ops run in order, skipping those whose control is off.  The input is
+    ops run in order, skipping those whose control is off (one firing on the
+    last row alone rewrites that row's view).  The input is
     rewritten in place before the projection reads it, so every position
     the forward carries (the whole prompt in a prefill) is ablated, except
     the attention sink: the unit means count positions from 1, so the column
@@ -648,7 +666,10 @@ class UnitHook:
         else:
             frame = state.frame
             for op in self.ops:
-                if not op.control or frame[op.control]:
+                fire = frame[op.control] if op.control else EVERY_ROW
+                if fire == LAST_ROW:
+                    op.apply(_last_row(x))
+                elif fire:
                     op.apply(x)
         if held is not None:
             x.narrow(-2, sink, 1).copy_(held)
@@ -669,7 +690,10 @@ class SparseUnitHook:
     row excepted (the MLP block's input, recorded by a pre-hook, gives the
     rows' sequence length).  One op firing runs as it is; several (groups
     under different controls) run as their :meth:`SparseUnitOp.merged` op,
-    built the first time that combination fires and kept.
+    built the first time that combination fires and kept.  An op firing on
+    the last row alone joins the merge there: the last rows take the
+    correction of every firing op, the others that of the ops firing on
+    every row.
     """
 
     def __init__(self, module: torch.nn.Module, block: torch.nn.Module, state: _Forward) -> None:
@@ -689,12 +713,14 @@ class SparseUnitHook:
         self.ops = tuple(ops)
         self._merged = {}
 
-    def active(self) -> SparseUnitOp | None:
-        """The op the coming forward runs: the one firing, the merge of
-        several, or ``None``."""
+    def active(self, *, every_row: bool = False) -> SparseUnitOp | None:
+        """The op the coming forward runs at its last row (``every_row``:
+        at every row): the one firing, the merge of several, or ``None``."""
         frame = self._state.frame
         firing = tuple(
-            i for i, op in enumerate(self.ops) if not op.control or frame[op.control]
+            i for i, op in enumerate(self.ops)
+            if not op.control or frame[op.control] == EVERY_ROW
+            or (frame[op.control] == LAST_ROW and not every_row)
         )
         if not firing:
             return None
@@ -719,14 +745,20 @@ class SparseUnitHook:
         self._seq = int(x.shape[-2]) if x.dim() >= 3 else 1
 
     def hook_fn(self, _module: Any, args: tuple[Any, ...], kwargs: dict[str, Any], out: Any) -> Any:
-        op = self.active()
-        if op is None:
+        op, last = self.active(every_row=True), self.active()
+        if last is None:
             return None
         x, idx, w = experts_call(args, kwargs)
-        corr = op.correction(x, idx, w)
+        sink, seq = self._state.sink_column, self._seq
+        corr = None if op is None else op.correction(x, idx, w)
+        if last is not op and x.shape[0] % seq == 0:
+            tail = last.correction(x[seq - 1::seq], idx[seq - 1::seq], w[seq - 1::seq])
+            if tail is not None:
+                if corr is None:
+                    corr = x.new_zeros((x.shape[0], tail.shape[-1]), dtype=torch.float32)
+                corr[seq - 1::seq] = tail
         if corr is None:
             return None
-        sink, seq = self._state.sink_column, self._seq
         if sink is not None and seq > sink and corr.shape[0] % seq == 0:
             corr.view(-1, seq, corr.shape[-1])[:, sink] = 0.0
         return out + corr.reshape(out.shape).to(out.dtype)
@@ -767,8 +799,9 @@ class SteeringManager:
     # -- the forward ---------------------------------------------------------
 
     @property
-    def frame(self) -> "tuple[bool, ...] | list[bool]":
-        """Which controls fire in the coming forward."""
+    def frame(self) -> "tuple[int, ...] | list[int]":
+        """Where each control fires in the coming forward (:data:`OFF`,
+        :data:`EVERY_ROW`, :data:`LAST_ROW`)."""
         return self._state.frame
 
     @property
@@ -779,6 +812,7 @@ class SteeringManager:
         self,
         *,
         prefill: bool = False,
+        ends_prompt: bool = False,
         thinking: bool = False,
         gen_step: int = 0,
         sink_column: int | None = 0,
@@ -786,11 +820,15 @@ class SteeringManager:
     ) -> None:
         """Set what the coming forward is, before it runs.
 
-        ``prefill``: the forward processes the prompt; ``thinking``: the
-        decode step is inside a thinking section; ``gen_step``: the index of
-        the generated token the forward produces, which ``@first:N`` and
-        ``@after:N`` window on (0 in the prefill, which produces the first
-        token; 1 on the first decode step, which feeds it back);
+        ``prefill``: the forward processes prompt positions; ``ends_prompt``:
+        its last row is the prompt's last position, which samples the first
+        generated token (generated position 0), so a generated-scope control
+        steers that row; ``thinking``: the position the forward produces is
+        inside a thinking section (in a prefill, the phase the prompt ends
+        in); ``gen_step``: the index of the generated token the forward
+        produces, which ``@first:N`` and ``@after:N`` window on (0 in the
+        prefill; 1 on the first decode step, which feeds it back), so
+        ``@first:N`` steers exactly ``N`` generated tokens;
         ``sink_column``: the input column holding absolute position 0 in
         every row (``0`` on a prefill from position 0 or a
         cacheless re-feed, ``None`` on an incremental step); ``scores``: the
@@ -804,6 +842,7 @@ class SteeringManager:
             return
         state.frame = plan.program.frame(
             prefill, thinking, gen_step, dict(scores) if scores else None,
+            ends_prompt=ends_prompt,
         )
 
     def expert_neuron_keep(self, layer: int, expert: int) -> torch.Tensor | None:
@@ -822,7 +861,7 @@ class SteeringManager:
         state = self._state
         state.sink_column = 0
         plan = self.plan
-        state.frame = plan.rest_frame if plan is not None else (True,)
+        state.frame = plan.rest_frame if plan is not None else (EVERY_ROW,)
         state.feet = [None] * len(state.feet)
 
     # -- install -------------------------------------------------------------
@@ -891,7 +930,7 @@ class SteeringManager:
         self._write_offsets({})
         self.uses_compiled_offsets = False
         self.plan = None
-        self._state.frame = (True,)
+        self._state.frame = (EVERY_ROW,)
         self._state.feet = []
 
     def all_fast_path(self) -> bool:

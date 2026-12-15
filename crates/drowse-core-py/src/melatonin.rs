@@ -124,6 +124,13 @@ impl PyMelatoninWire {
         self.inner.action_controls.clone()
     }
 
+    /// Whether each action is a write's last-row form (active when its
+    /// control fires on the last row alone).
+    #[getter]
+    fn action_last(&self) -> Vec<bool> {
+        self.inner.action_last.clone()
+    }
+
     /// The action ids each control gates, by control.
     #[getter]
     fn control_actions(&self) -> Vec<Vec<u32>> {
@@ -155,7 +162,8 @@ impl PyMelatoninWire {
 
     /// melatonin's active mask for a forward whose controls fire as `frame`
     /// (`Program.frame`).
-    fn mask(&self, py: Python<'_>, frame: Vec<bool>) -> PyResult<Vec<bool>> {
+    fn mask(&self, py: Python<'_>, frame: Vec<u32>) -> PyResult<Vec<bool>> {
+        let frame = super::frame_in(frame)?;
         core(py, self.inner.mask(&frame))
     }
 }

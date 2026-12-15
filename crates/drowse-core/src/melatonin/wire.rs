@@ -111,3 +111,20 @@ pub(crate) enum Action {
         positions: Positions,
     },
 }
+
+impl Action {
+    /// The same action on the forward's last row alone: a write's form for
+    /// a forward whose control fires on its last row only.
+    pub(crate) fn at_last(&self) -> Action {
+        let mut action = self.clone();
+        match &mut action {
+            Action::Read { positions, .. }
+            | Action::ReadUnits { positions, .. }
+            | Action::Add { positions, .. }
+            | Action::ProjectOut { positions, .. }
+            | Action::ScaleShiftUnits { positions, .. }
+            | Action::CustomWgsl { positions, .. } => *positions = Positions::Last,
+        }
+        action
+    }
+}

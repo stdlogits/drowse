@@ -299,9 +299,13 @@ its strength is exactly the user's coefficient.
 ### 6.5 Triggers and gates
 
 Each driver tells the steering manager what every forward is
-(`begin_forward`: phase, thinking state, generation step, sink column, latest
-gate scalars); the program's controls are evaluated once there into a frame
-of booleans, and only dynamic writes read it. A gate key names a probe plus a
+(`begin_forward`: phase, whether it ends the prompt, thinking state,
+generation step, sink column, latest gate scalars); the program's controls are
+evaluated once there into a frame saying where each fires (no row, every row,
+or the last row alone), and only dynamic writes read it. Generated position 0
+is the prompt's last position, which samples the first token: a
+generated-scope term steers it on the prefill's last row, so `@first:N`
+steers exactly N generated tokens. A gate key names a probe plus a
 channel: geometry produces every channel (axis, `:fraction`, `:membership`,
 `@label`, `~label`), lens, SAE and unit probes one strength axis. A unit gate
 needs no attached probe; any other gate naming no attached probe is inactive.

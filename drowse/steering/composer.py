@@ -115,11 +115,15 @@ class UnitSource(Protocol):
 
 
 def _fires_in_prefill(trigger: Trigger) -> bool:
-    """True iff ``trigger`` touches the prompt residual stream.
+    """True iff ``trigger`` touches the prompt residual stream before its
+    last position.
 
-    A term steers the prefill exactly when its phase includes the prompt and
-    it carries no probe gate (gates report inactive during prefill — there is
-    no post-forward score yet).
+    A term steers the prompt's positions exactly when its phase includes the
+    prompt and it carries no probe gate (gates report inactive during
+    prefill — there is no post-forward score yet).  A generated-scope term
+    steers the prompt's last position (generated position 0) as well, which
+    no cached prefix holds: a prefix cache hit always leaves a non-empty
+    suffix to prefill.
     """
     return trigger.fires(prefill=True)
 
@@ -795,11 +799,14 @@ class SteeringComposer:
         ]
 
     def steering_active_in_prefill(self) -> bool:
-        """Return True iff any active steering term fires during prompt prefill.
+        """Return True iff any active steering term fires on the prompt's
+        positions before its last.
 
-        When this is False the prefill is numerically identical to the
-        *unsteered* prefill, so a cached unsteered prefix KV stays valid for
-        reuse; it is the gate the prefix-cache consume path keys on.
+        When this is False the prompt's prefill up to its last position is
+        numerically identical to the *unsteered* prefill, so a cached
+        unsteered prefix KV stays valid for reuse (a prefix never holds the
+        prompt's last position, which a generated-scope term steers); it is
+        the gate the prefix-cache consume path keys on.
         """
         return any(
             _fires_in_prefill(entry_trigger(entry))

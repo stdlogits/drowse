@@ -13,7 +13,16 @@ trigger becomes one program control.  The predicate is drowse-core's
 (``ir::Control::fires``): the steering manager evaluates every control once
 per forward (:meth:`~drowse.steering.hooks.SteeringManager.begin_forward`)
 and a hook reads the result.  :meth:`Trigger.fires` evaluates one trigger
-the same way.
+at one position the same way.
+
+**Generated positions**.  Generated position ``n`` is the one whose output
+samples generated token ``n``.  Position 0 is the prompt's last position,
+which the prefill runs; position ``n ≥ 1`` is the decode step feeding token
+``n − 1`` back.  A generated-scope trigger (``@response``, ``@first:N``,
+``@after:N``, ``@thinking``) steers position 0 too, on the prefill's last
+row alone, so ``@first:N`` steers exactly ``N`` generated tokens
+(2026-12-15; before, the prefill's last row was a prompt position and
+``@first:N`` steered ``N − 1``).
 
 **Probe gates**.  ``Trigger.gate`` carries an optional :class:`ProbeGate`
 that consults the live monitor reading for a named probe at the current
@@ -71,22 +80,24 @@ class ProbeGate:
 class Trigger:
     """When a steering contribution should fire during generation.
 
-    prompt:    apply during prompt prefill (single forward over input_ids).
-    generated: apply during decode (one forward per generated token).
-    thinking:  apply when the current decode step is emitting thinking
-               content. Ignored during prefill.
-    response:  apply when the current decode step is in the non-thinking
-               response region (all post-thinking states). Ignored during
-               prefill. A preamble/channel-delimiter step is treated as
-               response-like — ``thinking`` is False unless actively inside
-               the thinking section.
-    first_n:   if set, apply only when ``gen_step < first_n``. A forward's
+    prompt:    apply at the prompt's positions (the prefill).
+    generated: apply at generated positions: the prompt's last position,
+               whose output samples the first token, then every decode
+               step.
+    thinking:  apply when the position produces thinking content (at the
+               prompt's last position, when the prompt ends inside a
+               thinking section).
+    response:  apply when the position produces the non-thinking response
+               region (all post-thinking states). A preamble/channel-
+               delimiter step is treated as response-like — ``thinking``
+               is False unless actively inside the thinking section.
+    first_n:   if set, apply only when ``gen_step < first_n``. A position's
                ``gen_step`` is the index of the generated token it
-               produces: the prefill produces token 0, so the first decode
-               step is 1 and ``first_n=1`` steers no decode step. Applies
-               to decode only.
-    after_n:   if set, apply only when ``gen_step >= after_n``. Same
-               semantics as ``first_n``.
+               produces: the prompt's last position produces token 0, the
+               first decode step token 1, so ``first_n=N`` steers exactly
+               ``N`` generated tokens. Applies to generated positions only.
+    after_n:   if set, apply only when ``gen_step >= after_n``: every
+               generated token after the first ``after_n``.
 
     Presets are defined as class-level constants at the bottom of this
     module (``Trigger.BOTH``, ``Trigger.GENERATED_ONLY``, etc.). Build
@@ -148,14 +159,17 @@ class Trigger:
         gen_step: int = 0,
         scores: "Mapping[str, float] | None" = None,
     ) -> bool:
-        """Whether this trigger fires in one forward.
+        """Whether this trigger fires at one position.
 
-        In a prefill it fires iff it steers the prompt and carries no gate
-        (there is no score yet).  On a decode step it needs ``generated``,
-        then the phase (``thinking`` or ``response``), then the
-        ``first_n`` / ``after_n`` window on ``gen_step``, then the gate
-        against ``scores`` (a missing score shuts it).  drowse-core's
-        ``Control::fires``.
+        At a prompt position (``prefill``) it fires iff it steers the prompt
+        and carries no gate (there is no score yet).  At generated position
+        ``gen_step`` it needs ``generated``, then the phase (``thinking`` or
+        ``response``), then the ``first_n`` / ``after_n`` window on
+        ``gen_step``, then the gate against ``scores`` (a missing score
+        shuts it).  The prompt's last position is both prompt position and
+        generated position 0, where a gate has no score yet;
+        ``Program.frame`` combines the two for the forward that ends the
+        prompt.  drowse-core's ``Control::fires``.
         """
         return _core.trigger_fires(
             self.wire(), prefill, thinking, int(gen_step),
@@ -164,12 +178,14 @@ class Trigger:
 
     @classmethod
     def first(cls, n: int) -> "Trigger":
-        """Apply only to the first ``n`` generated tokens (prefill off)."""
+        """Apply only to the first ``n`` generated tokens (the prompt's
+        positions off but its last, which produces the first)."""
         return cls(prompt=False, first_n=n)
 
     @classmethod
     def after(cls, n: int) -> "Trigger":
-        """Apply only after the first ``n`` generated tokens (prefill off)."""
+        """Apply only after the first ``n`` generated tokens (the prompt
+        off)."""
         return cls(prompt=False, after_n=n)
 
     @classmethod

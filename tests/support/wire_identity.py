@@ -21,7 +21,8 @@ fixture only when the program or wire format changes::
     python -m tests.support.wire_identity
 
 Encodings: layer-keyed maps have string keys; a score is a number, ``"nan"``
-or absent; a frame or mask is a string of ``0``/``1``; floats are exact
+or absent; a frame is a string of fire codes (``0`` off, ``1`` every row,
+``2`` the last row) and a mask one of ``0``/``1``; floats are exact
 (every f32 input is an f32 value, and JSON round-trips f64).
 """
 
@@ -46,14 +47,20 @@ D = 8
 HEAD_DIM = 2
 N_HEADS = 4
 
+#: ``[prefill, ends_prompt, rows, thinking, gen_step]``: a prompt chunk short
+#: of the end, the prompt's end (several rows, in each phase, and one row),
+#: then decode steps.
 _STATES = [
-    [True, False, 0],
-    [False, False, 0],
-    [False, False, 1],
-    [False, True, 1],
-    [False, False, 3],
-    [False, True, 6],
-    [False, False, 40],
+    [True, False, 4, False, 0],
+    [True, True, 4, False, 0],
+    [True, True, 4, True, 0],
+    [True, True, 1, False, 0],
+    [False, False, 1, False, 0],
+    [False, False, 1, False, 1],
+    [False, False, 1, True, 1],
+    [False, False, 1, False, 3],
+    [False, False, 1, True, 6],
+    [False, False, 1, False, 40],
 ]
 
 _BOTH: dict[str, Any] = {
@@ -525,6 +532,10 @@ def _bits(flags: Any) -> str:
     return "".join("1" if flag else "0" for flag in flags)
 
 
+def _codes(frame: Any) -> str:
+    return "".join(str(int(code)) for code in frame)
+
+
 def _number_out(value: float | None) -> Any:
     if value is None:
         return None
@@ -585,6 +596,7 @@ def _wire_out(wire: _core.MelatoninWire) -> dict[str, Any]:
         "buffers": [_f32_digest(b) for b in wire.buffers],
         "num_actions": wire.num_actions,
         "action_controls": wire.action_controls,
+        "action_last": wire.action_last,
         "control_actions": wire.control_actions,
         "reads": [_wire_read_json(r) for r in wire.reads()],
         "state": [{"slot": slot, "len": n} for slot, n in wire.state],
@@ -618,11 +630,12 @@ def case_outputs(case: dict[str, Any], inputs: dict[str, Any], whitener: _core.W
                            "params": _f32_digest(params), "state_len": state_len,
                            "uniforms": list(uniforms)})
     frames = []
-    for prefill, thinking, gen_step in inputs["states"]:
+    for prefill, ends_prompt, rows, thinking, gen_step in inputs["states"]:
         for scores in case["scores"]:
             frame = program.frame(prefill, thinking, gen_step,
-                                  {k: _num(v) for k, v in scores.items()})
-            frames.append(_bits(frame) + "|" + _bits(wire.mask(frame)))
+                                  {k: _num(v) for k, v in scores.items()},
+                                  ends_prompt=ends_prompt, rows=rows)
+            frames.append(_codes(frame) + "|" + _bits(wire.mask(frame)))
     return {
         "program": {
             "format": program.format, "n_layers": program.n_layers,

@@ -83,6 +83,7 @@ test("frames take aligned or keyed scores; a missing score leaves its gate shut"
   assert.deepEqual(program.frame(false, false, 1, {}), shut);
   assert.deepEqual(program.frame(false, false, 1), shut);
   assert.deepEqual(program.frame(true, false, 0, [0.9]), shut, "a gate never fires in the prefill");
+  assert.deepEqual(program.frame(true, false, 0, [0.9], true, 4), shut, "nor at the prompt's end");
   assert.equal(core.triggerFires(GATED, false, false, 1, { "neuron/L0n1": 0.9 }), true);
   assert.equal(core.triggerFires(GATED, false, false, 1, new Map([["neuron/L0n1", 0.1]])), false);
   assert.equal(core.triggerFires(GATED, false, false, 1), false);

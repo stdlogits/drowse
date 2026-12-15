@@ -32,7 +32,7 @@ use super::fit::{
 };
 use super::melatonin::{PyMelatoninWire, down_in, emit, sites_in};
 use super::reads::channel_out;
-use super::{TriggerWire, core, layers_in, position_in, trigger_in, trigger_out};
+use super::{TriggerWire, core, frame_in, layers_in, position_in, trigger_in, trigger_out};
 
 // ----------------------------------------------------------- conversions ---
 
@@ -460,23 +460,37 @@ impl PyProgram {
         self.inner.layers.keys().copied().collect()
     }
 
-    /// Which controls fire in one forward (`scores`: last-step probe
-    /// scores by key; a missing one leaves its gate shut).
-    #[pyo3(signature = (prefill=false, thinking=false, gen_step=0, scores=None))]
+    /// Where each control fires in one forward, as fire codes (`0` off, `1`
+    /// every row, `2` the last row alone): a prefill (`ends_prompt` when its
+    /// last row is the prompt's last position; `rows` its row count, `0`
+    /// when unknown) or the decode step producing token `gen_step`
+    /// (`scores`: last-step probe scores by key; a missing one leaves its
+    /// gate shut).
+    #[pyo3(signature = (
+        prefill=false, thinking=false, gen_step=0, scores=None, ends_prompt=false, rows=0
+    ))]
     fn frame(
         &self,
         prefill: bool,
         thinking: bool,
         gen_step: u32,
         scores: Option<HashMap<String, f64>>,
-    ) -> Vec<bool> {
+        ends_prompt: bool,
+        rows: u32,
+    ) -> Vec<u32> {
         let gates = gates_of(&self.inner.gate_keys, scores);
-        self.inner.frame(&TriggerState {
-            prefill,
-            thinking,
-            gen_step,
-            gates: &gates,
-        })
+        self.inner
+            .frame(&TriggerState {
+                prefill,
+                ends_prompt,
+                rows,
+                thinking,
+                gen_step,
+                gates: &gates,
+            })
+            .into_iter()
+            .map(|fire| u32::from(fire.code()))
+            .collect()
     }
 
     /// `layer`'s residual writes in order, as dicts.
@@ -566,9 +580,10 @@ impl PyProgram {
         py: Python<'py>,
         layer: u32,
         h: Mat<'py>,
-        frame: Vec<bool>,
+        frame: Vec<u32>,
         feet: Vec<Option<Bound<'py, PyAny>>>,
     ) -> PyResult<(Bound<'py, PyArray2<f64>>, Bound<'py, PyList>)> {
+        let frame = frame_in(frame)?;
         let mut rows = mat(&h);
         let mut feet = feet_in(feet)?;
         core(
@@ -594,9 +609,10 @@ impl PyProgram {
         layer: u32,
         point: &str,
         x: Mat<'py>,
-        frame: Vec<bool>,
+        frame: Vec<u32>,
         sink_column: Option<usize>,
     ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let frame = frame_in(frame)?;
         let UnitPoint::Dense(point) = point_of(point)? else {
             return Err(PyValueError::new_err(
                 "the reference runs dense unit writes only",
@@ -679,7 +695,9 @@ impl PyProgram {
 
 // -------------------------------------------------------------- functions ---
 
-/// Whether `trigger` fires in one forward (`scores` by probe key).
+/// Whether `trigger` fires at one position (`scores` by probe key): a
+/// prompt position (`prefill`) or generated position `gen_step` (0 is the
+/// prompt's last position, which samples the first generated token).
 #[pyfunction]
 #[pyo3(signature = (trigger, prefill=false, thinking=false, gen_step=0, scores=None))]
 fn trigger_fires(

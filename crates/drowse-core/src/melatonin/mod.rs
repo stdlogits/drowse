@@ -23,6 +23,15 @@
 //! | unit tap | `read_units` at the last position with `before_writes` (a head behind a normed mixer also reads `attn.proj`) |
 //! | residual probe | `read` of `resid_post` at the last position, one per layer, shared |
 //!
+//! A write whose control can fire on the last row alone (a generated-scope
+//! control, at the forward that ends the prompt: [`Control::may_fire_last`])
+//! is emitted twice, its ordinary actions each followed by the same action
+//! at the forward's last position; the mask runs one form or the other
+//! ([`Fire::All`] the first, [`Fire::Last`] the second), so melatonin, whose
+//! positions are fixed when a program is prepared, steers the prompt's last
+//! position as the torch hooks do. A curved write's two forms share its
+//! state slot.
+//!
 //! Actions follow the program, layer by layer (unit writes, then residual
 //! writes, curved before affine), then the reads, so on every site the
 //! writes run in the program's order. A gate reads a unit before the
@@ -46,9 +55,11 @@ use serde::Serialize;
 
 use crate::curved_wgsl::pack_curved;
 use crate::error::{CoreError, ErrorKind, Result};
+use crate::ir::Control;
 use crate::naming::{UnitKind, UnitRef, is_unit_namespace, parse_unit_ref};
 use crate::program::{
-    ALWAYS, Affine, ControlId, Curved, DenseUnits, Program, ResidualWrite, SparseUnits, UnitWrite,
+    ALWAYS, Affine, ControlId, Curved, DenseUnits, Fire, Program, ResidualWrite, SparseUnits,
+    UnitWrite,
 };
 
 pub use wire::HOOK_WIRE_FORMAT;
@@ -127,7 +138,11 @@ pub struct MelatoninWire {
     /// Each action's control (`actions[i]` is melatonin action id `i`);
     /// reads are [`ALWAYS`].
     pub action_controls: Vec<ControlId>,
-    /// The action ids each control gates, indexed by [`ControlId`].
+    /// Whether each action is a write's last-row form, active when its
+    /// control fires [`Fire::Last`]; the ordinary form runs on [`Fire::All`].
+    pub action_last: Vec<bool>,
+    /// The action ids each control gates (both forms), indexed by
+    /// [`ControlId`].
     pub control_actions: Vec<Vec<u32>>,
     /// Where each program read lands, parallel to [`Program::reads`].
     pub reads: Vec<WireRead>,
@@ -141,7 +156,7 @@ pub struct MelatoninWire {
 impl MelatoninWire {
     /// melatonin's active mask for a forward whose controls fire as `frame`
     /// ([`Program::frame`]): one entry per action.
-    pub fn mask(&self, frame: &[bool]) -> Result<Vec<bool>> {
+    pub fn mask(&self, frame: &[Fire]) -> Result<Vec<bool>> {
         if frame.len() != self.control_actions.len() {
             return Err(CoreError::new(
                 ErrorKind::Value,
@@ -155,9 +170,16 @@ impl MelatoninWire {
         Ok(self
             .action_controls
             .iter()
-            .map(|c| frame[*c as usize])
+            .zip(&self.action_last)
+            .map(|(c, last)| action_active(frame, *c, *last))
             .collect())
     }
+}
+
+/// Whether an action of control `control`, in its last-row form or not,
+/// runs on a forward whose controls fire as `frame`.
+pub(crate) fn action_active(frame: &[Fire], control: ControlId, last: bool) -> bool {
+    frame[control as usize] == if last { Fire::Last } else { Fire::All }
 }
 
 fn site(layer: u32, point: &str) -> String {
@@ -236,8 +258,18 @@ pub(crate) fn emit_program_into(
     actions: &mut Vec<Action>,
     buffers: &mut Vec<Vec<f32>>,
     state: &mut Vec<WireState>,
-) -> Result<(Vec<ControlId>, usize, Vec<WireRead>)> {
+) -> Result<EmittedActions> {
     Emitter::emit_into(program, sites, down, actions, buffers, state)
+}
+
+/// What [`emit_program_into`] appended: each new action's control and form
+/// (the last-row form or not), how many of them are writes (the reads
+/// follow), and where each program read lands.
+pub(crate) struct EmittedActions {
+    pub controls: Vec<ControlId>,
+    pub last: Vec<bool>,
+    pub n_writes: usize,
+    pub reads: Vec<WireRead>,
 }
 
 struct Emitter<'a> {
@@ -247,6 +279,7 @@ struct Emitter<'a> {
     d: usize,
     actions: Vec<Action>,
     controls: Vec<ControlId>,
+    last: Vec<bool>,
     buffers: Vec<Vec<f32>>,
     state: Vec<WireState>,
 }
@@ -278,6 +311,7 @@ impl<'a> Emitter<'a> {
             d: shape.d_model as usize,
             actions: Vec::new(),
             controls: Vec::new(),
+            last: Vec::new(),
             buffers: Vec::new(),
             state: Vec::new(),
         })
@@ -301,9 +335,23 @@ impl<'a> Emitter<'a> {
         self.buffers.len() - 1
     }
 
+    /// Register `action` under `control`, followed by its last-row form when
+    /// the control can fire on a last row alone.
     fn push(&mut self, control: ControlId, action: Action) {
+        let twin = self
+            .program
+            .controls
+            .get(control as usize)
+            .is_some_and(Control::may_fire_last)
+            .then(|| action.at_last());
         self.actions.push(action);
         self.controls.push(control);
+        self.last.push(false);
+        if let Some(twin) = twin {
+            self.actions.push(twin);
+            self.controls.push(control);
+            self.last.push(true);
+        }
     }
 
     pub(crate) fn emit_into(
@@ -313,7 +361,7 @@ impl<'a> Emitter<'a> {
         actions: &mut Vec<Action>,
         buffers: &mut Vec<Vec<f32>>,
         state: &mut Vec<WireState>,
-    ) -> Result<(Vec<ControlId>, usize, Vec<WireRead>)> {
+    ) -> Result<EmittedActions> {
         let mut emitter = Emitter::new(program, sites, down)?;
         let base_buf = buffers.len();
         emitter.buffers = std::mem::take(buffers);
@@ -341,7 +389,12 @@ impl<'a> Emitter<'a> {
         *actions = emitter.actions;
         *buffers = emitter.buffers;
         *state = emitter.state;
-        Ok((emitter.controls, n_write_actions, reads))
+        Ok(EmittedActions {
+            controls: emitter.controls,
+            last: emitter.last,
+            n_writes: n_write_actions,
+            reads,
+        })
     }
 
     fn emit(mut self) -> Result<MelatoninWire> {
@@ -386,6 +439,7 @@ impl<'a> Emitter<'a> {
             json,
             buffers: self.buffers,
             action_controls: self.controls,
+            action_last: self.last,
             control_actions,
             reads,
             state: self.state,

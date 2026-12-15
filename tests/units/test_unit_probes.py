@@ -153,7 +153,9 @@ def test_probes_and_gates_read_heads_of_both_gemma4_sizes(tmp_path: Path) -> Non
                 sampling=_sampling(max_tokens=8),
             ).first.tokens)
 
-        assert tokens("2.0 v@when:head/L3h0>=0") == tokens("2.0 v@response")
+        # An always-true gate steers every generated token but the first,
+        # which no score precedes.
+        assert tokens("2.0 v@when:head/L3h0>=0") == tokens("2.0 v@after:1")
     finally:
         factory.close()
 
@@ -292,7 +294,9 @@ def test_unit_gates_fire_with_or_without_an_attached_probe(
             sampling=_sampling(max_tokens=8),
         ).first.tokens)
 
-    always = tokens("2.0 v@response")
+    # A gate has no score before the first forward, so an always-true gate
+    # steers every generated token but the first: ``@after:1``.
+    always = tokens("2.0 v@after:1")
     never = tokens(None)
     assert always != never  # the push changes the sample
     assert tokens("2.0 v@when:neuron/L1n3>-1e9") == always

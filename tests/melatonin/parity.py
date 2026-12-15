@@ -69,7 +69,7 @@ class TorchRun:
     ids: list[list[int]] = field(default_factory=list)
     resid: list[dict[int, np.ndarray]] = field(default_factory=list)
     logits: list[np.ndarray] = field(default_factory=list)
-    frames: list[list[bool]] = field(default_factory=list)
+    frames: list[list[int]] = field(default_factory=list)
     scores: list[dict[str, float] | None] = field(default_factory=list)
     tokens: list[int] = field(default_factory=list)
     unit_gates: dict[str, Any] = field(default_factory=dict)
@@ -142,7 +142,7 @@ class MelatoninRun:
     resid: list[dict[int, np.ndarray]]
     logits: list[np.ndarray]
     argmax: list[int]
-    frames: list[list[bool]]
+    frames: list[list[int]]
     scores: list[dict[str, float] | None]
     generated: list[int]
     steering: MelatoninSteering

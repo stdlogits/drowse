@@ -445,11 +445,13 @@ def test_replay_segments_follow_each_trigger_window() -> None:
     def spans(triggers: Any) -> list[tuple[int, int, bool, int]]:
         return [
             (seg.start, seg.stop, seg.prefill, seg.gen_step)
-            for seg in replay_segments(5, 9, triggers, can_think=False)
+            for seg in replay_segments(5, 9, triggers, can_think=False, ends_prompt=True)
         ]
 
     # Every term fires everywhere: one forward, whatever the trigger state.
-    assert replay_segments(5, 9, [], can_think=True) == (ReplaySegment(0, 9, False, 0),)
+    assert replay_segments(5, 9, [], can_think=True, ends_prompt=True) == (
+        ReplaySegment(0, 9, False, 0),
+    )
     assert spans([Trigger.BOTH, Trigger()]) == [(0, 9, False, 0)]
     # The prompt is the prefill; decode step k sits at position 5 + k - 1.
     assert spans([Trigger.PROMPT_ONLY]) == [(0, 5, True, 0), (5, 9, False, 1)]
@@ -460,8 +462,15 @@ def test_replay_segments_follow_each_trigger_window() -> None:
     ]
     # A family that cannot think is never in a thinking section.
     assert spans([Trigger.AFTER_THINKING]) == spans([Trigger.GENERATED_ONLY])
-    # Raw token 0's anatomy is the prefill alone.
-    assert replay_segments(5, 5, [Trigger.GENERATED_ONLY], can_think=False) == (
+    # The prefill ends the prompt: its last row is generated position 0.
+    segments = replay_segments(5, 9, [Trigger.first(2)], can_think=False, ends_prompt=True)
+    assert [seg.ends_prompt for seg in segments] == [True, False, False]
+    # Raw token 0's anatomy is the prefill alone, which ends the prompt; an
+    # authored turn's token sits inside one.
+    assert replay_segments(5, 5, [Trigger.GENERATED_ONLY], can_think=False, ends_prompt=True) == (
+        ReplaySegment(0, 5, True, 0, ends_prompt=True),
+    )
+    assert replay_segments(5, 5, [Trigger.GENERATED_ONLY], can_think=False, ends_prompt=False) == (
         ReplaySegment(0, 5, True, 0),
     )
 
@@ -474,20 +483,26 @@ def test_replay_refuses_triggers_the_node_does_not_record() -> None:
     from drowse.steering.triggers import Trigger
 
     with pytest.raises(SteeringCompositionError, match="probe-gated") as info:
-        replay_segments(5, 9, [Trigger.when("x", ">", 0.1)], can_think=False)
+        replay_segments(5, 9, [Trigger.when("x", ">", 0.1)], can_think=False, ends_prompt=True)
     assert info.value.user_message()[0] == 422
     for phase in (Trigger.AFTER_THINKING, Trigger.THINKING_ONLY):
         with pytest.raises(SteeringCompositionError, match="thinking-phase"):
-            replay_segments(5, 9, [phase], can_think=True)
+            replay_segments(5, 9, [phase], can_think=True, ends_prompt=True)
+        # Raw token 0 is produced at the prompt's last row, in the phase the
+        # prompt ended in.
+        with pytest.raises(SteeringCompositionError, match="thinking-phase"):
+            replay_segments(5, 5, [phase], can_think=True, ends_prompt=True)
     # A gate on a prompt-only term never fires: nothing to reproduce.
     never = replace(Trigger.PROMPT_ONLY, gate=Trigger.when("x", ">", 0.1).gate)
-    assert len(replay_segments(5, 9, [never], can_think=True)) == 2
+    assert len(replay_segments(5, 9, [never], can_think=True, ends_prompt=True)) == 2
     # With the replay's own gate scorer, a gated term steps: the prompt in one
     # forward, then one forward per decode position, each scoring the gates.
     def scorer(_step: int) -> dict[str, float]:
         return {}
 
-    stepped = replay_segments(5, 9, [Trigger.when("x", ">", 0.1)], can_think=False, gate=scorer)
+    stepped = replay_segments(
+        5, 9, [Trigger.when("x", ">", 0.1)], can_think=False, ends_prompt=True, gate=scorer,
+    )
     assert [(seg.start, seg.stop, seg.prefill, seg.gen_step) for seg in stepped] == [
         (0, 5, True, 0), (5, 6, False, 1), (6, 7, False, 2), (7, 8, False, 3), (8, 9, False, 4),
     ]
@@ -524,10 +539,12 @@ def test_a_triggered_node_replays_as_generation_steered_it(
             assert trace[raw_index] == pytest.approx(readings[name], abs=1e-4)
     unsteered = session.unit_activity(node.id, units=names, apply_steering=False)
     assert unsteered["traces"] != activity["traces"]
+    # Raw token k is produced at generated position k; position 0 is the
+    # prompt's last, which both a prompt and a generated term steer.
     fired = {
         "@prompt": lambda k: k == 0,
-        "@response": lambda k: k >= 1,
-        "@first:2": lambda k: 1 <= k < 2,
+        "@response": lambda k: k >= 0,
+        "@first:2": lambda k: k < 2,
         "@after:2": lambda k: k >= 2,
     }[window]
     for raw_index in range(count):

@@ -68,9 +68,11 @@ def test_each_refusal_is_pinned(spec: dict[str, Any], built: tuple[Any, dict[str
 
 
 def test_every_case_exercises_its_grid() -> None:
-    """The grid covers prefill and decode, both phases, and missing / NaN scores."""
-    assert {tuple(state[:2]) for state in INPUTS["states"]} == {
-        (True, False), (False, False), (False, True),
+    """The grid covers a prompt chunk, the prompt's end (several rows in both
+    phases, and one row), decode in both phases, and missing / NaN scores."""
+    assert {tuple(state[:4]) for state in INPUTS["states"]} == {
+        (True, False, 4, False), (True, True, 4, False), (True, True, 4, True),
+        (True, True, 1, False), (False, False, 1, False), (False, False, 1, True),
     }
     for case in INPUTS["cases"]:
         keys = EXPECTED["cases"][case["name"]]["program"]["gate_keys"]
