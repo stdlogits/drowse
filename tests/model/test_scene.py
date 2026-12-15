@@ -442,8 +442,8 @@ def test_autopsy_recovers_the_closed_render_rewrite(
     conversations the probes never saw exactly as the template does."""
     tok, grammar = _grammar(template, model_type)
     assert grammar.last_assistant_special
-    assert grammar.closed_assistant_extra == "<think>\n\n</think>\n\n"
-    assert grammar.closed_assistant_every_turn is every_turn
+    assert grammar.assistant_rewrite == "<think>\n\n</think>\n\n"
+    assert grammar.assistant_rewrite_every_turn is every_turn
     messages, turns = _messages_and_turns(
         ("system", "be terse"), ("user", "a"), ("assistant", "b"), ("user", "c"),
         ("assistant", "\n\nd"), ("assistant", "\ne\n"),
@@ -470,7 +470,7 @@ def test_a_rewrite_the_core_cannot_model_stays_the_templates():
     renders, refuses; one ending on the user seat stays the stitcher's."""
     tok, grammar = _grammar(FINAL_CLOSE_TEMPLATE, "qwen3")
     assert grammar.last_assistant_special
-    assert grammar.closed_assistant_extra is None
+    assert grammar.assistant_rewrite is None
     chat = [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"}]
     assert render_scene(grammar, chat, add_generation_prompt=False) is None
     assert render_scene(grammar, chat) is None

@@ -110,13 +110,12 @@ pub struct TurnGrammar {
     /// user turn (Qwen's `<think>\n\n</think>\n\n`), the turn's text then
     /// losing its leading newlines. `None` while `last_assistant_special`
     /// holds means the rewrite was not recovered, and those shapes refuse.
-    /// (The name predates the open renders taking it too.)
     #[serde(default)]
-    pub closed_assistant_extra: Option<String>,
+    pub assistant_rewrite: Option<String>,
     /// Whether every assistant turn after the last user turn takes the
     /// rewrite (Qwen 3.5) or only the final turn (Qwen 3).
     #[serde(default)]
-    pub closed_assistant_every_turn: bool,
+    pub assistant_rewrite_every_turn: bool,
     /// A system turn after the first (a `system` seat in the scene's turns),
     /// its content trimmed with `content_trim`; `None` when the template
     /// refuses one (Qwen 3.5).
@@ -215,16 +214,16 @@ impl TurnGrammar {
                 "think_open and think_close are set together",
             ));
         }
-        if self.closed_assistant_extra.is_some() && !self.last_assistant_special {
+        if self.assistant_rewrite.is_some() && !self.last_assistant_special {
             return Err(CoreError::new(
                 ErrorKind::Value,
-                "closed_assistant_extra is the rewrite of a last_assistant_special family",
+                "assistant_rewrite belongs to a last_assistant_special family",
             ));
         }
-        if self.closed_assistant_every_turn && self.closed_assistant_extra.is_none() {
+        if self.assistant_rewrite_every_turn && self.assistant_rewrite.is_none() {
             return Err(CoreError::new(
                 ErrorKind::Value,
-                "closed_assistant_every_turn needs closed_assistant_extra",
+                "assistant_rewrite_every_turn needs assistant_rewrite",
             ));
         }
         Ok(())
@@ -484,7 +483,7 @@ impl<'g> Segments<'g> {
 /// `mid_system`; it takes no label and no thinking. When the turns end on an
 /// assistant turn of a family that rewrites that turn (Qwen) and the render
 /// is closed or generates the assistant seat, the turns after the last user
-/// turn (the final one, or every one) take `closed_assistant_extra` after
+/// turn (the final one, or every one) take `assistant_rewrite` after
 /// their assistant open, as the family's chat template renders them with or
 /// without a generation prompt after. A closed render of that shape renders
 /// no thinking at all: it reproduces the template's render, and drowse never
@@ -602,7 +601,7 @@ pub fn render(grammar: &TurnGrammar, scene: &Scene) -> Result<Prompt> {
             out.structural(close);
             out.content(text);
         } else if let Some(rewrite) = rewrite.filter(|r| r.applies(i, turn, last, last_user)) {
-            out.structural(rewrite.extra);
+            out.structural(rewrite.text);
             out.content(text.trim_start_matches('\n'));
         } else {
             out.content(text);
@@ -641,7 +640,7 @@ pub fn render(grammar: &TurnGrammar, scene: &Scene) -> Result<Prompt> {
 /// turns after its last user turn.
 #[derive(Clone, Copy)]
 struct Rewrite<'g> {
-    extra: &'g str,
+    text: &'g str,
     every_turn: bool,
 }
 
@@ -669,7 +668,7 @@ fn assistant_rewrite<'g>(grammar: &'g TurnGrammar, scene: &Scene) -> Result<Opti
     if !(ends_on_assistant && assistant_side && grammar.last_assistant_special) {
         return Ok(None);
     }
-    let Some(extra) = &grammar.closed_assistant_extra else {
+    let Some(text) = &grammar.assistant_rewrite else {
         return Err(scene_error(format!(
             "model_type {} rewrites an assistant turn that ends the scene in a way the template \
              autopsy could not recover; this shape must render through the chat template",
@@ -677,8 +676,8 @@ fn assistant_rewrite<'g>(grammar: &'g TurnGrammar, scene: &Scene) -> Result<Opti
         )));
     };
     Ok(Some(Rewrite {
-        extra,
-        every_turn: grammar.closed_assistant_every_turn,
+        text,
+        every_turn: grammar.assistant_rewrite_every_turn,
     }))
 }
 

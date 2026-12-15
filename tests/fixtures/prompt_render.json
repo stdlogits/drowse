@@ -26,8 +26,8 @@
    "content_trim": true,
    "system_trim": false,
    "last_assistant_special": false,
-   "closed_assistant_extra": null,
-   "closed_assistant_every_turn": false,
+   "assistant_rewrite": null,
+   "assistant_rewrite_every_turn": false,
    "mid_system": {
     "before": "<start_of_turn>system\n",
     "after": "<end_of_turn>\n"
@@ -63,8 +63,8 @@
    "content_trim": true,
    "system_trim": false,
    "last_assistant_special": false,
-   "closed_assistant_extra": null,
-   "closed_assistant_every_turn": false,
+   "assistant_rewrite": null,
+   "assistant_rewrite_every_turn": false,
    "mid_system": {
     "before": "<start_of_turn>system\n",
     "after": "<end_of_turn>\n"
@@ -103,8 +103,8 @@
    "content_trim": false,
    "system_trim": false,
    "last_assistant_special": true,
-   "closed_assistant_extra": "<think>\n\n</think>\n\n",
-   "closed_assistant_every_turn": false,
+   "assistant_rewrite": "<think>\n\n</think>\n\n",
+   "assistant_rewrite_every_turn": false,
    "mid_system": {
     "before": "<|im_start|>system\n",
     "after": "<|im_end|>\n"
@@ -144,8 +144,8 @@
    "content_trim": true,
    "system_trim": true,
    "last_assistant_special": true,
-   "closed_assistant_extra": "<think>\n\n</think>\n\n",
-   "closed_assistant_every_turn": true,
+   "assistant_rewrite": "<think>\n\n</think>\n\n",
+   "assistant_rewrite_every_turn": true,
    "mid_system": null,
    "specials": [
     "</think>",
@@ -182,8 +182,8 @@
    "content_trim": false,
    "system_trim": false,
    "last_assistant_special": false,
-   "closed_assistant_extra": null,
-   "closed_assistant_every_turn": false,
+   "assistant_rewrite": null,
+   "assistant_rewrite_every_turn": false,
    "mid_system": {
     "before": "<|im_start|>system\n",
     "after": "<|im_end|>\n"
@@ -218,8 +218,8 @@
    "content_trim": false,
    "system_trim": false,
    "last_assistant_special": false,
-   "closed_assistant_extra": null,
-   "closed_assistant_every_turn": false,
+   "assistant_rewrite": null,
+   "assistant_rewrite_every_turn": false,
    "mid_system": null,
    "specials": [
     "<|end|>",
@@ -253,8 +253,8 @@
    "content_trim": true,
    "system_trim": false,
    "last_assistant_special": false,
-   "closed_assistant_extra": null,
-   "closed_assistant_every_turn": false,
+   "assistant_rewrite": null,
+   "assistant_rewrite_every_turn": false,
    "mid_system": {
     "before": "<start_of_turn>system\n",
     "after": "<end_of_turn>\n"
@@ -295,8 +295,8 @@
    "content_trim": false,
    "system_trim": false,
    "last_assistant_special": true,
-   "closed_assistant_extra": null,
-   "closed_assistant_every_turn": false,
+   "assistant_rewrite": null,
+   "assistant_rewrite_every_turn": false,
    "mid_system": {
     "before": "<|im_start|>system\n",
     "after": "<|im_end|>\n"

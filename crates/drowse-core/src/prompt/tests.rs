@@ -346,7 +346,7 @@ fn a_closed_render_ending_on_a_rewritten_turn_renders_no_thinking() {
     // A family that does not rewrite keeps the policy on a closed render.
     let mut plain = g.clone();
     plain.last_assistant_special = false;
-    plain.closed_assistant_extra = None;
+    plain.assistant_rewrite = None;
     assert!(
         render(&plain, &alone)
             .unwrap()
@@ -430,7 +430,7 @@ fn an_assistant_generation_after_an_assistant_turn_takes_the_rewrite() {
     );
     // An unrecovered rewrite refuses the open shape too.
     let mut unrecovered = g.clone();
-    unrecovered.closed_assistant_extra = None;
+    unrecovered.assistant_rewrite = None;
     let open = scene(
         vec![turn("user", "Hi."), turn("assistant", "Hello!")],
         Some("assistant"),
@@ -502,7 +502,7 @@ fn system_turns_after_the_first_take_the_mid_system_shape() {
 fn shapes_the_grammar_has_no_shape_for_refuse() {
     let g = grammar("qwen3");
     let mut unrecovered = g.clone();
-    unrecovered.closed_assistant_extra = None;
+    unrecovered.assistant_rewrite = None;
     let closed = scene(vec![turn("user", "Hi."), turn("assistant", "Hello!")], None);
     let error = render(&unrecovered, &closed).unwrap_err();
     assert_eq!(error.kind, ErrorKind::SceneRender);
@@ -538,11 +538,11 @@ fn shapes_the_grammar_has_no_shape_for_refuse() {
 #[test]
 fn a_rewrite_belongs_to_a_rewriting_family() {
     let mut g = grammar("gemma3");
-    g.closed_assistant_extra = Some("x".into());
+    g.assistant_rewrite = Some("x".into());
     assert_eq!(g.check().unwrap_err().kind, ErrorKind::Value);
     let mut g = grammar("qwen3");
-    g.closed_assistant_extra = None;
-    g.closed_assistant_every_turn = true;
+    g.assistant_rewrite = None;
+    g.assistant_rewrite_every_turn = true;
     assert_eq!(g.check().unwrap_err().kind, ErrorKind::Value);
     for name in builtin_names() {
         assert!(grammar(name).check().is_ok(), "{name}");
