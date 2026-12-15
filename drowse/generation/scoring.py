@@ -225,6 +225,35 @@ class ChoiceScorer:
             ]
 
 
+def choice_sequences(
+    tokenizer: Any,
+    messages: list[dict[str, str]],
+    choices: list[str],
+    *,
+    assistant_prefix: str,
+    system_prompt: str | None,
+) -> tuple[list[list[int]], list[int]]:
+    """Each candidate's scored sequence and the start of its completion span.
+
+    The context renders with a generation prompt, then ``assistant_prefix +
+    choice`` is tokenized after it.  A cut of ``len(full)`` marks a degenerate
+    candidate (no distinct token); position 0 has no predictor, so a span
+    never starts there.  Needs a tokenizer, never a model.
+    """
+    render = build_chat_input(
+        tokenizer, messages, system_prompt=system_prompt, add_generation_prompt=True,
+    )
+    render_ids = [int(t) for t in render[0].tolist()]
+    prefix_ids = render_ids + _tok_ids(tokenizer, assistant_prefix)
+    seqs: list[list[int]] = []
+    cuts: list[int] = []
+    for c in choices:
+        full = render_ids + _tok_ids(tokenizer, assistant_prefix + c)
+        seqs.append(full)
+        cuts.append(max(1, shared_prefix_len(prefix_ids, full)))
+    return seqs, cuts
+
+
 def _score_choice_set(
     model: Any,
     tokenizer: Any,
@@ -238,22 +267,10 @@ def _score_choice_set(
 ) -> ChoiceScores:
     """The forward + gather for one context; the caller holds the model."""
     device = next(model.parameters()).device
-
-    render = build_chat_input(
-        tokenizer, messages, system_prompt=system_prompt, add_generation_prompt=True,
+    seqs, cuts = choice_sequences(
+        tokenizer, messages, choices,
+        assistant_prefix=assistant_prefix, system_prompt=system_prompt,
     )
-    render_ids = [int(t) for t in render[0].tolist()]
-    prefix_ids = render_ids + _tok_ids(tokenizer, assistant_prefix)
-
-    # Per-choice full sequence + the start index of its scored completion span.
-    # A cut of ``len(full)`` marks a degenerate candidate (no distinct token);
-    # position 0 has no predictor, so a span never starts there.
-    seqs: list[list[int]] = []
-    cuts: list[int] = []
-    for c in choices:
-        full = render_ids + _tok_ids(tokenizer, assistant_prefix + c)
-        seqs.append(full)
-        cuts.append(max(1, shared_prefix_len(prefix_ids, full)))
 
     pad_id = _pad_id(tokenizer)
     keep_kwarg = logits_keep_kwarg(model)

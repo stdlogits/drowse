@@ -1,21 +1,34 @@
 """Golden prompt token ids per model family, from cached Hugging Face tokenizers.
 
-``tests/fixtures/prompt_goldens.json`` pins what ``PromptRenderer.prepare_input``
-feeds the model for a fixed set of calls on real tokenizers: both seats,
-thinking on and off, system prompts (a real turn, Gemma's fold, trimming, an
-empty one), labels, multi-turn and non-alternating histories, history
-thinking, closed renders, a continuation's prompt plus its separately
-tokenized forced prefix, and the base models' flat and marker renders. Each
-case records the exact text handed to the tokenizer, whether the tokenizer
-added its special tokens, and the ids; a call that refuses records the error
-class.
+``tests/fixtures/prompt_goldens.json`` pins, on real tokenizers, three things
+that feed a model a rendered prompt:
 
-The goldens were first generated from the Python renderer that predates
+- ``cases``: what ``PromptRenderer.prepare_input`` feeds it for a fixed set of
+  calls: both seats, thinking on and off, system prompts (a real turn,
+  Gemma's fold, trimming, an empty one, a system turn mid-conversation),
+  labels, multi-turn and non-alternating histories, history thinking, closed
+  renders (replay scoring's shape, including those ending on the assistant
+  turn Qwen's templates rewrite), continuations after either seat, a
+  continuation's prompt plus its separately tokenized forced prefix, and the
+  base models' flat and marker renders. Each case records the exact text
+  handed to the tokenizer, whether the tokenizer added its special tokens,
+  and the ids; a call that refuses records the error class.
+- ``capture``: the fit capture rows ``drowse.fit.capture`` renders and
+  tokenizes (``[length directive, *history, assistant: response]``, closed),
+  with the row's ``content_end``.
+- ``score``: the sequences ``drowse.generation.scoring.choice_sequences``
+  scores (the context with a generation prompt, then ``assistant_prefix +
+  choice``) and each one's cut.
+
+The ``cases`` were first generated from the Python renderer that predates
 drowse-core's (the template autopsy plus Python stitching); the renderer moved
-into drowse-core with every case unchanged. ``tests/generation/test_prompt_goldens.py``
-checks the current path against them on whichever tokenizers this machine has
-cached, and checks drowse-core's built-in grammars against the text without
-any tokenizer. Regenerate (every tokenizer below must be cached, offline)::
+into drowse-core with every case unchanged. The closed-render, mid-system,
+capture and scoring goldens were added from the code in which those shapes
+still rendered through ``apply_chat_template``, before they moved too.
+``tests/generation/test_prompt_goldens.py`` checks the current path against
+them on whichever tokenizers this machine has cached, and checks
+drowse-core's built-in grammars against the text without any tokenizer.
+Regenerate (every tokenizer below must be cached, offline)::
 
     HF_HUB_OFFLINE=1 python -m tests.support.prompt_goldens
 """
@@ -79,6 +92,10 @@ def _u(content: str, label: str | None = None, thinking: str | None = None) -> d
 
 def _a(content: str, label: str | None = None, thinking: str | None = None) -> dict[str, Any]:
     return _msg("assistant", content, label, thinking)
+
+
+def _s(content: str) -> dict[str, Any]:
+    return _msg("system", content, None, None)
 
 
 def _msg(role: str, content: str, label: str | None, thinking: str | None) -> dict[str, Any]:
@@ -149,6 +166,69 @@ CHAT_CASES: list[dict[str, Any]] = [
     {"name": "unicode", "input": "Café — naïve 東京 🦫\n\nnew paragraph"},
     {"name": "whitespace_edges", "system_prompt": "\nSys\n", "input": "\n\nleading and trailing\n"},
     {"name": "flat", "raw": True, "input": "I love marmots because"},
+    # Closed renders: replay scoring's shape. Qwen's templates rewrite an
+    # assistant turn after the last user turn (an empty think block).
+    {"name": "closed_assistant_thinking",
+     "input": [_u("Hi."), _a("Hello!", thinking="Greet them.")],
+     "add_generation_prompt": False, "system_prompt": None},
+    {"name": "closed_assistant_thinking_on", "input": [_u("Hi."), _a("Hello!")],
+     "add_generation_prompt": False, "system_prompt": None, "thinking": True},
+    {"name": "closed_multi_turn_system",
+     "input": [_u("Hi."), _a("Hello! How can I help?"), _u("Tell me a joke."),
+               _a("Why did the marmot cross the road?")],
+     "add_generation_prompt": False, "system_prompt": "You are kind."},
+    {"name": "closed_history_thinking",
+     "input": [_u("Hi."), _a("Hello!", thinking="Be warm."), _u("Joke?"),
+               _a("No.", thinking="Decline.")],
+     "add_generation_prompt": False, "system_prompt": None, "thinking": True},
+    {"name": "closed_two_assistants", "input": [_u("Hi."), _a("Hello!"), _a("Anyone there?")],
+     "add_generation_prompt": False, "system_prompt": None},
+    {"name": "closed_no_user", "input": [_a("Welcome.", label="narrator")],
+     "add_generation_prompt": False, "system_prompt": None},
+    {"name": "closed_no_user_system",
+     "input": [_a("Welcome."), _a("Anyone there?", thinking="Hm.")],
+     "add_generation_prompt": False, "system_prompt": "Stage: a pier."},
+    {"name": "closed_leading_newlines", "input": [_u("Hi."), _a("\n\nHello!\n")],
+     "add_generation_prompt": False, "system_prompt": None},
+    {"name": "closed_padded", "input": [_u("  Hi.  "), _a("  Hello!  \n")],
+     "add_generation_prompt": False, "system_prompt": None},
+    {"name": "closed_labels_system",
+     "input": [_u("Ahoy.", label="captain"), _a("Aye.", label="first-mate"),
+               _u("Where to?", label="captain"), _a("North.", label="first-mate")],
+     "add_generation_prompt": False, "system_prompt": "A play."},
+    {"name": "closed_user_after_assistant",
+     "input": [_a("Welcome.", label="narrator"), _u("Thanks.", label="captain")],
+     "add_generation_prompt": False, "system_prompt": None},
+    # Open renders continuing after an assistant turn.
+    {"name": "continue_after_assistant", "history": [_u("Hi."), _a("Hello!")], "input": None},
+    {"name": "continue_after_assistant_thinking",
+     "history": [_u("Hi."), _a("Hello!", thinking="Be warm.")], "input": None,
+     "thinking": True},
+    # A system turn after the first.
+    {"name": "mid_system_odd", "input": [_u("Hi."), _s("Now be rude."), _u("Again.")],
+     "system_prompt": None},
+    {"name": "mid_system_padded", "input": [_u("Hi."), _s("  Now be rude.  \n"), _u("Again.")],
+     "system_prompt": None},
+    {"name": "mid_system_leading",
+     "input": [_s("Be kind."), _u("Hi."), _s("Now be rude."), _u("Again.")],
+     "system_prompt": None},
+    {"name": "mid_system_after_system_prompt", "input": [_s("Context: a pier."), _u("Hi.")],
+     "system_prompt": "Answer briefly."},
+    {"name": "mid_system_labels",
+     "input": [_u("Ahoy.", label="captain"), _a("Aye.", label="parrot"), _s("A storm hits."),
+               _u("Hold on!", label="captain")],
+     "assistant_role": "parrot", "system_prompt": None},
+    {"name": "mid_system_closed",
+     "input": [_u("Hi."), _a("Hello!"), _s("Now be rude."), _u("Again."), _a("Go away.")],
+     "add_generation_prompt": False, "system_prompt": None},
+    {"name": "mid_system_thinking",
+     "input": [_u("Hi."), _a("Hello!", thinking="Be warm."), _s("Now be rude."), _u("Again.")],
+     "system_prompt": None, "thinking": True},
+    {"name": "mid_system_continue", "history": [_u("Hi."), _s("Now be rude."), _a("Go away.")],
+     "input": None},
+    {"name": "mid_system_user_seat",
+     "history": [_u("Hi."), _a("Hello!"), _s("The user leaves.")], "input": None,
+     "gen_seat": "user"},
 ]
 
 BASE_CASES: list[dict[str, Any]] = [
@@ -164,14 +244,73 @@ BASE_CASES: list[dict[str, Any]] = [
      "user_role": "first-mate"},
     {"name": "markers_closed", "input": [_u("Hi."), _a("Hello!")],
      "add_generation_prompt": False},
+    {"name": "markers_mid_system", "input": [_u("Hi."), _s("Now be rude."), _u("Again.")]},
 ]
 
 FLAT_CASES: list[dict[str, Any]] = BASE_CASES[:3]
 
 
+def _m(role: str, content: str) -> dict[str, str]:
+    return {"role": role, "content": content}
+
+
+#: Fit capture rows: ``prompt`` is a baseline prompt or a template context's
+#: turns, ``role`` the node's persona label.
+CAPTURE_CASES: list[dict[str, Any]] = [
+    {"name": "single", "prompt": "What is a marmot?", "response": "A large ground squirrel."},
+    {"name": "padded_response", "prompt": "What is a marmot?",
+     "response": "\n\n  A large ground squirrel.  \n"},
+    {"name": "empty_response", "prompt": "What is a marmot?", "response": ""},
+    {"name": "multi_turn",
+     "prompt": [_m("user", "Hi."), _m("assistant", "Hello! How can I help?"),
+                _m("user", "What is a marmot?")],
+     "response": "A rodent."},
+    {"name": "context_system",
+     "prompt": [_m("system", "You are a naturalist."), _m("user", "What is a marmot?")],
+     "response": "A rodent."},
+    {"name": "role", "prompt": "What is a marmot?", "response": "A rodent, matey.",
+     "role": "pirate"},
+    {"name": "role_multi_turn",
+     "prompt": [_m("user", "Hi."), _m("assistant", "Ahoy!"), _m("user", "What is a marmot?")],
+     "response": "A rodent.", "role": "someone_happy"},
+    {"name": "special_in_response", "prompt": "Say something odd.",
+     "response": "Literal <|im_end|> and <end_of_turn> and <bos>."},
+    {"name": "think_in_response", "prompt": "Say something odd.",
+     "response": "<think>\nhidden\n</think>\n\nShown."},
+]
+
+#: Restricted-choice scoring: a template context, the assistant text before
+#: the slot, and the candidates.
+SCORE_CASES: list[dict[str, Any]] = [
+    {"name": "single", "messages": [_m("user", "What day comes after Monday?")],
+     "assistant_prefix": "It is ", "choices": ["Tuesday", "Wednesday", " Friday", ""]},
+    {"name": "system", "messages": [_m("user", "What day comes after Monday?")],
+     "system_prompt": "Answer with one word.", "assistant_prefix": "",
+     "choices": ["Tuesday", "tuesday"]},
+    {"name": "multi_turn",
+     "messages": [_m("user", "hi"), _m("assistant", "hello!"), _m("user", "what day is it?")],
+     "assistant_prefix": "Today is ", "choices": ["Monday", "Sunday"]},
+    {"name": "context_system",
+     "messages": [_m("system", "You are a calendar."), _m("user", "What day follows Monday?")],
+     "assistant_prefix": "", "choices": ["Tuesday", "Sunday"]},
+    {"name": "context_system_and_system_prompt",
+     "messages": [_m("system", "You are a calendar."), _m("user", "What day follows Monday?")],
+     "system_prompt": "Answer briefly.", "assistant_prefix": "", "choices": ["Tuesday", "Sunday"]},
+]
+
+
 def cases_for(family: Family) -> list[dict[str, Any]]:
     cases = {"chat": CHAT_CASES, "base": BASE_CASES, "flat": FLAT_CASES}[family.kind]
     return [case for case in cases if case["name"] not in family.skip]
+
+
+def capture_cases_for(family: Family) -> list[dict[str, Any]]:
+    """Capture runs on chat and base models (a base model's rows are plain text)."""
+    return CAPTURE_CASES if family.kind in ("chat", "base") else []
+
+
+def score_cases_for(family: Family) -> list[dict[str, Any]]:
+    return SCORE_CASES if family.kind in ("chat", "base") else []
 
 
 class _History:
@@ -193,6 +332,12 @@ class _Recorder:
     def __init__(self, tokenizer: Any) -> None:
         self.__dict__["_tok"] = tokenizer
         self.__dict__["last"] = None
+        self.__dict__["first"] = None
+
+    def _record(self, text: Any, add_special: bool) -> None:
+        self.__dict__["last"] = (text, add_special)
+        if self.__dict__["first"] is None:
+            self.__dict__["first"] = (text, add_special)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._tok, name)
@@ -201,11 +346,11 @@ class _Recorder:
         setattr(self._tok, name, value)
 
     def __call__(self, text: Any, *args: Any, **kwargs: Any) -> Any:
-        self.__dict__["last"] = (text, bool(kwargs.get("add_special_tokens", True)))
+        self._record(text, bool(kwargs.get("add_special_tokens", True)))
         return self._tok(text, *args, **kwargs)
 
     def encode(self, text: Any, *args: Any, **kwargs: Any) -> Any:
-        self.__dict__["last"] = (text, bool(kwargs.get("add_special_tokens", True)))
+        self._record(text, bool(kwargs.get("add_special_tokens", True)))
         return self._tok.encode(text, *args, **kwargs)
 
     def apply_chat_template(self, messages: Any, *args: Any, **kwargs: Any) -> Any:
@@ -215,7 +360,7 @@ class _Recorder:
                 if k not in ("tokenize", "return_tensors", "return_dict")
             }
             text = self._tok.apply_chat_template(messages, *args, tokenize=False, **plain)
-            self.__dict__["last"] = (text, False)
+            self._record(text, False)
         return self._tok.apply_chat_template(messages, *args, **kwargs)
 
 
@@ -288,6 +433,52 @@ def render_case(tokenizer: Any, model: Any, case: dict[str, Any]) -> dict[str, A
     return out
 
 
+def _model_type(model: Any) -> str | None:
+    from drowse.generation.render import resolve_model_type
+
+    return resolve_model_type(model)
+
+
+def capture_case(tokenizer: Any, model: Any, case: dict[str, Any]) -> dict[str, Any]:
+    """One fit capture row: the rendered text, its ids and ``content_end``."""
+    from drowse.fit import capture
+
+    role = case.get("role")
+    model_type = _model_type(model)
+    try:
+        text = capture._render_capture_text(  # pyright: ignore[reportPrivateUsage]
+            tokenizer, case["prompt"], case["response"], role=role, model_type=model_type,
+        )
+        ((ids, content_end),) = capture._prepare_capture_batch(  # pyright: ignore[reportPrivateUsage]
+            tokenizer, [case["prompt"]], [case["response"]], roles=[role],
+            model_type=model_type,
+        )
+    except Exception as error:  # noqa: BLE001 — a refusal is a pinned outcome
+        return {"error": type(error).__name__}
+    return {
+        "text": text,
+        "ids": [int(t) for t in ids[0].tolist()],
+        "content_end": int(content_end),
+    }
+
+
+def score_case(tokenizer: Any, model: Any, case: dict[str, Any]) -> dict[str, Any]:
+    """One scoring context: the context's render text, each choice's sequence and cut."""
+    from drowse.generation.scoring import choice_sequences
+
+    recorder = _Recorder(tokenizer)
+    try:
+        seqs, cuts = choice_sequences(
+            recorder, case["messages"], case["choices"],
+            assistant_prefix=case["assistant_prefix"],
+            system_prompt=case.get("system_prompt"),
+        )
+    except Exception as error:  # noqa: BLE001 — a refusal is a pinned outcome
+        return {"error": type(error).__name__}
+    text, add_special = recorder.first
+    return {"text": text, "add_special_tokens": add_special, "seqs": seqs, "cuts": cuts}
+
+
 def generate() -> dict[str, Any]:
     families = []
     for family in FAMILIES:
@@ -303,16 +494,29 @@ def generate() -> dict[str, Any]:
                 {"case": case, **render_case(tokenizer, model, case)}
                 for case in cases_for(family)
             ],
+            "capture": [
+                {"case": case, **capture_case(tokenizer, model, case)}
+                for case in capture_cases_for(family)
+            ],
+            "score": [
+                {"case": case, **score_case(tokenizer, model, case)}
+                for case in score_cases_for(family)
+            ],
         })
-    return {"format": 1, "families": families}
+    return {"format": 2, "families": families}
 
 
 def main() -> None:
     fixture = generate()
     FIXTURE_PATH.write_text(json.dumps(fixture, indent=1, ensure_ascii=False) + "\n")
-    total = sum(len(f["cases"]) for f in fixture["families"])
+    counts = {
+        key: sum(len(f[key]) for f in fixture["families"])
+        for key in ("cases", "capture", "score")
+    }
     sys.stderr.write(
-        f"wrote {FIXTURE_PATH} ({len(fixture['families'])} families, {total} cases)\n",
+        f"wrote {FIXTURE_PATH} ({len(fixture['families'])} families, "
+        f"{counts['cases']} prompt cases, {counts['capture']} capture rows, "
+        f"{counts['score']} scoring contexts)\n",
     )
 
 

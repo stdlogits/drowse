@@ -2,11 +2,13 @@
 
 The goldens pin what ``PromptRenderer.prepare_input`` feeds the model for
 every case in ``tests/support/prompt_goldens.py`` on real tokenizers (both
-seats, thinking on and off, system prompts and their fold and trim,
-``gen_extra``, labels, multi-turn and non-alternating histories, closed
-renders, a continuation's forced prefix, and the base models' flat and marker
-renders). They were generated from the Python renderer drowse-core's
-replaced, so passing here says the port changed no prompt id. Two more
+seats, thinking on and off, system prompts and their fold and trim, a system
+turn mid-conversation, ``gen_extra``, labels, multi-turn and non-alternating
+histories, closed renders, a continuation's forced prefix, and the base
+models' flat and marker renders), the fit capture rows ``drowse.fit.capture``
+tokenizes, and the sequences choice scoring scores. They were generated from
+the renderers drowse-core's replaced, so passing here says the port changed
+no prompt id. Two more
 checks keep the browser's half honest: the drowse-core render behind each
 case, tokenized segment by segment the way drowse.ai does it (a special
 segment by vocabulary lookup, text on its own), gives the same ids; and
@@ -31,11 +33,11 @@ FIXTURE = json.loads(prompt_goldens.FIXTURE_PATH.read_text())
 FAMILIES = {family.name: family for family in prompt_goldens.FAMILIES}
 
 
-def _cases() -> list[Any]:
+def _cases(key: str = "cases") -> list[Any]:
     return [
         pytest.param(entry["name"], case, id=f"{entry['name']}-{case['case']['name']}")
         for entry in FIXTURE["families"]
-        for case in entry["cases"]
+        for case in entry[key]
     ]
 
 
@@ -55,8 +57,12 @@ def _load(name: str) -> tuple[Any, Any]:
 def test_every_family_has_its_cases() -> None:
     for entry in FIXTURE["families"]:
         family = FAMILIES[entry["name"]]
-        names = [case["case"]["name"] for case in entry["cases"]]
-        assert names == [case["name"] for case in prompt_goldens.cases_for(family)]
+        for key, cases_for in (
+            ("cases", prompt_goldens.cases_for),
+            ("capture", prompt_goldens.capture_cases_for),
+            ("score", prompt_goldens.score_cases_for),
+        ):
+            assert [case["case"] for case in entry[key]] == cases_for(family)
 
 
 @pytest.mark.parametrize(("family", "golden"), _cases())
@@ -65,6 +71,22 @@ def test_prepare_input_reproduces_the_golden_ids(family: str, golden: dict[str, 
     got = prompt_goldens.render_case(tokenizer, model, golden["case"])
     expected = {key: value for key, value in golden.items() if key != "case"}
     assert got == expected
+
+
+@pytest.mark.parametrize(("family", "golden"), _cases("capture"))
+def test_capture_rows_reproduce_the_golden_ids(family: str, golden: dict[str, Any]) -> None:
+    tokenizer, model = _load(family)
+    got = prompt_goldens.capture_case(tokenizer, model, golden["case"])
+    assert got == {key: value for key, value in golden.items() if key != "case"}
+
+
+@pytest.mark.parametrize(("family", "golden"), _cases("score"))
+def test_choice_sequences_reproduce_the_golden_ids(
+    family: str, golden: dict[str, Any],
+) -> None:
+    tokenizer, model = _load(family)
+    got = prompt_goldens.score_case(tokenizer, model, golden["case"])
+    assert got == {key: value for key, value in golden.items() if key != "case"}
 
 
 def _segment_ids(tokenizer: Any, prompt: Prompt) -> list[int]:
