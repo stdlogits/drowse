@@ -250,7 +250,7 @@ Each stage is a drowse release with the suite green.
 | 3 | `compose`, lowering, `Program`, `frame`, f64 reference; executor over `Program`; `begin_forward`/`reset` in all drivers | Py −1.6k | `tests/steering`, `units`, `session`, `loom`, conformance with both order tests, perf on the Mac (steered ≥ 85%, ablation ≥ 80%, under 15 min) | +3k Rust |
 | 4 | read lowering, gate sources and scoring, probe and lens/SAE lowering, tap scales | Py −1.3k | `tests/readout`, gate tests, shadow | +2k Rust |
 | 5a | `curved.wgsl`, `to_melatonin_wire`, host-loop contract; melatonin asks 1–5 | — | live parity via melatonin-py, incl. `d < 256` and MoE prefill at T = 512 | +1.5k Rust, ~0.8k WGSL |
-| 5b | drowse.ai on melatonin plus core (host loop, replay, anatomy, static reads, OPFS weights) | `structuredHook*`, `browserCorePack` compiler, host half, forks, `webLlm*`, `HOOK_ABI.md`, the submodule and `.gitmodules` | headless-Chromium parity, browser smoke | ~0.3k TS loop plus the port |
+| 5b | drowse.ai on melatonin plus core (host loop, replay, anatomy, static reads, OPFS weights; prompt renderer in core; MLC q4 reader in melatonin), one hard switch at release (decision 8) | `structuredHook*`, `browserCorePack` compiler, host half, forks, `webLlm*`, `HOOK_ABI.md`, the submodule and `.gitmodules` | headless-Chromium parity, browser smoke | ~0.3k TS loop plus the port |
 
 Stages 1–2 pay off in drowse.ai at once, on its current runtime. 5a is a drowse-and-melatonin deliverable with no UI risk; 5b is the runtime migration and can take as long as it needs.
 
@@ -269,11 +269,22 @@ Stages 1–2 pay off in drowse.ai at once, on its current runtime. 5a is a drows
 
 **Decided by a9 (2026-12-14):**
 
-1. **melatonin goes public when 5b lands**, the point at which it carries drowse.ai (its rule from the start: internal until then).
+1. **melatonin goes public when 5b lands**, the point at which it carries drowse.ai (its rule from the start: internal until then). *Superseded 2026-12-14 (decision 6).*
 2. **No fit-policy bump for the f64 fits**, unless the stage-2 refit of the bundled manifolds flips a near-tie (a DLS sign, a GCV winner).
 3. **The version lives in `pyproject.toml`**, and Windows x64 wheels ship.
 4. **drowse.ai keeps its TS lowering until 5b**; no throwaway adapter onto the v5 ABI.
 5. **Wire-as-data:** drowse-core emits melatonin's hook-program format and never links melatonin.
+
+**Decided by a9 for 5b (2026-12-14), from the 5b plan:**
+
+6. **melatonin is public from v0.3** (made public 2026-12-14). It goes to 1.0.0 once its API is stable.
+7. **Weights:** the three `q0f32` models move to f16 safetensors, which halves their downloads. For the six `q4f32_1` models, melatonin reads MLC's published shards as they are. That keeps every hosted byte, every OPFS cache entry and every pack's fit basis.
+8. **Hard switch at release:** no MLC/melatonin coexistence in production and no comparison flag. drowse.ai develops the melatonin runtime on a branch, and the release that ships it deletes the MLC path. It has to stand on its own merits.
+9. **No perf barrier** for the switch. Measurements inform; they don't gate.
+10. **Prompt rendering lives in drowse-core**, shared by Python and wasm, not ported to TS.
+11. **Replay reductions** are drowse-owned WGSL run through melatonin's standalone kernel runner. **Sampling** is drowse's host sampler over a top-1024 readback.
+12. **Gates read a unit before the forward's writes, in every executor.** A gate describes the model's state, not our intervention's echo. Torch's dense tap changes to match its sparse tap, and the wire sets `before_writes` on unit taps.
+13. **The sphere moves to an intrinsic orthonormal tangent frame** (with a matching retraction) in all three executors, replacing the polar-angle Jacobian, which is ill-conditioned near the poles in fp32.
 
 ## 9. Review
 
