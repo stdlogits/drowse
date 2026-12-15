@@ -23,20 +23,19 @@ import torch
 from torch import nn
 
 from drowse.errors import OverlappingManifoldError, SteeringCompositionError
-from drowse.steering.composer import TermLayers, resolve_scope_role
+from drowse import _core
+from drowse.steering.composer import PlanBuilder, TermLayers, resolve_scope_role
 from drowse.steering.hooks import (
-    _SUBSPACE_GAIN,
-    AffineGroup,
-    CurvedGroup,
+    AffineOp,
+    CurvedOp,
     SteeringManager,
-    SteeringPlan,
-    _lower_affine_subspaces,
     install_persistent_offset_hooks,
 )
 from drowse.steering.terms import Steering
 from drowse.steering.triggers import Trigger
 from tests.support.composer import SteeringRig
 from tests.support.manifolds import loop_manifold, open_manifold
+from tests.support.program import curved, eff_along
 from tests.support.sessions import forward_logits, register_vectors
 from tests.support.whitener import synthetic_means, synthetic_whitener
 
@@ -195,11 +194,9 @@ def test_shares_are_mean_one_over_the_selection() -> None:
     with rig.steering("0.5 a{1,3}"):
         plan = rig.manager.plan
         assert plan is not None
-        (term,) = plan.affine
-        lowered = _lower_affine_subspaces(term.synth)
-        assert set(lowered) == {1, 3}
-        total = sum(low.eff_along for low in lowered.values())
-        assert total == pytest.approx(2 * _SUBSPACE_GAIN)
+        assert plan.layers == (1, 3)
+        total = sum(eff_along(plan, L) for L in plan.layers)
+        assert total == pytest.approx(2 * _core.SUBSPACE_GAIN)
 
 
 def test_a_one_layer_selection_matches_a_one_layer_fit() -> None:
@@ -224,14 +221,17 @@ def test_a_scoped_and_an_unscoped_term_share_one_trigger_group() -> None:
     with rig.steering("0.5 a{1} + 0.3 b"):
         plan = rig.manager.plan
         assert plan is not None
-        (term,) = plan.affine
-        assert set(term.synth.layers) == {0, 1, 2, 3}
-        assert set(_lowered(rig)) == {0, 1, 2, 3}
+        assert plan.layers == (0, 1, 2, 3)
+        lowered = _lowered(rig)
+        assert set(lowered) == {0, 1, 2, 3}
+        assert all(len(ops) == 1 for ops in lowered.values())
     with rig.steering("0.5 a{1}@after + 0.3 b{2}"):
+        plan = rig.manager.plan
+        assert plan is not None
         lowered = _lowered(rig)
         assert set(lowered) == {1, 2}
-        assert lowered[1][0].trigger == Trigger.AFTER_THINKING
-        assert lowered[2][0].trigger is Trigger.BOTH
+        assert plan.controls[lowered[1][0].control] == Trigger.AFTER_THINKING
+        assert lowered[2][0].control == 0
 
 
 @pytest.mark.parametrize(("expr", "message"), [
@@ -267,26 +267,34 @@ def test_a_curved_term_restricts_its_layers_and_shares() -> None:
     with rig.steering("0.5 mood%n1{0,2}"):
         plan = rig.manager.plan
         assert plan is not None
-        (curved,) = plan.curved
-        assert set(curved.shares) == {0, 2}
-        assert sum(curved.shares.values()) == pytest.approx(2.0)
+        assert plan.layers == (0, 2)
+        # eff_along = along · share · MANIFOLD_ALONG_GAIN on an open domain.
+        gain = 0.5 * _core.MANIFOLD_ALONG_GAIN
+        shares = {L: curved(plan, L)["along"] / gain for L in plan.layers}
+        assert sum(shares.values()) == pytest.approx(2.0, rel=1e-6)
         baked = manifold.mahalanobis_share
-        assert curved.shares[0] / curved.shares[2] == pytest.approx(baked[0] / baked[2])
+        assert shares[0] / shares[2] == pytest.approx(baked[0] / baked[2], rel=1e-6)
         lowered = _lowered(rig)
         assert set(lowered) == {0, 2}
-        assert all(isinstance(g, CurvedGroup) for gs in lowered.values() for g in gs)
+        assert all(isinstance(op, CurvedOp) for ops in lowered.values() for op in ops)
         assert set(rig.manager.hooks) == {0, 2}
 
 
-@pytest.mark.parametrize("layers", [(), (2,), (0, 2)])
-def test_add_manifold_refuses_layers_outside_the_fit(layers: tuple[int, ...]) -> None:
-    plan = SteeringPlan()
-    with pytest.raises(SteeringCompositionError, match="cannot act on layers"):
-        plan.add_manifold(
+@pytest.mark.parametrize(("layers", "message"), [
+    ((), r"cannot act on layers \[\]"),
+    ((2,), r"fitted layers: 0-1"),
+    ((0, 2), r"fitted layers: 0-1"),
+])
+def test_add_manifold_refuses_layers_outside_the_fit(
+    layers: tuple[int, ...], message: str,
+) -> None:
+    builder = PlanBuilder(n_layers=4)
+    with pytest.raises(SteeringCompositionError, match=message):
+        builder.add_manifold(
             "mood", loop_manifold(layers=(0, 1)), position=(0.5,),
             along=0.5, onto=0.0, layers=layers,
         )
-    assert not plan
+    assert not builder.build()
 
 
 def test_disjoint_layer_clauses_let_one_curved_manifold_steer_twice() -> None:
@@ -313,11 +321,8 @@ def test_an_affine_manifold_term_restricts_its_push() -> None:
         assert set(_lowered(rig)) == {1, 2}
         plan = rig.manager.plan
         assert plan is not None
-        total = sum(
-            low.eff_along
-            for low in _lower_affine_subspaces(plan.affine[0].synth).values()
-        )
-        assert total == pytest.approx(2 * _SUBSPACE_GAIN)
+        total = sum(eff_along(plan, L) for L in plan.layers)
+        assert total == pytest.approx(2 * _core.SUBSPACE_GAIN)
 
 
 @pytest.mark.parametrize("expr", [
@@ -338,17 +343,17 @@ def test_compiled_offsets_match_the_transient_ops_for_scoped_plans(expr: str) ->
                 assert not bool(buf.any())
                 continue
             const = torch.zeros(_D)
-            for group in hooks[L].groups:
-                assert isinstance(group, AffineGroup)
-                assert group.op.const is not None
-                const += group.op.const
+            for op in hooks[L].ops:
+                assert isinstance(op, AffineOp)
+                assert op.const is not None
+                const += op.const
             assert torch.allclose(buf, const, atol=1e-6)
             hidden = torch.randn(1, 2, _D)
             via_buffer = hidden + buf
             via_hook = hidden.clone()
-            for group in hooks[L].groups:
-                assert isinstance(group, AffineGroup)
-                group.op.apply(via_hook)
+            for op in hooks[L].ops:
+                assert isinstance(op, AffineOp)
+                op.apply(via_hook)
             assert torch.allclose(via_buffer, via_hook, atol=1e-6)
 
 

@@ -11,6 +11,8 @@ CPU tensors.
 
 from __future__ import annotations
 
+import weakref
+from collections import OrderedDict
 from typing import TYPE_CHECKING, Any, Mapping
 
 import numpy as np
@@ -79,6 +81,27 @@ def manifold_to_core(manifold: "Manifold") -> "_core.Manifold":
     )
 
 
+#: Core manifolds by dataclass identity (a weak reference guards id reuse).
+#: Registries replace a manifold rather than mutating it, so one conversion
+#: serves every composition that reads the same object.
+_CORE_MANIFOLDS: "OrderedDict[int, tuple[weakref.ref[Any], _core.Manifold]]" = OrderedDict()
+_CORE_MANIFOLDS_SIZE = 16
+
+
+def core_manifold(manifold: "Manifold") -> "_core.Manifold":
+    """:func:`manifold_to_core`, memoized on the dataclass's identity."""
+    key = id(manifold)
+    hit = _CORE_MANIFOLDS.get(key)
+    if hit is not None and hit[0]() is manifold:
+        _CORE_MANIFOLDS.move_to_end(key)
+        return hit[1]
+    core = manifold_to_core(manifold)
+    _CORE_MANIFOLDS[key] = (weakref.ref(manifold), core)
+    while len(_CORE_MANIFOLDS) > _CORE_MANIFOLDS_SIZE:
+        _CORE_MANIFOLDS.popitem(last=False)
+    return core
+
+
 def manifold_from_core(
     core: "_core.Manifold", *, metadata: dict[str, object] | None = None,
 ) -> "Manifold":
@@ -110,6 +133,7 @@ def whitener_core(whitener: Any) -> "_core.Whitener | None":
 
 
 __all__ = [
+    "core_manifold",
     "manifold_from_core",
     "manifold_to_core",
     "np32",

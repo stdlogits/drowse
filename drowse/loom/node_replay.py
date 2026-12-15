@@ -98,7 +98,6 @@ from drowse.readout.measurements import (
     build_measurements,
 )
 from drowse.readout.types import ScalarReading
-from drowse.steering.triggers import TriggerContext
 from drowse.units.capture import SCALE_FLOOR
 from drowse.units.runtime import UnitsUnavailableError
 from drowse.units.stats import UNIT_POSITIONS_FROM, UnitScales
@@ -107,6 +106,7 @@ if TYPE_CHECKING:
     from drowse.lens.instrument import LensInstrument
     from drowse.loom.tree import LoomTree
     from drowse.model.chat import ChatTraits
+    from drowse.steering.hooks import SteeringManager
     from drowse.units.runtime import UnitsRuntime
 
 #: ``activation_over_scale``: the units family's probe unit.
@@ -279,7 +279,7 @@ def tap_token(
     model: nn.Module, spec: ModelSpec, ids: torch.Tensor, position: int,
     *, patterns: bool,
     segments: Sequence[ReplaySegment] | None = None,
-    ctx: TriggerContext | None = None,
+    steering: "SteeringManager | None" = None,
 ) -> TokenTaps:
     """The forward of ``ids`` ``[1, T]`` tapped at ``position``.
 
@@ -290,8 +290,8 @@ def tap_token(
     is a forward hook, so it sees the input the module used (after a unit
     ablation's pre-hook).  ``segments`` (:func:`~drowse.loom.replay.replay_segments`, default
     one forward over ``ids``) splits the forward as generation's triggers
-    did, driving ``ctx``; ``position`` lies in the last one, the only one
-    tapped.
+    did, driving ``steering``; ``position`` lies in the last one, the only
+    one tapped.
     """
     blocks = spec.blocks
     n = len(blocks)
@@ -374,7 +374,7 @@ def tap_token(
             handles.append(block.attn.o.register_forward_hook(pair(L, zs, attn_out)))
             if patterns:
                 handles.append(block.attn.module.register_forward_hook(pattern(L)))
-        drive_segments(model, ids, plan, ctx, window)
+        drive_segments(model, ids, plan, steering, window)
     if "h" not in first or len(post) != n or len(mid) != n:
         raise RuntimeError("the replay forward did not reach every block")
     out = torch.stack([post[L] for L in range(n)])
@@ -671,8 +671,8 @@ class NodeReplayer:
     resident R and S lenses, its read planning and neutral means), the units
     runtime (the block description and the neutral unit statistics), the
     tokenizer, the loom tree getter, the chat facts (whether the family can
-    think), the steering's :class:`TriggerContext` and the triggers of every
-    open steering term (read inside the replay's scope).
+    think), the steering manager and the triggers of every open steering
+    term (read inside the replay's scope).
     """
 
     def __init__(
@@ -685,7 +685,7 @@ class NodeReplayer:
         tokenizer: Any,
         tree: Callable[[], "LoomTree"],
         traits: "ChatTraits",
-        trigger_context: TriggerContext,
+        steering: "SteeringManager",
     ) -> None:
         self._replayer = replayer
         self._model = getattr(model, "_orig_mod", model)
@@ -694,7 +694,7 @@ class NodeReplayer:
         self._tokenizer = tokenizer
         self._tree = tree
         self._traits = traits
-        self._ctx = trigger_context
+        self._steering = steering
 
     def _segments(self, forward: ReplayForward) -> tuple[ReplaySegment, ...]:
         """The forwards replaying ``forward`` as the open steering fired
@@ -778,7 +778,7 @@ class NodeReplayer:
             with eager_attention(spec, tapped):
                 taps = tap_token(
                     self._model, spec, forward.ids, forward.position, patterns=tapped,
-                    segments=segments, ctx=self._ctx,
+                    segments=segments, steering=self._steering,
                 )
             with torch.inference_mode():
                 anatomy = self._anatomy(
@@ -1187,7 +1187,7 @@ class NodeReplayer:
             for block in blocks:
                 handles.append(block.mlp.down.register_forward_hook(neuron_hook(block)))
                 handles.append(block.attn.o.register_forward_hook(head_hook(block)))
-            drive_segments(self._model, ids, segments, self._ctx, window)
+            drive_segments(self._model, ids, segments, self._steering, window)
             for key in list(peaks):
                 width = int(peaks[key][0].numel())
                 for r0, r1 in unproduced:

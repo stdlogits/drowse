@@ -116,16 +116,15 @@ def _steer_plan(*pairs: Any) -> Any:
     """Route baked ``(profile, alpha)`` pairs through the unified backend.
 
     Every vector lowers to a rank-1 push fragment (unit dir + baked-magnitude
-    coord), all composed into one merged affine subspace via
-    ``synthesize_subspace`` on one ``SteeringPlan`` — the dispatch the session
-    does.
-    Anchored at zero (enough for the smoke "steering changes the output"
-    assertions; the GPU gate owns strength calibration).
+    coord), all composed by drowse-core into one merged affine subspace per
+    layer — the dispatch the session does.  Anchored at zero (enough for the
+    smoke "steering changes the output" assertions; the GPU gate owns
+    strength calibration).
     """
-    from drowse.geometry.inject import synthesize_subspace
-    from drowse.steering.hooks import SteeringPlan
+    from drowse.steering.composer import PlanBuilder
+    from tests.support.whitener import isotropic_whitener
 
-    push: list[Any] = []
+    fragments: list[Any] = []
     neutral_means: dict[int, torch.Tensor] = {}
     for profile, alpha in pairs:
         basis_dirs: dict[int, torch.Tensor] = {}
@@ -136,21 +135,17 @@ def _steer_plan(*pairs: Any) -> Any:
             if n < 1e-12:
                 continue
             basis_dirs[L] = (v / n).reshape(1, -1)
-            # Follow the profile's device (the loaded steering vectors live on
-            # the model device); a CPU-default coord would mismatch the
-            # on-device basis inside synthesize_subspace (``c_i @ B_i``).
-            coord_dirs[L] = torch.tensor([n], device=v.device)
+            coord_dirs[L] = torch.tensor([n])
             neutral_means.setdefault(L, torch.zeros_like(v))
-        push.append((basis_dirs, coord_dirs, alpha))
-    from tests.support.whitener import isotropic_whitener
+        fragments.append((basis_dirs, coord_dirs, alpha))
     dim = int(next(iter(neutral_means.values())).numel())
-    synth = synthesize_subspace(
-        push, [], neutral_means=neutral_means,
+    builder = PlanBuilder(
+        n_layers=max(neutral_means) + 1, means=neutral_means,
         whitener=isotropic_whitener(neutral_means, dim),
     )
-    plan = SteeringPlan()
-    plan.add_subspace("steer", synth)
-    return plan
+    for basis_dirs, coord_dirs, alpha in fragments:
+        builder.add_push(basis_dirs, coord_dirs, alpha)
+    return builder.build()
 
 
 class TestVectorExtraction:

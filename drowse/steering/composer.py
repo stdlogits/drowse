@@ -15,29 +15,25 @@ exclusive model lock and the event bus.
 """
 from __future__ import annotations
 
-import math
 import warnings
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 import torch
 
 from drowse.errors import (
     ConcurrentExtractionError,
     ConcurrentGenerationError,
-    ManifoldArityError,
     RoleBaselineMismatchWarning,
     SteeringCompositionError,
-    SteeringExprError,
 )
+from drowse import _core
 from drowse.events import EventBus, SteeringApplied, SteeringCleared
-from drowse.geometry.fold import fold_directions_to_subspace, project_profile
-from drowse.geometry.inject import synthesize_subspace
-from drowse.model.anatomy import SparseMLP
-from drowse.model.layers import format_layer_indices, resolve_layer_selector
+from drowse.geometry.coreconv import core_manifold, np32, t32, whitener_core
+from drowse.geometry.fold import project_profile
 from drowse.steering.grammar import (
     AblationTerm,
     UnitAblationTerm,
@@ -47,7 +43,7 @@ from drowse.steering.grammar import (
     format_layer_clause,
     split_layer_clause,
 )
-from drowse.steering.hooks import SteeringManager, SteeringPlan
+from drowse.steering.hooks import SteeringManager, SteeringPlan, _site_point
 from drowse.steering.terms import (
     Steering,
     SteeringStackEntry,
@@ -58,6 +54,8 @@ from drowse.steering.terms import (
 from drowse.steering.triggers import Trigger
 
 if TYPE_CHECKING:
+    import numpy as np
+
     from drowse.geometry.manifold import Manifold
     from drowse.naming import UnitRef
     from drowse.readout.types import GateRef
@@ -123,7 +121,22 @@ def _fires_in_prefill(trigger: Trigger) -> bool:
     it carries no probe gate (gates report inactive during prefill — there is
     no post-forward score yet).
     """
-    return trigger.prompt and trigger.gate is None
+    return trigger.fires(prefill=True)
+
+
+def _np32(t: torch.Tensor) -> "np.ndarray":
+    """A flat fp32 numpy copy of a direction or mean."""
+    return np32(t.reshape(-1))
+
+
+def _np32_map(tensors: Mapping[int, torch.Tensor]) -> "dict[int, np.ndarray]":
+    return {int(layer): _np32(t) for layer, t in tensors.items()}
+
+
+def _scope_wire(scope: LayerScope) -> "Literal['workspace'] | tuple[int, ...] | None":
+    if scope is None or scope == "workspace":
+        return scope
+    return tuple(int(i) for i in scope)
 
 
 def select_term_layers(
@@ -140,32 +153,12 @@ def select_term_layers(
     model depth ``n_layers`` and intersects ``fitted``.  A layer outside the
     fit, or an empty workspace intersection, raises
     :class:`~drowse.errors.SteeringCompositionError` (422) naming the term and
-    its fitted layers.
+    its fitted layers.  drowse-core's ``compose::select_term_layers``.
     """
-    if scope is None:
-        return None
-    have = sorted({int(layer) for layer in fitted})
-    have_text = format_layer_indices(have) if have else "none"
-    if scope == "workspace":
-        band = resolve_layer_selector(
-            "workspace", range(n_layers), n_layers=n_layers,
-        )
-        chosen = tuple(sorted(set(band) & set(have)))
-        if not chosen:
-            band_text = format_layer_indices(band) if band else "none"
-            raise SteeringCompositionError(
-                f"steering term {term!r} selects the workspace band (layers "
-                f"{band_text}) but is fitted at layers {have_text}"
-            )
-        return chosen
-    missing = sorted(set(scope) - set(have))
-    if missing:
-        raise SteeringCompositionError(
-            f"steering term {term!r} selects layer(s) "
-            f"{format_layer_indices(missing)} it is not fitted at; fitted "
-            f"layers: {have_text}"
-        )
-    return tuple(scope)
+    chosen = _core.select_term_layers(
+        term, [int(layer) for layer in fitted], _scope_wire(scope), int(n_layers),
+    )
+    return None if chosen is None else tuple(chosen)
 
 
 @dataclass(frozen=True)
@@ -185,115 +178,24 @@ class TermLayers:
     layers: tuple[int, ...]
 
 
-def _push_share(
-    basis_dirs: dict[int, torch.Tensor],
-    coord_dirs: dict[int, torch.Tensor],
-    whitener: Any,
-) -> dict[int, float]:
-    """A lone push's raw per-layer share: its whitened displacement ``‖Δ_L‖_M``.
-
-    The share :func:`~drowse.geometry.inject.synthesize_subspace` weights a
-    push by when it is the only term at a layer (``Δ_L = coords_L @ basis_L``).
-    """
-    out: dict[int, float] = {}
-    for L, basis in basis_dirs.items():
-        rows = basis.detach().to(device="cpu", dtype=torch.float32)
-        if rows.ndim == 1:
-            rows = rows.reshape(1, -1)
-        coords = coord_dirs.get(L)
-        if coords is None:
-            out[L] = 0.0
-            continue
-        delta = coords.detach().to(device="cpu", dtype=torch.float32).reshape(-1) @ rows
-        out[L] = float(whitener.mahalanobis_norms(L, delta.reshape(1, -1))[0])
-    return out
-
-
-def _mean_one(raw: Mapping[int, float], layers: tuple[int, ...]) -> tuple[float, ...]:
-    """``raw`` over ``layers`` scaled to mean 1; uniform when it carries no signal."""
-    values = [max(0.0, float(raw.get(L, 0.0))) for L in layers]
-    total = sum(values)
-    if not layers or not math.isfinite(total) or total <= 0.0:
-        return tuple(1.0 for _ in layers)
-    return tuple(v / total * len(layers) for v in values)
-
-
-def _restrict(
-    tensors: dict[int, torch.Tensor], layers: tuple[int, ...] | None,
-) -> dict[int, torch.Tensor]:
-    """``tensors`` limited to ``layers`` (all of them when ``None``)."""
-    if layers is None:
-        return tensors
-    return {L: tensors[L] for L in layers}
-
-
 def affine_manifold_push(
     manifold: "Manifold", position: "tuple[float, ...] | str",
 ) -> "tuple[dict[int, torch.Tensor], dict[int, torch.Tensor]]":
-    """An affine ``%`` term → a rank-R push fragment per layer.
+    """An affine ``%`` term as a rank-R push fragment per layer:
+    ``({layer: (R, D) basis}, {layer: (R,) target coords})``, fp32 CPU.
 
-    Both position forms are supported and **equivalent at the nodes**:
-
-    - **Label form** (``position`` a ``str``): the node's per-layer real coords
-      (``LayerSubspace.node_coords[idx]``) are the push target on that layer's
-      basis — a direct table lookup, no interpolation.
-    - **Coord form** (``position`` a coord tuple): the free authoring
-      coordinate is mapped into each layer's reduced frame by cardinal RBF
-      interpolation over the node layout (:func:`rbf_cardinal_weights` on the
-      shared ``Manifold.node_coords``), so the per-layer target is the layout
-      blend ``node_coords_L.T @ w``.  The weights are solved once in authoring
-      space (layer-agnostic) and are exact at the nodes (``w = e_idx`` at node
-      ``idx``), so placing a coord-form term at a node's coords reproduces the
-      label-form push toward that node, and interpolates the per-layer target
-      between nodes off-node — the flat-subspace analogue of a curved ``%``
-      following its RBF surface instead of a straight chord.
-
-    The affine fit's domain is the identity carrier (authoring == embedded), so
-    the weights are built directly in authoring-coordinate space.  Arity
-    (coord form) is validated against the domain's intrinsic dim, matching the
-    curved :meth:`SteeringPlan.add_manifold` path; a non-poised layout (no
-    interpolant) raises ``SteeringExprError`` advising the user to steer by
-    node label instead.
+    A label targets its node's per-layer coordinates.  A coordinate position
+    interpolates them with the node layout's cardinal RBF weights (exact at
+    the nodes, so a node's coordinates reproduce its label), its arity
+    checked against the domain (:class:`~drowse.errors.ManifoldArityError`);
+    a layout with no interpolant is a :class:`~drowse.errors.SteeringExprError` advising
+    the label form.  drowse-core's ``compose::affine_manifold_push``.
     """
-    from drowse.geometry.rbf import rbf_cardinal_weights
-
-    weights: "torch.Tensor | None" = None
-    idx = 0
-    if isinstance(position, str):
-        idx = manifold.nearest_node_index(position)
-    else:
-        n = manifold.domain.intrinsic_dim
-        pos = tuple(float(c) for c in position)
-        if len(pos) != n:
-            raise ManifoldArityError(
-                f"manifold {manifold.name!r} has a {n}-dimensional domain but "
-                f"the steering position has {len(pos)} coordinate(s)"
-            )
-        query = torch.tensor(pos, dtype=torch.float32)
-        try:
-            weights = rbf_cardinal_weights(manifold.node_coords, query)
-        except ValueError as exc:
-            raise SteeringExprError(
-                f"manifold {manifold.name!r}: cannot place free coord-form "
-                f"position {pos!r} — {exc}; steer by node label instead "
-                f"(e.g. '{manifold.name}%<label>')"
-            ) from exc
-
-    basis_dirs: dict[int, torch.Tensor] = {}
-    coord_dirs: dict[int, torch.Tensor] = {}
-    for L, sub in manifold.layers.items():
-        if sub.node_coords is None:
-            raise SteeringExprError(
-                f"affine manifold {manifold.name!r} layer {L} carries no "
-                f"per-layer node_coords; re-fit to steer it by node label"
-            )
-        basis_dirs[L] = sub.basis
-        if weights is None:
-            coord_dirs[L] = sub.node_coords[idx]
-        else:
-            w = weights.to(device=sub.node_coords.device, dtype=sub.node_coords.dtype)
-            coord_dirs[L] = sub.node_coords.transpose(0, 1) @ w   # (R,)
-    return basis_dirs, coord_dirs
+    basis, coords = _core.affine_manifold_push(core_manifold(manifold), position)
+    return (
+        {int(layer): t32(rows) for layer, rows in basis.items()},
+        {int(layer): t32(c) for layer, c in coords.items()},
+    )
 
 
 def resolve_scope_role(
@@ -304,90 +206,172 @@ def resolve_scope_role(
 
     Two tiers.  Explicit ``:role-<id>`` variants on additive terms must agree
     (mixing roles in one scope has no defined semantics, so a conflict raises
-    :class:`SteeringExprError`); a plain term mixed in is allowed but warned
+    :class:`~drowse.errors.SteeringExprError`); a plain term mixed in is allowed but warned
     about, since its extraction baseline was the standard assistant role.
     Each manifold term implies a role through its nearest node; distinct
     implied roles resolve to the highest ``|coeff|`` with a warning.  An
     explicit role wins over a manifold-implied one, again with a warning when
     they disagree.  Nodes that opt out of role substitution abstain.
+    drowse-core's ``compose::resolve_scope_role``.
 
     Returns ``(role, warning_messages)``.
     """
-    role_variants: set[str] = set()
-    any_plain_term = False
+    wire: list[tuple[Any, ...]] = []
     for scoped_key, entry in entries.items():
-        if not isinstance(entry, (tuple, ProjectedTerm)):
-            continue
-        key = split_layer_clause(scoped_key)[0]
-        if ":" not in key:
-            any_plain_term = True
-            continue
-        variant = key.rsplit(":", 1)[1]
-        if variant.startswith("role-"):
-            role_variants.add(variant[len("role-"):])
+        if isinstance(entry, (tuple, ProjectedTerm)):
+            wire.append(("additive", scoped_key))
+        elif isinstance(entry, ManifoldTerm):
+            manifold = manifolds.get(entry.manifold)
+            wire.append((
+                "manifold", None if manifold is None else core_manifold(manifold),
+                entry.position, float(entry.coeff),
+            ))
         else:
-            # Non-role variants (sae, sae-<rel>) share the standard assistant
-            # baseline — plain for baseline-mismatch tracking.
-            any_plain_term = True
-    if len(role_variants) > 1:
-        raise SteeringExprError(
-            f"conflicting roles in expression: {sorted(role_variants)}; "
-            f"all role-augmented terms must agree on role"
-        )
-    notes: list[str] = []
-    active_role: str | None = next(iter(role_variants), None)
-    if active_role is not None and any_plain_term:
-        notes.append(
-            f"steering scope mixes plain terms with role-augmented "
-            f"terms (role={active_role!r}); the plain term's "
-            f"extraction baseline was the standard assistant role, "
-            f"not {active_role!r}"
+            wire.append(("other",))
+    return _core.resolve_scope_role(wire)
+
+
+class PlanBuilder:
+    """A steering program composed term by term, plus its unit sites.
+
+    The torch side of drowse-core's ``Composer``: each ``add_*`` converts
+    its operands to the core's CPU arrays and registers the term, checking
+    it as it registers; :meth:`build` synthesizes each trigger group's
+    affine terms into one frame per layer, lowers the curved terms (then
+    the affine frames against them) and the unit terms, and returns the
+    :class:`~drowse.steering.hooks.SteeringPlan`.  ``means`` are the neutral
+    means (``{layer: (D,)}``, tensors or fp32 arrays) and ``whitener`` the
+    neutral :class:`~drowse.geometry.whitener.LayerWhitener`; a builder
+    with only curved or unit terms needs neither.
+    """
+
+    def __init__(
+        self,
+        *,
+        n_layers: int,
+        means: "Mapping[int, torch.Tensor | np.ndarray] | None" = None,
+        whitener: Any = None,
+    ) -> None:
+        core_means = {
+            int(layer): mean if not isinstance(mean, torch.Tensor) else _np32(mean)
+            for layer, mean in (means or {}).items()
+        }
+        self._composer = _core.Composer(int(n_layers), core_means, whitener_core(whitener))
+        self._sites: dict[tuple[int, str], UnitSite] = {}
+
+    def add_push(
+        self,
+        basis: Mapping[int, torch.Tensor],
+        coords: Mapping[int, torch.Tensor],
+        coeff: float,
+        *,
+        trigger: Trigger = Trigger.BOTH,
+    ) -> None:
+        """A raw push fragment: per layer an ``(R, D)`` basis and its ``(R,)``
+        target coordinates, pushed by ``coeff`` (what a vector or an affine
+        ``%`` term lowers to)."""
+        self._composer.add_push(
+            {int(L): np32(b.reshape(-1, b.shape[-1])) for L, b in basis.items()},
+            _np32_map(coords), float(coeff), trigger.wire(),
         )
 
-    manifold_role: str | None = None
-    manifold_role_coeff = -1.0
-    disagreement = False
-    for entry in entries.values():
-        if not isinstance(entry, ManifoldTerm):
-            continue
-        manifold = manifolds.get(entry.manifold)
-        if manifold is None:
-            continue
-        try:
-            implied = manifold.nearest_node_role(entry.position)
-        except ValueError:
-            implied = None
-        if implied is None:
-            continue
-        abs_c = abs(entry.coeff)
-        if manifold_role is None:
-            manifold_role, manifold_role_coeff = implied, abs_c
-        elif implied == manifold_role:
-            manifold_role_coeff = max(manifold_role_coeff, abs_c)
-        else:
-            disagreement = True
-            if abs_c > manifold_role_coeff:
-                manifold_role, manifold_role_coeff = implied, abs_c
-    if disagreement:
-        notes.append(
-            f"steering scope has manifold terms implying distinct "
-            f"per-node roles; highest-coefficient term wins "
-            f"(role={manifold_role!r}, |coeff|={manifold_role_coeff:.3f}). "
-            f"Compose with a single manifold term or align the active "
-            f"nodes if you want a different role."
+    def add_ablate(
+        self,
+        directions: Mapping[int, torch.Tensor],
+        coeff: float,
+        *,
+        trigger: Trigger = Trigger.BOTH,
+    ) -> None:
+        """A raw ablation fragment: per layer the directions to remove
+        (``(D,)`` or ``(R, D)``), by ``coeff``."""
+        self._composer.add_ablate(
+            {int(L): np32(d.reshape(-1, d.shape[-1])) for L, d in directions.items()},
+            float(coeff), trigger.wire(),
         )
 
-    if active_role is None:
-        active_role = manifold_role
-    elif manifold_role is not None and manifold_role != active_role:
-        notes.append(
-            f"steering scope has an explicit role={active_role!r} "
-            f"and a manifold term implying role={manifold_role!r}; "
-            f"explicit role wins, manifold-implied role ignored. "
-            f"Use the same role on both, or drop the explicit "
-            f":role-{active_role} variant to let the manifold drive."
+    def add_vector(
+        self,
+        name: str,
+        directions: Mapping[int, torch.Tensor],
+        alpha: float,
+        *,
+        trigger: Trigger = Trigger.BOTH,
+        layers: LayerScope = None,
+    ) -> None:
+        """A vector or projected profile ``{layer: (D,)}`` pushed by ``alpha``:
+        folded to a neutral-anchored one-node ray and pushed label-form, like
+        an affine ``%`` term.  ``name`` is the stack key (its bare key names
+        the fold)."""
+        self._composer.add_vector(
+            name, _np32_map(directions), float(alpha), trigger.wire(), _scope_wire(layers),
         )
-    return active_role, notes
+
+    def add_ablation(
+        self,
+        name: str,
+        directions: Mapping[int, torch.Tensor],
+        coeff: float,
+        *,
+        trigger: Trigger = Trigger.BOTH,
+        layers: LayerScope = None,
+    ) -> None:
+        """A ``!`` ablation of a profile ``{layer: (D,)}`` by ``coeff`` (a
+        fraction, signed or past 1 for the extrapolating forms)."""
+        self._composer.add_ablation(
+            name, _np32_map(directions), float(coeff), trigger.wire(), _scope_wire(layers),
+        )
+
+    def add_manifold(
+        self,
+        name: str,
+        manifold: "Manifold",
+        position: "tuple[float, ...] | str",
+        along: float,
+        onto: float = 0.0,
+        *,
+        trigger: Trigger = Trigger.BOTH,
+        layers: LayerScope = None,
+        term: str | None = None,
+    ) -> None:
+        """A ``%`` term toward ``position`` (a coord tuple or a node label).
+
+        On an affine fit it joins its trigger group as a rank-R push by
+        ``along``.  On a curved fit ``along`` slides the foot toward the
+        position as a fraction in ``[0, 1]`` (values above 1 cap at 1) and
+        ``onto`` collapses the off-surface residual; a negative value has no
+        meaning there and raises (a curved position has no opposite, so the
+        loom's ``inverted`` regen lands here too).  ``name`` is the
+        manifold's registry key, ``term`` the stack key a ``{…}`` clause
+        error names (default ``name``).
+        """
+        if not manifold.is_affine:
+            manifold.validate_runtime_geometry()
+        self._composer.add_manifold(
+            name, core_manifold(manifold),
+            position if isinstance(position, str) else tuple(float(c) for c in position),
+            float(along), float(onto), trigger.wire(), _scope_wire(layers), term,
+        )
+
+    def add_unit_ablation(
+        self,
+        name: str,
+        site: "UnitSite",
+        coeff: float,
+        *,
+        trigger: Trigger = Trigger.BOTH,
+    ) -> None:
+        """A unit mean-ablation at ``site``: its coordinates become
+        ``(1 − coeff)·x + coeff·mean`` (``coeff`` 1 is exact mean-ablation)."""
+        point = _site_point(site)
+        self._composer.add_unit(
+            name, int(site.layer), point, int(site.start), int(site.stop), int(site.width),
+            _np32(site.mean), float(coeff), trigger.wire(), site.kind == "expert",
+        )
+        self._sites.setdefault((int(site.layer), point), site)
+
+    def build(self) -> SteeringPlan:
+        """The plan; this builder is spent."""
+        return SteeringPlan(self._composer.finish(), self._sites)
 
 
 class SteeringScope:
@@ -522,6 +506,8 @@ class SteeringComposer:
         # memoized on the identities of its inputs (base, onto, whitener) so
         # plans that use it stay cached.  Projections never enter the registry.
         self._projections: dict[str, tuple[object, object, object, dict[int, torch.Tensor]]] = {}
+        # The neutral means as core arrays, keyed on the means object.
+        self._means_memo: "tuple[object, dict[int, np.ndarray]] | None" = None
 
     # ------------------------------------------------------------- scopes
 
@@ -849,12 +835,14 @@ class SteeringComposer:
 
         Pure with respect to the installed state: nothing on the manager
         changes, so a raising composition leaves the outer scope installed.
+        The math is drowse-core's (``compose``; :class:`PlanBuilder`):
 
         - push terms (vectors, poles, projections, affine ``%``) and ablation
           terms (``!``) are grouped by trigger, and each group is synthesized
-          into one merged affine subspace
-          (:func:`~drowse.geometry.inject.synthesize_subspace`);
-        - each curved ``%`` term registers on its own.
+          into one merged affine frame per layer;
+        - each curved ``%`` term lowers on its own, before the affine writes
+          at its layers, which are orthogonalized against it;
+        - each unit ablation lowers to its site.
 
         A vector lowers through the one push path: folded to a neutral-anchored
         one-pole ray and pushed label-form, exactly like an affine ``%`` term.
@@ -882,32 +870,10 @@ class SteeringComposer:
             record((lambda: artifacts.profiles.get(name), prof))
             return prof
 
-        def _projected(key: str, term: ProjectedTerm) -> dict[int, torch.Tensor]:
-            base = _profile(term.base, "projection base")
-            onto = _profile(term.onto, "projection onto")
-            memo = self._projections.get(key)
-            if (
-                memo is not None and memo[0] is base and memo[1] is onto
-                and memo[2] is whitener
-            ):
-                return memo[3]
-            projected = project_profile(base, onto, term.operator, whitener=whitener)
-            self._projections[key] = (base, onto, whitener, projected)
-            return projected
-
-        def _layers(
-            name: str, fitted: Iterable[int], scope: LayerScope,
-        ) -> tuple[int, ...] | None:
-            return select_term_layers(name, fitted, scope, n_layers=n_layers)
-
-        n_layers = len(self._layers)
-        plan = SteeringPlan()
-        # trigger -> push [(basis_dirs, coord_dirs, coeff)] / ablate [(dirs, coeff)]
-        # Ablation coefficients stay attached to their directions into
-        # synthesis (``0.15 !x`` is a partial ablation, not a full one).  A
-        # term's layer clause restricts its fragments before grouping, so
-        # synthesis and the mean-1 share normalization see only those layers.
-        grouped: dict[Trigger, tuple[list[Any], list[Any]]] = {}
+        builder = PlanBuilder(
+            n_layers=len(self._layers), means=self._core_means(neutral_means),
+            whitener=whitener,
+        )
         for name, entry in entries.items():
             if isinstance(entry, UnitAblationTerm):
                 # A module pre-hook replacing the unit's activation by its
@@ -922,76 +888,62 @@ class SteeringComposer:
                 unit_stats = units.stats()
                 record((lambda: neutral.unit_stats, unit_stats))
                 site = units.site(entry.unit, stats=unit_stats)
-                mlp = site.anatomy.mlp if site.sparse and site.anatomy is not None else None
-                plan.add_unit_ablation(
-                    name, module=site.module, start=site.start, stop=site.stop,
-                    width=site.width, mean=site.mean, coeff=entry.coeff,
-                    trigger=entry.trigger,
-                    sparse=mlp if isinstance(mlp, SparseMLP) else None, kind=site.kind,
-                )
+                builder.add_unit_ablation(name, site, entry.coeff, trigger=entry.trigger)
                 continue
             if isinstance(entry, AblationTerm):
-                ablate_prof = _profile(entry.target, "ablation target")
-                keep = _layers(name, ablate_prof, entry.layers)
-                ablate_dirs = {
-                    L: v.to(torch.float32).reshape(-1)
-                    for L, v in _restrict(ablate_prof, keep).items()
-                }
-                grouped.setdefault(entry.trigger, ([], []))[1].append(
-                    (ablate_dirs, entry.coeff),
+                builder.add_ablation(
+                    name, _profile(entry.target, "ablation target"), entry.coeff,
+                    trigger=entry.trigger, layers=entry.layers,
                 )
                 continue
             if isinstance(entry, ManifoldTerm):
                 manifold = artifacts.ensure_manifold_loaded(entry.manifold)
                 record((lambda key=entry.manifold: artifacts.manifolds.get(key), manifold))
-                keep = _layers(name, manifold.layers, entry.layers)
-                if manifold.is_affine:
-                    # Affine ``%`` joins the merged subspace as a rank-R push
-                    # toward the position's per-layer coords.
-                    basis_dirs, coord_dirs = affine_manifold_push(
-                        manifold, entry.position,
-                    )
-                    grouped.setdefault(entry.trigger, ([], []))[0].append(
-                        (_restrict(basis_dirs, keep), _restrict(coord_dirs, keep),
-                         entry.along),
-                    )
-                else:
-                    plan.add_manifold(
-                        entry.manifold, manifold,
-                        position=entry.position,
-                        along=entry.along, onto=entry.onto,
-                        trigger=entry.trigger,
-                        layers=keep,
-                    )
+                builder.add_manifold(
+                    entry.manifold, manifold, entry.position, entry.along, entry.onto,
+                    trigger=entry.trigger, layers=entry.layers, term=name,
+                )
                 continue
             bare, scope = split_layer_clause(name)
             if isinstance(entry, ProjectedTerm):
                 alpha, trigger = float(entry.coeff), entry.trigger
-                directions = _projected(bare, entry)
+                directions = self._projected(bare, entry, _profile, whitener)
                 scope = entry.layers
             else:
                 alpha, trigger = entry
                 directions = _profile(bare, "vector")
-            directions = _restrict(directions, _layers(name, directions, scope))
-            folded = fold_directions_to_subspace(
-                bare, directions, neutral_means, whitener=whitener,
-            )
-            if not folded.layers:
-                continue
-            basis_dirs, coord_dirs = affine_manifold_push(
-                folded, folded.node_labels[0],
-            )
-            grouped.setdefault(trigger, ([], []))[0].append(
-                (basis_dirs, coord_dirs, alpha),
-            )
+            builder.add_vector(name, directions, alpha, trigger=trigger, layers=scope)
+        return builder.build()
 
-        for i, (trigger, (push, ablate)) in enumerate(grouped.items()):
-            synth = synthesize_subspace(
-                push, ablate, neutral_means=neutral_means, whitener=whitener,
-            )
-            if synth.layers:
-                plan.add_subspace(f"__affine__{i}", synth, trigger=trigger)
-        return plan
+    def _projected(
+        self,
+        key: str,
+        term: ProjectedTerm,
+        profile: Callable[[str, str], dict[int, torch.Tensor]],
+        whitener: Any,
+    ) -> dict[int, torch.Tensor]:
+        """The projected profile a ``~``/``|`` term composes with, memoized on
+        the identities of its operands and the whitener."""
+        base = profile(term.base, "projection base")
+        onto = profile(term.onto, "projection onto")
+        memo = self._projections.get(key)
+        if (
+            memo is not None and memo[0] is base and memo[1] is onto
+            and memo[2] is whitener
+        ):
+            return memo[3]
+        projected = project_profile(base, onto, term.operator, whitener=whitener)
+        self._projections[key] = (base, onto, whitener, projected)
+        return projected
+
+    def _core_means(self, means: dict[int, torch.Tensor]) -> "dict[int, np.ndarray]":
+        """The neutral means as fp32 arrays, converted once per means object."""
+        memo = self._means_memo
+        if memo is not None and memo[0] is means:
+            return memo[1]
+        arrays = _np32_map(means)
+        self._means_memo = (means, arrays)
+        return arrays
 
     def term_layers(
         self, entries: Mapping[str, SteeringStackEntry],
@@ -1008,34 +960,27 @@ class SteeringComposer:
         :func:`select_term_layers`, so a clause composition would refuse raises
         the same :class:`~drowse.errors.SteeringCompositionError`.  ``entries``
         come from :meth:`resolve`.  Nothing installed changes.
+        drowse-core's ``compose::term_layers``.
         """
         artifacts = self._artifacts
         n_layers = len(self._layers)
         with self._lock:
             neutral = self._neutral
             neutral.ensure()
-            means = neutral.require_means()
-            whitener = neutral.resident_whitener
+            means = self._core_means(neutral.require_means())
+            whitener = whitener_core(neutral.resident_whitener)
             out: dict[str, TermLayers] = {}
             for name, entry in entries.items():
                 scope: LayerScope
+                source: tuple[Any, ...]
                 if isinstance(entry, UnitAblationTerm):
-                    layer = int(entry.unit.layer)
-                    out[name] = TermLayers((layer,), (1.0,), (layer,))
-                    continue
-                if isinstance(entry, AblationTerm):
-                    fitted = tuple(sorted(artifacts.profiles[entry.target]))
-                    raw: dict[int, float] = dict.fromkeys(fitted, 1.0)
+                    source, scope = ("unit", int(entry.unit.layer)), None
+                elif isinstance(entry, AblationTerm):
+                    source = ("ablation", [int(L) for L in artifacts.profiles[entry.target]])
                     scope = entry.layers
                 elif isinstance(entry, ManifoldTerm):
                     manifold = artifacts.manifolds[entry.manifold]
-                    fitted = tuple(sorted(manifold.layers))
-                    if manifold.is_affine:
-                        raw = _push_share(
-                            *affine_manifold_push(manifold, entry.position), whitener,
-                        )
-                    else:
-                        raw = {L: float(manifold.mahalanobis_share[L]) for L in fitted}
+                    source = ("manifold", core_manifold(manifold), entry.position)
                     scope = entry.layers
                 else:
                     bare, scope = split_layer_clause(name)
@@ -1046,21 +991,15 @@ class SteeringComposer:
                             directions = project_profile(
                                 artifacts.profiles[entry.base],
                                 artifacts.profiles[entry.onto],
-                                entry.operator, whitener=whitener,
+                                entry.operator, whitener=neutral.resident_whitener,
                             )
                     else:
                         directions = artifacts.profiles[bare]
-                    fitted = tuple(sorted(directions))
-                    folded = fold_directions_to_subspace(
-                        bare, directions, means, whitener=whitener,
-                    )
-                    raw = _push_share(
-                        *affine_manifold_push(folded, folded.node_labels[0]), whitener,
-                    ) if folded.layers else {}
-                chosen = select_term_layers(name, fitted, scope, n_layers=n_layers)
-                out[name] = TermLayers(
-                    fitted, _mean_one(raw, fitted), fitted if chosen is None else chosen,
+                    source = ("push", _np32_map(directions))
+                fitted, share, layers = _core.term_layers(
+                    name, source, _scope_wire(scope), n_layers, means, whitener,
                 )
+                out[name] = TermLayers(tuple(fitted), tuple(share), tuple(layers))
             return out
 
     def plan_for(self, entries: dict[str, SteeringStackEntry]) -> SteeringPlan:

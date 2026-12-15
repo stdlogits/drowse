@@ -524,9 +524,8 @@ def test_inverted_regen_of_a_curved_term_is_refused_at_composition():
     curvature (it is per-model), so the refusal is the composer's: pin the
     hand-off between the two."""
     from drowse.errors import SteeringCompositionError
-    from drowse.geometry.domains import BoxAxis, BoxDomain
-    from drowse.geometry.manifold import Manifold
-    from drowse.steering.hooks import SteeringPlan
+    from drowse.steering.composer import PlanBuilder
+    from tests.support.manifolds import loop_manifold
 
     anchor = Recipe(steering="0.5 months%january + 0.3 calm")
     inverted = anchor.compose_modifier("inverted")
@@ -540,20 +539,13 @@ def test_inverted_regen_of_a_curved_term_is_refused_at_composition():
     ]
     assert term.along == pytest.approx(-0.5)
 
-    loop = Manifold(
-        name="months",
-        domain=BoxDomain([BoxAxis("t", periodic=True, period=12.0)]),
-        node_labels=["january", "february", "march"],
-        node_coords=torch.tensor([[0.0], [1.0], [2.0]]),
-        layers={},
-        feature_space="raw",
-    )
-    plan = SteeringPlan()
+    loop = loop_manifold()
+    builder = PlanBuilder(n_layers=2)
     with pytest.raises(SteeringCompositionError, match="cannot be negated or inverted"):
-        plan.add_manifold(
-            "months", loop, term.position, along=term.along, onto=term.onto,
+        builder.add_manifold(
+            "months", loop, (0.25,), along=term.along, onto=term.onto,
         )
-    assert not plan
+    assert not builder.build()
 
 
 # ---------------------------------------------------------------------------

@@ -89,9 +89,9 @@ def fold_directions_to_subspace(
         feature_space=feature_space,
     )
     manifold = manifold_from_core(folded)
-    # The dispatch-time fold runs over a *loaded* manifold's directions,
-    # which may live on the model device; the folded manifold follows them
-    # so ``synthesize_subspace``'s ``c_i @ B_i`` stays co-located.
+    # The fold runs over a *loaded* profile's directions, which may live on
+    # the model device; the folded manifold follows them so a caller reading
+    # its subspaces stays co-located.
     device = directions[present[0]].device
     if device.type != "cpu":
         manifold = manifold.to(device=device, dtype=torch.float32)

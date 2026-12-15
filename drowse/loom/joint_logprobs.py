@@ -394,7 +394,7 @@ def _prefill_kwargs(input_ids: torch.Tensor) -> dict[str, Any]:
 
 
 def _teacher_forced_pools(
-    ctx: Any,
+    steering: "SteeringManager",
     model: Any,
     full: torch.Tensor,
     first_row: int,
@@ -406,9 +406,9 @@ def _teacher_forced_pools(
 
     Valid only for position-independent steering: every forced token runs
     through the same hooks whether it is prefill or decode.  A model that
-    returns no cache re-feeds the prefix per chunk.  ``ctx`` is the trigger
-    context, whose ``sink_column`` this driver sets per chunk: a chunk fed
-    on a cache never carries the attention sink.
+    returns no cache re-feeds the prefix per chunk.  ``steering`` is the
+    steering manager, whose sink column this driver sets per chunk: a chunk
+    fed on a cache never carries the attention sink.
     """
     end = int(full.shape[1]) - 1
     keep_kwarg = logits_keep_kwarg(model)
@@ -419,7 +419,7 @@ def _teacher_forced_pools(
             stop = min(start + _REPLAY_CHUNK, end)
             # A (re-)prefill from position 0 carries the attention sink in
             # column 0; a chunk fed on the cache does not.
-            ctx.sink_column = 0 if past is None else None
+            steering.begin_forward(sink_column=0 if past is None else None)
             if past is None:
                 kwargs = _prefill_kwargs(full[:, :stop])
             else:
@@ -440,12 +440,12 @@ def _teacher_forced_pools(
             del out, logits
     finally:
         # Back to the rest state, even when a forward raises.
-        ctx.sink_column = 0
+        steering.reset()
     return pools
 
 
 def _stepwise_pools(
-    ctx: Any,
+    steering: "SteeringManager",
     model: Any,
     full: torch.Tensor,
     branch: _ReplayBranch,
@@ -454,8 +454,8 @@ def _stepwise_pools(
     config: GenerationConfig,
     gating_callback: Any,
 ) -> list[tuple[torch.Tensor, torch.Tensor]]:
-    """One forced token per forward, driving the per-step trigger context."""
-    ctx.reset()
+    """One forced token per forward, driving the steering as decode does."""
+    steering.reset()
     prompt_len = len(branch.prompt_ids)
     n_thinking = len(branch.thinking_ids)
     forced = branch.thinking_ids + branch.response_ids
@@ -464,14 +464,18 @@ def _stepwise_pools(
     past: Any = None
     cached = True
     try:
+        scores: dict[str, float] | None = None
         for step, token_id in enumerate(forced):
-            ctx.is_prefill = step == 0
-            ctx.thinking = step < n_thinking
-            ctx.gen_step = step
             stop = prompt_len + step
             # A (re-)prefill from position 0 carries the attention sink in
             # column 0; an incremental step does not.
-            ctx.sink_column = 0 if past is None else None
+            steering.begin_forward(
+                prefill=step == 0,
+                thinking=step < n_thinking,
+                gen_step=step,
+                sink_column=0 if past is None else None,
+                scores=scores,
+            )
             if past is None:
                 kwargs = _prefill_kwargs(full[:, :stop])
             else:
@@ -486,7 +490,7 @@ def _stepwise_pools(
             if gating_callback is not None:
                 # The replay's forward index IS the step identity the live
                 # decode loop threads to the gate sink.
-                ctx.probe_scores = gating_callback(step)
+                scores = gating_callback(step)
             if cached:
                 past = getattr(out, "past_key_values", None)
                 cached = past is not None
@@ -498,7 +502,7 @@ def _stepwise_pools(
             del out, logits
     finally:
         # Back to the rest state, even when a forward raises.
-        ctx.sink_column = 0
+        steering.reset()
     return pools
 
 
@@ -698,19 +702,19 @@ class JointLogprobReplayer:
                 manager.all_fast_path() or manager.static_steerable()
             ):
                 pools = _teacher_forced_pools(
-                    manager.ctx, model, full,
+                    manager, model, full,
                     len(branch.prompt_ids) + len(branch.thinking_ids) - 1,
                     adjust=adjust, config=config,
                 )
             elif self._needs_probe_gating():
                 with self._reads.gate_run() as gate:
                     pools = _stepwise_pools(
-                        manager.ctx, model, full, branch,
+                        manager, model, full, branch,
                         adjust=adjust, config=config, gating_callback=gate,
                     )
             else:
                 pools = _stepwise_pools(
-                    manager.ctx, model, full, branch,
+                    manager, model, full, branch,
                     adjust=adjust, config=config,
                     gating_callback=None,
                 )

@@ -281,17 +281,18 @@ def test_scope_role_resolution_runs_inside_the_model_lock(
 ) -> None:
     # Regression: open_scope resolved under the lock but released it before
     # the role pass, whose nearest-node search for a coordinate ``%``
-    # position runs on the resident manifold's device and syncs the host.
-    from drowse.geometry.manifold import Manifold
+    # position reads the resident manifold (converted for drowse-core from
+    # its device tensors, which syncs the host).
+    from drowse.steering import composer as composer_mod
 
     rig = SteeringRig(manifolds={"mood": _manifold(layers=(0, 1))})
     held: list[bool] = []
-    original = Manifold.nearest_node_index
+    original = composer_mod.resolve_scope_role
 
-    def spy(self: Manifold, position: Any) -> int:
+    def spy(entries: Any, manifolds: Any) -> Any:
         held.append(rig.lock._is_owned())  # type: ignore[attr-defined]
-        return original(self, position)
+        return original(entries, manifolds)
 
-    monkeypatch.setattr(Manifold, "nearest_node_index", spy)
+    monkeypatch.setattr(composer_mod, "resolve_scope_role", spy)
     rig.steering("0.5 mood%0.25")
     assert held == [True]

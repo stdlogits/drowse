@@ -26,7 +26,8 @@ from drowse.model.units import (
     query_neuron_rows,
 )
 from drowse.naming import AttnNeuronRef, ExpertRef, HeadRef, NeuronRef
-from drowse.steering.hooks import SteeringManager, SteeringPlan
+from drowse.steering.composer import PlanBuilder
+from drowse.steering.hooks import SteeringManager
 from drowse.units.capture import TapUnit, UnitTap
 from drowse.units.runtime import UnitSite
 from drowse.units.stats import UnitStatsAccumulator
@@ -170,13 +171,10 @@ def test_a_sparse_ablation_is_the_activation_replaced(family: str) -> None:
     x, idx, w = caps["call"]
     e = int(idx[3, 0])
     n = e * mlp.expert_dim + 2
-    plan = SteeringPlan()
+    builder = PlanBuilder(n_layers=4)
     for ref in (ExpertRef(1, e), NeuronRef(1, n)):
-        site = _site(lay, ref)
-        plan.add_unit_ablation(
-            ref.qualified, module=site.module, start=site.start, stop=site.stop, width=site.width,
-            mean=site.mean, coeff=1.0, sparse=mlp, kind=site.kind,
-        )
+        builder.add_unit_ablation(ref.qualified, _site(lay, ref), 1.0)
+    plan = builder.build()
     manager = SteeringManager()
     manager.install(plan, torch.nn.ModuleList(), torch.device("cpu"), torch.float32)
     handle = mlp.experts.register_forward_hook(keep, with_kwargs=True)

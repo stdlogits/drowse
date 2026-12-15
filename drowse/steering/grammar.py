@@ -110,14 +110,14 @@ activation living in the manifold's PCA subspace), and
 named node (larger = closer; label-similarity gates routinely use
 negative thresholds).  The gate's probe string is stored verbatim
 (``"emotions:fraction"``, ``"emotions@happy"``) so it matches the
-key ``Monitor.flat_scalars`` already merges into
-``TriggerContext.probe_scores``; no runtime gate machinery changes.
+key ``Monitor.flat_scalars`` already merges into the probe scores the
+decode loop hands each forward; no runtime gate machinery changes.
 
 Coordinate-axis gates: a vector probe now reads out a coordinate per
 intrinsic axis, so ``@when:<probe>[<i>] <op> N`` gates on one axis of the
 probe's coordinate vector (``@when:personas[3] > 0.4``).  The index is
 appended to the verbatim probe string (``"personas[3]"``) and the session
-writes a matching per-axis scalar channel into ``probe_scores`` for every
+writes a matching per-axis scalar channel into the probe scores for every
 axis, aliasing the bare ``<probe>`` to axis 0 — so an un-indexed gate on a
 2-node concept (``@when:angry.calm > 0.4``) reads its single coordinate
 exactly as before.
@@ -207,7 +207,7 @@ class AblationTerm:
     """Mean-replacement ablation entry in ``Steering.alphas``.
 
     ``SteeringComposer.compose`` lowers it to an ablate fragment that
-    ``synthesize_subspace`` folds into the merged affine subspace (per-axis
+    drowse-core's synthesis folds into the merged affine subspace (per-axis
     ``κ`` on the ablation axes). Stored as a value inside
     ``Steering.alphas``; the key is ``"!<target>[{clause}]"`` so ablation
     entries never collide with plain-term entries on the same concept.
@@ -328,36 +328,12 @@ def _trigger_wire(trig: Trigger) -> _TriggerWire:
             f"trigger {trig!r} has no steering-expression form; it is "
             f"programmatic-only and cannot be rendered to a string"
         )
-    return (
-        bool(trig.prompt), bool(trig.generated), bool(trig.thinking),
-        bool(trig.response), trig.first_n, trig.after_n,
-        None if gate is None else (gate.probe, gate.op, float(gate.threshold)),
-    )
-
-
-#: The preset objects by wire form: a parsed trigger equal to a preset *is*
-#: the preset, since hooks short-circuit on ``trigger is Trigger.BOTH``.
-_PRESETS: dict[_TriggerWire, Trigger] = {
-    _trigger_wire(t): t
-    for t in (
-        Trigger.BOTH, Trigger.GENERATED_ONLY, Trigger.PROMPT_ONLY,
-        Trigger.AFTER_THINKING, Trigger.THINKING_ONLY,
-    )
-}
+    return trig.wire()
 
 
 def _trigger(wire: _TriggerWire) -> Trigger:
-    preset = _PRESETS.get(wire)
-    if preset is not None:
-        return preset
-    prompt, generated, thinking, response, first_n, after_n, gate = wire
-    return Trigger(
-        prompt=prompt, generated=generated, thinking=thinking, response=response,
-        first_n=first_n, after_n=after_n,
-        gate=None if gate is None else ProbeGate(
-            probe=gate[0], op=cast(Any, gate[1]), threshold=gate[2],
-        ),
-    )
+    # A parsed trigger equal to a preset *is* the preset.
+    return Trigger.from_wire(wire)
 
 
 def _entry(item: tuple[Any, ...]) -> tuple[str, "AlphaEntry"]:

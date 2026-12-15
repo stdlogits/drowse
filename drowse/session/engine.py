@@ -940,11 +940,10 @@ class GenerationEngine:
                         readout_top_k=spec.readout_top_k,
                         recipe_steering=recipe_steering,
                     )
-                # ``generate_steered`` mutates the trigger context at
-                # lifecycle boundaries; every manifold foot-follower re-seeds
-                # at the origin instead of inheriting the prior run's foot.
-                self._steering.ctx.reset()
-                self._steering.reset_manifold_feet()
+                # Each generation starts from the rest state; every curved
+                # foot re-seeds at the origin instead of inheriting the prior
+                # run's foot.
+                self._steering.reset()
                 self.phase = GenState.RUNNING
                 generated_ids, elapsed = self.decode(
                     spec,
@@ -1166,7 +1165,7 @@ class GenerationEngine:
             presence_penalty=spec.presence_penalty,
             frequency_penalty=spec.frequency_penalty,
             logprobs=spec.lp_count,
-            trigger_ctx=steering.ctx,
+            steering=steering,
             past_key_values=past_key_values,
             cache_position_offset=cache_position_offset,
             score_callback=gating_callback,

@@ -415,8 +415,7 @@ class FastBatchPath:
             )
             captures = self._reads.begin_batch(want_readings)
             self._gen_state.reset()
-            self._steering.ctx.reset()
-            self._steering.reset_manifold_feet()
+            self._steering.reset()
             self._phase_running()
             for prompt in prompts:
                 self._events.emit(GenerationStarted(input=prompt, stateless=True))

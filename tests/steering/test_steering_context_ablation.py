@@ -13,7 +13,7 @@ import torch
 
 from drowse.errors import ProfileNotRegisteredError
 from drowse.steering.grammar import AblationTerm
-from drowse.steering.hooks import AffineGroup
+from drowse.steering.hooks import AffineOp
 from drowse.steering.terms import Steering
 from drowse.steering.triggers import Trigger
 from tests.support.whitener import isotropic_whitener
@@ -43,15 +43,13 @@ def test_session_steering_dispatches_ablation_to_manager():
         "!refusal": AblationTerm(coeff=1.0, trigger=Trigger.BOTH, target="refusal"),
     })
     with session.steering(steering):
-        # 4.0: ``!`` lowers to an ablation axis (target 0) inside the merged
-        # affine subspace — one ``add_subspace`` entry per trigger group, an
-        # ``subspace_inject`` group on the covered layer.
+        # ``!`` lowers to an ablation axis (target 0) inside the merged
+        # affine subspace — one affine write per trigger group and layer.
         plan = session.manager.plan
         assert plan
-        synth = plan.affine[0].synth
-        assert 1 in synth.layers
+        assert plan.layers == (1,)
         assert 1 in session.manager.hooks
-        assert session.manager.hooks[1].groups
+        assert session.manager.hooks[1].ops
 
     # Post-exit: steering cleared, hook detached.
     assert session.manager.plan is None
@@ -79,9 +77,8 @@ def test_session_steering_string_with_ablation_end_to_end():
     with session.steering("!refusal"):
         plan = session.manager.plan
         assert plan
-        synth = plan.affine[0].synth
-        assert 1 in synth.layers
-        assert session.manager.hooks[1].groups
+        assert plan.layers == (1,)
+        assert session.manager.hooks[1].ops
 
     assert session.manager.plan is None
 
@@ -99,10 +96,8 @@ def test_ablation_coefficient_survives_affine_gain(coeff: float) -> None:
     })
     with session.steering(steering):
         hook = session.manager.hooks[1]
-        assert len(hook.groups) == 1
-        group = hook.groups[0]
-        assert isinstance(group, AffineGroup)
-        op = group.op
+        (op,) = hook.ops
+        assert isinstance(op, AffineOp)
         assert op.scale is not None
         assert float(op.scale[0]) == pytest.approx(coeff)
 

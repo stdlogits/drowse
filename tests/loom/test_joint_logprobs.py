@@ -38,7 +38,6 @@ from drowse.server.tree_routes import (
     _cached_joint_logprobs,
     _remember_joint_logprobs,
 )
-from drowse.steering.triggers import TriggerContext
 from tests.support.decode import FakeLogitsModel
 
 
@@ -389,11 +388,22 @@ class _MockTree:
 
 
 class _MockSteering:
-    """Steering manager surface: trigger ctx + the static-path predicates."""
+    """Steering manager surface: the per-forward state the replay drives
+    (recorded) + the static-path predicates."""
 
     def __init__(self) -> None:
-        self.ctx = TriggerContext()
+        self.forwards: list[dict[str, Any]] = []
+        self.resets = 0
+        self.sink_column: int | None = 0
         self.static = True
+
+    def begin_forward(self, **state: Any) -> None:
+        self.forwards.append(state)
+        self.sink_column = state.get("sink_column", 0)
+
+    def reset(self) -> None:
+        self.resets += 1
+        self.sink_column = 0
 
     def all_fast_path(self) -> bool:
         return self.static
@@ -790,7 +800,7 @@ def test_chunked_replay_ablates_every_forced_column_past_the_first_chunk(
         seen.append(args[0][0, :, 3].detach().float().clone())
 
     manager = session._steering
-    assert manager.ctx.sink_column == 0
+    assert manager.sink_column == 0
     handle = block.mlp.down.register_forward_hook(record)
     try:
         session.joint_logprobs(a_id, b_id)
@@ -808,4 +818,4 @@ def test_chunked_replay_ablates_every_forced_column_past_the_first_chunk(
         assert torch.allclose(values[1:], full(values[1:], mean), atol=1e-6)
     for values in cached:
         assert torch.allclose(values, full(values, mean), atol=1e-6)
-    assert manager.ctx.sink_column == 0  # the rest state again
+    assert manager.sink_column == 0  # the rest state again

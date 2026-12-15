@@ -6,7 +6,7 @@ import warnings
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import Any, Callable, cast
+from typing import TYPE_CHECKING, Any, Callable, cast
 
 import torch
 from transformers import PreTrainedModel, PreTrainedTokenizerBase
@@ -22,7 +22,9 @@ from drowse.model.scene import (
     render_scene,
     render_scene_raw,
 )
-from drowse.steering.triggers import TriggerContext
+
+if TYPE_CHECKING:
+    from drowse.steering.hooks import SteeringManager
 
 
 class _ThinkState(IntEnum):
@@ -549,7 +551,7 @@ def generate_steered(
     presence_penalty: float = 0.0,
     frequency_penalty: float = 0.0,
     logprobs: int | None = None,
-    trigger_ctx: TriggerContext | None = None,
+    steering: "SteeringManager | None" = None,
     past_key_values: Any = None,
     cache_position_offset: int = 0,
     score_callback: Callable[[int], dict[str, float]] | None = None,
@@ -593,8 +595,9 @@ def generate_steered(
 
     ``score_callback`` enables probe-gated triggers: when set,
     it's invoked after every forward pass and the returned
-    ``dict[str, float]`` is written to ``trigger_ctx.probe_scores``
-    so the next iteration's gates see fresh monitor readings.  Pay
+    ``dict[str, float]`` goes to the next forward's
+    :meth:`~drowse.steering.hooks.SteeringManager.begin_forward`, so its
+    gates see fresh monitor readings.  Pay
     nothing on the no-gate path — session-level wiring sets this to
     ``None`` unless the active steering contains a gated trigger.
 
@@ -852,6 +855,8 @@ def generate_steered(
     if cache_position is not None:
         fwd_kwargs["cache_position"] = cache_position
 
+    # The last forward's probe readings, for the next forward's gates.
+    probe_scores: dict[str, float] | None = None
     try:
         with torch.inference_mode():
             for _ in range(config.max_new_tokens):
@@ -873,23 +878,25 @@ def generate_steered(
                 forward_step = len(generated_ids)
                 last_forward_step = forward_step
 
-                # Update the shared TriggerContext read by steering hooks.
-                # ``prefill`` is the per-iter flag cleared after the first
-                # model call; ``tstate`` is the thinking-state machine from
-                # the previous iteration's bookkeeping; ``gen_step`` is the
-                # raw token position the upcoming forward will produce.
-                # Three attribute writes per step — below the noise floor
-                # of the forward pass that follows.
-                if trigger_ctx is not None:
-                    trigger_ctx.is_prefill = prefill
-                    trigger_ctx.thinking = (tstate == _ThinkState.THINKING)
-                    trigger_ctx.gen_step = forward_step
-                    # Absolute position 0 (the attention sink) is column 0
-                    # of a prefill from the start, and of every cacheless
-                    # re-feed; an incremental step never carries it.
-                    trigger_ctx.sink_column = (
-                        0 if no_cache_mode or (prefill and cache_position_offset == 0)
-                        else None
+                # Tell the steering what this forward is: ``prefill`` is the
+                # per-iter flag cleared after the first model call; ``tstate``
+                # the thinking-state machine from the previous iteration's
+                # bookkeeping; ``gen_step`` the raw token position the
+                # upcoming forward will produce.  Absolute position 0 (the
+                # attention sink) is column 0 of a prefill from the start,
+                # and of every cacheless re-feed; an incremental step never
+                # carries it.  The program's controls are evaluated here,
+                # once per forward; the hooks read the result.
+                if steering is not None:
+                    steering.begin_forward(
+                        prefill=prefill,
+                        thinking=tstate == _ThinkState.THINKING,
+                        gen_step=forward_step,
+                        sink_column=(
+                            0 if no_cache_mode or (prefill and cache_position_offset == 0)
+                            else None
+                        ),
+                        scores=probe_scores,
                     )
 
                 # Static-cache path passes ``cache_position`` explicitly so
@@ -935,14 +942,14 @@ def generate_steered(
 
                 # Probe-gate scoring: after the forward (so
                 # ``HiddenCapture`` is freshly populated), refresh
-                # ``trigger_ctx.probe_scores`` so the *next* iteration's
+                # ``probe_scores`` so the *next* iteration's
                 # gates see last-step readings.  ``score_callback`` is
                 # ``None`` by default — sessions only wire it up when
                 # the active steering carries at least one probe-gated
                 # ``Trigger``.  Cost on the no-gate path: zero (the
                 # branch is a single ``is None`` check per step).
-                if score_callback is not None and trigger_ctx is not None:
-                    trigger_ctx.probe_scores = score_callback(forward_step)
+                if score_callback is not None:
+                    probe_scores = score_callback(forward_step)
 
                 # StaticCache mutates in place — the model returns the
                 # same object and re-assigning here would clobber our
@@ -1251,10 +1258,10 @@ def generate_steered(
             )
 
     finally:
-        if trigger_ctx is not None:
+        if steering is not None:
             # Back to the rest state: a later replay or capture forward runs
-            # a sequence from position 0.
-            trigger_ctx.sink_column = 0
+            # a sequence from position 0, outside any generation phase.
+            steering.reset()
         # Flush MPS command buffers before signalling completion — without
         # this, a rapid regenerate can submit new work while Metal is still
         # processing the previous generation's command buffers, triggering

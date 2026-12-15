@@ -124,7 +124,7 @@ def test_decode_loop_hands_one_step_id_to_sink_gate_and_tap():
     one forward, and the value is ``len(generated_ids)`` before that
     forward — what lets the instrument runs' step-keyed memos pair one
     forward's gate and display reads."""
-    from drowse.steering.triggers import TriggerContext
+    from drowse.steering.hooks import SteeringManager
 
     model: Any = scripted_model([0, 1, 2])
     tokenizer: Any = StopTokenizer()
@@ -146,7 +146,7 @@ def test_decode_loop_hands_one_step_id_to_sink_gate_and_tap():
         on_token=lambda _t, _th, _tid, _lp, _alts, _ppl, step: (
             tap_steps.append(step)
         ),
-        trigger_ctx=TriggerContext(),
+        steering=SteeringManager(),
         score_callback=_gate,
         step_callback=sink_steps.append,
     )

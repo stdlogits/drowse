@@ -622,8 +622,8 @@ def test_full_ablation_is_leace_against_neutral() -> None:
     leaving the class-mean difference in other directions.  It now reads with
     ``Σ⁻¹d`` and writes along ``d``: the two classes' means coincide after it,
     and the edit of every row is parallel to ``d``."""
-    from drowse.geometry.inject import synthesize_subspace
-    from drowse.steering.hooks import AffineOp, _lower_affine_subspaces
+    from drowse.steering.composer import PlanBuilder
+    from drowse.steering.hooks import AffineOp
     from tests.support.whitener import rogue_whitener
 
     D = 24
@@ -633,10 +633,10 @@ def test_full_ablation_is_leace_against_neutral() -> None:
     gen = torch.Generator().manual_seed(5)
     d = torch.randn(D, generator=gen)
     d[rogue] += 3.0
-    synth = synthesize_subspace([], [({0: d}, 1.0)], {0: mean}, whitener=whitener)
-    op = AffineOp.from_lowered(
-        _lower_affine_subspaces(synth)[0], device=torch.device("cpu"), dtype=torch.float32,
-    )
+    builder = PlanBuilder(n_layers=1, means={0: mean}, whitener=whitener)
+    builder.add_ablate({0: d}, 1.0)
+    (op,) = builder.build().lower(torch.device("cpu"), torch.float32)[0]
+    assert isinstance(op, AffineOp)
     noise = torch.randn(2, 64, D, generator=gen)
     pos, neg = mean + d / 2 + noise[0], mean - d / 2 + noise[1]
     before = torch.cat([pos, neg])

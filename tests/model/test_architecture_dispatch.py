@@ -42,8 +42,8 @@ import pytest
 
 from drowse.model.arch import TESTED_ARCHS, get_layers
 from drowse.readout.capture_buffer import HiddenCapture
-from drowse.steering.hooks import SteeringManager, SteeringPlan
-from drowse.geometry.inject import synthesize_subspace
+from drowse.steering.hooks import SteeringManager
+from tests.support.program import fragments
 from tests.support.whitener import isotropic_whitener
 from drowse.steering.triggers import Trigger
 
@@ -250,13 +250,11 @@ def test_steering_vector_changes_logits(model_type: str):
     # 4.0: a vector lowers to a rank-1 push fragment synthesized into one
     # merged affine subspace installed as one affine op.
     L = len(layers) // 2
-    synth = synthesize_subspace(
+    plan = fragments(
         push=[({L: direction.reshape(1, -1)}, {L: torch.tensor([1.0])}, 1.0)],
-        ablate=[], neutral_means={L: torch.zeros(cfg.hidden_size)},
+        neutral_means={L: torch.zeros(cfg.hidden_size)},
         whitener=isotropic_whitener([L], cfg.hidden_size),
-    )
-    plan = SteeringPlan()
-    plan.add_subspace("probe", synth, trigger=Trigger.BOTH)
+    ).plan(trigger=Trigger.BOTH, n_layers=len(layers))
     mgr = SteeringManager()
     mgr.install(plan, layers, torch.device("cpu"), torch.float32)
     try:

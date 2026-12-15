@@ -43,12 +43,13 @@ from drowse.loom.errors import InvalidNodeOperationError
 from drowse.loom.tree import prompt_digest
 from drowse.model.chat import logits_keep_kwarg
 from drowse.readout.replay import ReplayedToken, ReplayLayers
-from drowse.steering.triggers import Trigger, TriggerContext
+from drowse.steering.triggers import Trigger
 
 if TYPE_CHECKING:
     from drowse.generation.render import PromptRenderer
     from drowse.loom.tree import LoomTree
     from drowse.model.chat import ChatTraits
+    from drowse.steering.hooks import SteeringManager
 
 T = TypeVar("T")
 
@@ -207,8 +208,7 @@ def replay_segments(
         return tuple(stepped)
 
     def fires(step: int) -> tuple[bool, ...]:
-        ctx = TriggerContext(gen_step=step)
-        return tuple(t.active(ctx) for t in windowed)
+        return tuple(t.fires(gen_step=step) for t in windowed)
 
     prefill_stop = min(int(prompt_length), int(length))
     segments: list[ReplaySegment] = []
@@ -241,17 +241,17 @@ def drive_segments(
     model: nn.Module,
     ids: torch.Tensor,
     segments: Sequence[ReplaySegment],
-    ctx: TriggerContext | None,
+    steering: "SteeringManager | None",
     window: ReplayWindow,
 ) -> None:
     """Run ``ids`` through ``segments``, keeping ``window`` on the running one.
 
     The one rest-state segment (every trigger fires everywhere) is one
-    cacheless forward, the context untouched.  Otherwise each segment, a
-    lone prefill included, runs on one KV cache with the context set as the
-    decode loop sets it (the attention sink in column 0 only from position
-    0; the probe scores a gated segment's predecessor scored), and the
-    context returns to its rest state after.  The taps raise
+    cacheless forward, the steering untouched.  Otherwise each segment, a
+    lone prefill included, runs on one KV cache with the steering told what
+    each forward is as the decode loop tells it (the attention sink in
+    column 0 only from position 0; the probe scores a gated segment's
+    predecessor scored), and the steering returns to rest after.  The taps raise
     :class:`_ReplayStop` in the last segment only.
     """
     if len(segments) == 1 and not segments[0].prefill:
@@ -259,8 +259,8 @@ def drive_segments(
         window.start, window.stop, window.final = segment.start, segment.stop, True
         _forward(model, ids[:, segment.start:segment.stop])
         return
-    if ctx is None:
-        raise ValueError("a segmented replay needs the trigger context")
+    if steering is None:
+        raise ValueError("a segmented replay needs the steering manager")
     keep = logits_keep_kwarg(model)
     past: Any = None
     scores: dict[str, float] = {}
@@ -269,11 +269,12 @@ def drive_segments(
             for i, segment in enumerate(segments):
                 window.start, window.stop = segment.start, segment.stop
                 window.final = i == len(segments) - 1
-                ctx.is_prefill = segment.prefill
-                ctx.thinking = False
-                ctx.gen_step = segment.gen_step
-                ctx.sink_column = 0 if segment.start == 0 else None
-                ctx.probe_scores = scores
+                steering.begin_forward(
+                    prefill=segment.prefill,
+                    gen_step=segment.gen_step,
+                    sink_column=0 if segment.start == 0 else None,
+                    scores=scores,
+                )
                 kwargs: dict[str, Any] = {
                     "input_ids": ids[:, segment.start:segment.stop], "use_cache": True,
                 }
@@ -297,7 +298,7 @@ def drive_segments(
                 # next one; ``gen_step`` is the step identity it threads.
                 scores = segment.gate(segment.gen_step) if segment.gate is not None else {}
     finally:
-        ctx.reset()
+        steering.reset()
 
 def capture_pooled(
     model: nn.Module,
@@ -307,7 +308,7 @@ def capture_pooled(
     layer_indices: Sequence[int],
     pool_index: int,
     segments: Sequence[ReplaySegment],
-    ctx: TriggerContext | None,
+    steering: "SteeringManager | None",
 ) -> dict[int, torch.Tensor]:
     """The token replay's capture forward: ``ids`` driven through
     ``segments`` (:func:`drive_segments`), each selected layer's output
@@ -337,7 +338,7 @@ def capture_pooled(
 
     handles = [layers[idx].register_forward_hook(hook_for(idx)) for idx in capture_layers]
     try:
-        drive_segments(getattr(model, "_orig_mod", model), ids, segments, ctx, window)
+        drive_segments(getattr(model, "_orig_mod", model), ids, segments, steering, window)
     finally:
         for handle in handles:
             handle.remove()
@@ -357,12 +358,12 @@ class TokenReplayer:
     - ``open_scope``: opens a steering scope for an expression;
     - ``exclusive``: the exclusive-GPU guard;
     - ``capture``: ``capture(ids, *, layer_indices, pool_index, segments,
-      ctx)`` — the capture forward (:func:`capture_pooled` over the model)
+      steering)`` — the capture forward (:func:`capture_pooled` over the model)
       returning ``{layer: (hidden,) fp32}``;
     - ``open_triggers``: the triggers of every open steering term (read
       inside the replay's scope);
-    - ``trigger_context``: the steering's :class:`TriggerContext`, which a
-      segmented replay sets as the decode loop set it;
+    - ``steering``: the steering manager, which a segmented replay drives
+      as the decode loop drove it;
     - ``gate_reads``: opens a gate-only capture for the open steering's probe
       gates and yields its scorer (:data:`GateScores`), so a probe-gated
       replay steps as generation did.  Without it such a replay is refused.
@@ -379,7 +380,7 @@ class TokenReplayer:
         exclusive: ExclusiveGuard,
         capture: Callable[..., dict[int, torch.Tensor]],
         open_triggers: Callable[[], Iterable[Trigger]] = tuple,
-        trigger_context: TriggerContext | None = None,
+        steering: "SteeringManager | None" = None,
         gate_reads: Callable[[], AbstractContextManager[GateScores]] | None = None,
     ) -> None:
         self._tree = tree
@@ -390,7 +391,7 @@ class TokenReplayer:
         self._exclusive = exclusive
         self._capture = capture
         self._open_triggers = open_triggers
-        self._ctx = trigger_context
+        self._steering = steering
         self._gate_reads = gate_reads
 
     def segments(self, forward: "ReplayForward") -> tuple[ReplaySegment, ...]:
@@ -434,7 +435,7 @@ class TokenReplayer:
             layer_indices = list(layers() if callable(layers) else layers)
             hidden = self._capture(
                 ids, layer_indices=layer_indices, pool_index=int(ids.shape[1]) - 1,
-                segments=self.segments(forward), ctx=self._ctx,
+                segments=self.segments(forward), steering=self._steering,
             )
             return read(hidden)
 

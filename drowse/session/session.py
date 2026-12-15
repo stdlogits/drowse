@@ -436,7 +436,7 @@ class DrowseSession:
                 entry_trigger(entry)
                 for entry in self._steering_composer.flatten_stack().values()
             ],
-            trigger_context=self._steering.ctx,
+            steering=self._steering,
             # The read plane is built below, once the instruments exist.
             gate_reads=lambda: self._read_plane.gate_run(),
         )
@@ -520,7 +520,7 @@ class DrowseSession:
             tokenizer=self._tokenizer,
             tree=lambda: self.tree,
             traits=self._chat,
-            trigger_context=self._steering.ctx,
+            steering=self._steering,
         )
         # The probe roster: attach/detach routing by namespace and the
         # transcript probe-hash caches; a roster change drops the analytics.

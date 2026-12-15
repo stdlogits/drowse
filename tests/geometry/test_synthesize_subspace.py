@@ -1,6 +1,6 @@
-"""Dispatch-time subspace synthesis (drowse.geometry.inject.synthesize_subspace).
+"""Dispatch-time subspace synthesis (drowse-core ``compose::synth``).
 
-Pure CPU tests for the Stage-1 primitive of the full-unification arc: composing
+Pure CPU tests of the synthesis every affine steering group runs: composing
 an active steering term set (any-rank affine push fragments + ablation
 directions) into one affine subspace per layer with an ``along`` target that
 pushes the concept subspaces to their coeff-scaled coords and collapses the
@@ -8,42 +8,81 @@ ablated ones to the origin.
 
 Each push fragment is ``(basis_rows, coord_target, coeff)``: a rank-1 steering
 vector (``(1, D)`` basis), or a rank-R subspace like ``personas%pirate``
-(``(R, D)`` basis + an R-dim node-coord target).  The synthesizer is dormant
-(nothing routes through it yet); these tests pin its geometry and prove its
+(``(R, D)`` basis + an R-dim node-coord target).  The synthesis runs through
+``_core.synthesize_subspace``; these tests pin its geometry and prove its
 output drives ``subspace_inject`` as intended.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
 import pytest
 import torch
 
+from drowse import _core
 from drowse.geometry.whitener import LayerWhitener
 from drowse.geometry.domains import CustomDomain
 from drowse.geometry.subspace import LayerSubspace
-from drowse.geometry.inject import (
-    SynthesizedSubspace,
-    _ortho_frame,
-    subspace_inject,
-    synthesize_subspace as _synthesize_subspace,
-)
+from drowse.geometry.inject import subspace_inject
+
+
+@dataclass
+class SynthesizedSubspace:
+    """The synthesis per layer, as fp32 torch: the merged affine subspace, its
+    push target, its un-normalized share and its per-axis κ."""
+
+    layers: dict[int, LayerSubspace]
+    target_coord: dict[int, torch.Tensor]
+    share: dict[int, float]
+    kappa: dict[int, torch.Tensor]
+
+
+def _np(t: torch.Tensor) -> np.ndarray:
+    return t.detach().to(torch.float64).numpy()
 
 
 def synthesize_subspace(
-    *args: Any,
+    push: Any = (),
+    ablate: Any = (),
+    *,
     neutral_means: dict[int, torch.Tensor],
     whitener: LayerWhitener | None = None,
-    **kwargs: Any,
 ) -> SynthesizedSubspace:
-    """Current-shape test adapter: every synthesis owns a covering metric."""
+    """Test adapter over ``_core.synthesize_subspace``: every synthesis owns a
+    covering metric (isotropic over the means when none is given)."""
     if whitener is None and neutral_means:
         from tests.support.whitener import isotropic_whitener
         first = next(iter(neutral_means.values()))
         whitener = isotropic_whitener(list(neutral_means), int(first.numel()))
     assert whitener is not None
-    return _synthesize_subspace(
-        *args, neutral_means=neutral_means, whitener=whitener, **kwargs,
+    out = _core.synthesize_subspace(
+        [({L: _np(b) for L, b in basis.items()}, {L: _np(c) for L, c in coords.items()}, k)
+         for basis, coords, k in push],
+        [({L: _np(d) for L, d in dirs.items()}, k) for dirs, k in ablate],
+        {L: _np(m) for L, m in neutral_means.items()}, whitener.core,
+    )
+
+    def t(a: np.ndarray) -> torch.Tensor:
+        return torch.from_numpy(np.asarray(a)).to(torch.float32)
+
+    return SynthesizedSubspace(
+        layers={L: LayerSubspace.affine(t(v["mean"]), t(v["basis"]), t(v["read"])) for L, v in out.items()},
+        target_coord={L: t(v["target"]) for L, v in out.items()},
+        share={L: float(v["share"]) for L, v in out.items()},
+        kappa={L: t(v["kappa"]) for L, v in out.items()},
+    )
+
+
+def _ortho_frame(
+    rows: torch.Tensor, reads: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor, list[int]]:
+    basis, read, kept = _core.ortho_frame(_np(rows), _np(reads))
+    return (
+        torch.from_numpy(basis).to(torch.float32),
+        torch.from_numpy(read).to(torch.float32),
+        list(kept),
     )
 
 
@@ -172,22 +211,24 @@ def test_provider_fragments_follow_runtime_layer_device():
     """CPU-backed external artifacts compose on an MPS model layer.
 
     Provider J-lens/SAE tensors are intentionally loaded on CPU and promoted
-    lazily.  The dispatch synthesizer is the artifact-family join point, so it
-    owns the final co-location guarantee instead of requiring every provider
-    adapter to have identical promotion timing.
+    lazily; the neutral means live on the model device.  Composition reads
+    every operand on the host, and the lowering owns the co-location: the
+    installed ops land on the device the plan is lowered for.
     """
+    from drowse.steering.composer import PlanBuilder
+    from drowse.steering.hooks import AffineOp
+    from tests.support.whitener import isotropic_whitener
+
     u = _unit(torch.tensor([1.0, 2.0, 3.0, 4.0]))
     v = _unit(torch.tensor([4.0, -3.0, 2.0, -1.0]))
     neutral = torch.zeros(4, device="mps")
-    synth = synthesize_subspace(
-        push=[({0: _row(u)}, {0: torch.tensor([1.0])}, 0.3)],
-        ablate=[({0: v}, 0.2)],
-        neutral_means={0: neutral},
-    )
-    assert synth.layers[0].basis.device.type == "mps"
-    assert synth.layers[0].mean.device.type == "mps"
-    assert synth.target_coord[0].device.type == "mps"
-    assert synth.kappa[0].device.type == "mps"
+    builder = PlanBuilder(n_layers=1, means={0: neutral}, whitener=isotropic_whitener([0], 4))
+    builder.add_push({0: _row(u)}, {0: torch.tensor([1.0])}, 0.3)
+    builder.add_ablate({0: v}, 0.2)
+    (op,) = builder.build().lower(torch.device("mps"), torch.float32)[0]
+    assert isinstance(op, AffineOp)
+    for tensor in (op.const, op.rows, op.reads, op.scale, op.mean_proj):
+        assert tensor is not None and tensor.device.type == "mps"
 
 
 def test_share_is_displacement_magnitude():
@@ -392,79 +433,3 @@ def test_synthesized_inject_identity_at_along_zero():
         along=0.0, onto=0.0,
     )
     assert torch.allclose(out, h, atol=1e-5)
-
-
-def _synth_from_subspace(sub: LayerSubspace) -> SynthesizedSubspace:
-    rank = sub.rank
-    return SynthesizedSubspace(
-        layers={0: sub}, target_coord={0: torch.zeros(rank)},
-        share={0: 1.0}, kappa={0: torch.zeros(rank)},
-    )
-
-
-def test_empty_synth_is_explicit_noop_shape() -> None:
-    synth = SynthesizedSubspace(layers={}, target_coord={}, share={}, kappa={})
-    assert synth.layers == {}
-
-
-def test_synth_validation_does_not_concatenate_device_views(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Dispatch validation must avoid the MPS ``cat`` Metal-blit crash path."""
-    sub = LayerSubspace.affine(torch.zeros(4), torch.eye(2, 4), torch.eye(2, 4))
-
-    def explode(*_args: object, **_kwargs: object) -> None:
-        raise AssertionError("SynthesizedSubspace validation called torch.cat")
-
-    monkeypatch.setattr(torch, "cat", explode)
-    synth = _synth_from_subspace(sub)
-    assert synth.layers[0] is sub
-
-
-def test_synth_rejects_mean_basis_width_mismatch() -> None:
-    sub = LayerSubspace.affine(torch.zeros(4), torch.eye(2, 5), torch.eye(2, 5))
-    with pytest.raises(ValueError, match="mean width"):
-        _synth_from_subspace(sub)
-
-
-def test_synth_rejects_wrong_coordinate_normalization_shape() -> None:
-    from dataclasses import replace
-
-    sub = replace(
-        LayerSubspace.affine(torch.zeros(4), torch.eye(2, 4), torch.eye(2, 4)),
-        coord_offset=torch.zeros(1),
-    )
-    with pytest.raises(ValueError, match="coord_offset/coord_scale"):
-        _synth_from_subspace(sub)
-
-
-def test_synth_rejects_artifact_only_fields() -> None:
-    from dataclasses import replace
-
-    sub = replace(
-        LayerSubspace.affine(torch.zeros(4), torch.eye(2, 4), torch.eye(2, 4)),
-        affine_map=torch.eye(2),
-    )
-    with pytest.raises(ValueError, match="artifact surface fields"):
-        _synth_from_subspace(sub)
-
-
-def test_synth_rejects_reads_not_dual_to_the_basis() -> None:
-    rows = torch.tensor([
-        [1.0, 0.0, 0.0, 0.0],
-        [1.0, 0.0, 0.0, 0.0],
-    ])
-    sub = LayerSubspace.affine(torch.zeros(4), rows, rows.clone())
-    with pytest.raises(ValueError, match="dual"):
-        _synth_from_subspace(sub)
-
-
-@pytest.mark.parametrize("share", [0.0, -1.0, float("inf"), True, "1.0"])
-def test_synth_rejects_invalid_share_scalar(share: object) -> None:
-    sub = LayerSubspace.affine(torch.zeros(4), torch.eye(2, 4), torch.eye(2, 4))
-    with pytest.raises(ValueError, match="finite and positive"):
-        SynthesizedSubspace(
-            layers={0: sub}, target_coord={0: torch.zeros(2)},
-            share={0: share},  # type: ignore[dict-item]
-            kappa={0: torch.zeros(2)},
-        )

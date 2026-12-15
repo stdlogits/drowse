@@ -68,6 +68,7 @@ Helpers: `register_vectors(session, *names)`, `forward_logits(session, text)`,
 | `extraction.py` | `make_extraction`, `folded_vector_manifold`. |
 | `whitener.py` | `synthetic_means`, `synthetic_whitener`, `rogue_whitener`, `isotropic_whitener` (exact identity metric). |
 | `manifolds.py` | `loop_manifold`, `open_manifold`, `disk_manifold`, `stamp_current_geometry`. |
+| `program.py` | `fragments(push=, ablate=, neutral_means=)` → `Fragments.plan()`: steering plans from raw push/ablation fragments through drowse-core; `affine` / `curved` / `eff_along` / `is_pure_push` read a plan's lowered writes. |
 | `artifacts.py` | `author_manifold`, `write_fitted_manifold`. |
 | `decode.py` | Fake logits models and tokenizers for decode, scoring and naturalness tests. |
 | `jlens_toys.py`, `lens_oracle.py` | `frozen_toy(n_layers)`; the autograd lens oracle the transport is tested against. |

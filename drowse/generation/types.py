@@ -25,8 +25,7 @@ class GenState(IntEnum):
     - ``IDLE`` → ``PREAMBLE``: lock acquired, re-entry guard passed.  The call
       is resolved, the loom nodes are created and the steering scope is pushed.
     - ``PREAMBLE`` → ``RUNNING``: capture attached and the steering
-      :class:`~drowse.steering.triggers.TriggerContext` reset; the decode loop
-      runs.  Token callbacks fire in this phase.
+      manager's forward state reset; the decode loop runs.  Token callbacks fire in this phase.
     - ``RUNNING`` → ``FINALIZING``: capture detached and the steering scope
       popped; the result is being built.
     - ``FINALIZING`` → ``IDLE``: the transaction released the lock.

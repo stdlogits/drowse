@@ -130,21 +130,23 @@ def test_final_residual_identity_lens_matches_model_logits(model: Any):
 
 @pytest.mark.parametrize("ablate", [False, True])
 def test_steering_manager_matches_independent_block_intervention(model: Any, ablate: bool):
-    from drowse.steering.hooks import _SUBSPACE_GAIN, SteeringManager, SteeringPlan
-    from drowse.geometry.subspace import LayerSubspace
-    from drowse.geometry.inject import SynthesizedSubspace
+    """The installed hooks on a real block stack match an independent forward
+    hook applying drowse-core's f64 reference executor to the same program."""
+    from drowse.steering.hooks import SteeringManager
+    from tests.support.program import fragments
 
     ids = torch.tensor([[1, 7, 11, 13, 19]])
     layers = get_layers(model)
     dim = model.config.hidden_size
-    basis = torch.eye(dim)[:2]
+    eye = torch.eye(dim)
     mean = torch.linspace(-.1, .1, dim)
-    target = torch.tensor([.03, 0. if ablate else -.02])
-    kappa = torch.tensor([0., .7 if ablate else 0.])
-    sub = LayerSubspace.affine(mean, basis, basis.clone())
-    synth = SynthesizedSubspace({1: sub}, {1: target}, {1: 1.}, {1: kappa})
-    plan = SteeringPlan()
-    plan.add_subspace("test", synth)
+    frags = fragments(
+        push=[({1: eye[:1]}, {1: torch.tensor([.03])}, 1.0)],
+        ablate=[({1: eye[1]}, .7)] if ablate else [],
+        neutral_means={1: mean},
+    )
+    plan = frags.plan(n_layers=len(layers))
+    assert (plan.static_offsets() is None) == ablate
     manager = SteeringManager()
     manager.install(plan, layers, torch.device("cpu"), torch.float32)
     try:
@@ -155,12 +157,9 @@ def test_steering_manager_matches_independent_block_intervention(model: Any, abl
 
     def intervene(_module: Any, _args: Any, output: Any):
         h = output[0] if isinstance(output, tuple) else output
-        values = h.detach().numpy().astype(np.float64)
-        coords = (values - mean.numpy()) @ basis.numpy().T
-        expected = values + (
-            _SUBSPACE_GAIN * target.numpy() - kappa.numpy() * coords
-        ) @ basis.numpy()
-        replaced = torch.tensor(expected, dtype=h.dtype)
+        values = h.detach().reshape(-1, dim).numpy().astype(np.float64)
+        stepped, _feet = plan.program.reference_residual(1, values, list(plan.rest_frame), [])
+        replaced = torch.tensor(stepped, dtype=h.dtype).reshape(h.shape)
         return (replaced, *output[1:]) if isinstance(output, tuple) else replaced
 
     handle = layers[1].register_forward_hook(intervene)

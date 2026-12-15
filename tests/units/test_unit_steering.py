@@ -157,7 +157,7 @@ def test_unit_ablation_leaves_the_attention_sink_alone(tiny_session: Any) -> Non
     assert steps and all(
         torch.allclose(step, torch.full_like(step, mean), atol=1e-6) for step in steps
     )
-    assert tiny_session._steering.ctx.sink_column == 0  # the rest state again
+    assert tiny_session._steering.sink_column == 0  # the rest state again
 
 
 def test_unit_ablation_honors_its_trigger(tiny_session: Any) -> None:
@@ -167,24 +167,24 @@ def test_unit_ablation_honors_its_trigger(tiny_session: Any) -> None:
         tiny_session.model, _ids(tiny_session), {block.mlp.down: _neuron_patch(mean, 3)},
     )
     plain = forward_logits(tiny_session, TEXT).float()
-    ctx = tiny_session._steering.ctx
+    manager = tiny_session._steering
     with tiny_session.steering("!neuron/L1n3@response"):
-        (hook,) = tiny_session._steering.unit_hooks.values()
+        (hook,) = manager.unit_hooks.values()
         assert not hook.is_static
-        ctx.is_prefill = True
+        manager.begin_forward(prefill=True)
         torch.testing.assert_close(forward_logits(tiny_session, TEXT).float(), plain)
-        ctx.is_prefill = False
+        manager.begin_forward()
         torch.testing.assert_close(
             forward_logits(tiny_session, TEXT).float(), ablated, rtol=1e-5, atol=1e-5,
         )
     with tiny_session.steering("!neuron/L1n3@first:2"):
-        ctx.is_prefill, ctx.gen_step = False, 1
+        manager.begin_forward(gen_step=1)
         torch.testing.assert_close(
             forward_logits(tiny_session, TEXT).float(), ablated, rtol=1e-5, atol=1e-5,
         )
-        ctx.gen_step = 2
+        manager.begin_forward(gen_step=2)
         torch.testing.assert_close(forward_logits(tiny_session, TEXT).float(), plain)
-    ctx.reset()
+    manager.reset()
 
 
 def test_a_gated_unit_ablation_follows_its_gate(tiny_session: Any) -> None:
@@ -195,15 +195,15 @@ def test_a_gated_unit_ablation_follows_its_gate(tiny_session: Any) -> None:
     )
     plain = forward_logits(tiny_session, TEXT).float()
     assert not torch.allclose(plain, ablated, rtol=1e-5, atol=1e-5)
-    ctx = tiny_session._steering.ctx
+    manager = tiny_session._steering
     with tiny_session.steering("!neuron/L1n3@when:head/L0h0>1"):
-        ctx.probe_scores = {"head/L0h0": 2.0}
+        manager.begin_forward(scores={"head/L0h0": 2.0})
         torch.testing.assert_close(
             forward_logits(tiny_session, TEXT).float(), ablated, rtol=1e-5, atol=1e-5,
         )
-        ctx.probe_scores = {"head/L0h0": 0.5}
+        manager.begin_forward(scores={"head/L0h0": 0.5})
         torch.testing.assert_close(forward_logits(tiny_session, TEXT).float(), plain)
-    ctx.reset()
+    manager.reset()
 
 
 def test_unit_hooks_route_a_compiled_session_to_the_eager_module(tiny_session: Any) -> None:
@@ -283,7 +283,9 @@ def test_a_push_and_an_ablation_compose(tiny_session: Any) -> None:
     with tiny_session.steering("0.3 v + !neuron/L1n3 - 0.2 neuron/L2n5@response"):
         manager = tiny_session._steering
         assert manager.unit_hooks and manager.hooks
-        assert {g.trigger for h in manager.hooks.values() for g in h.groups} >= {
+        plan = manager.plan
+        assert plan is not None
+        assert {plan.controls[op.control] for h in manager.hooks.values() for op in h.ops} >= {
             Trigger.BOTH, Trigger.GENERATED_ONLY,
         }
 
