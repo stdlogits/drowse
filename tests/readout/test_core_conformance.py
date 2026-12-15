@@ -240,3 +240,48 @@ def test_a_read_that_saw_some_layers_averages_over_them() -> None:
     e_torch, e_core = _embedded(m, torch_read.coords), _embedded(m, core["coords"])
     assert float((e_torch - e_core).norm()) <= 5e-3
     assert probe.core.read({0: state[LAYERS[0]].double().numpy()})["empty"]
+
+
+def _flat_at(coords: torch.Tensor, seed: int, name: str) -> Manifold:
+    """A flat probe with nodes at ``coords`` ``(K, R)`` on every layer."""
+    g = torch.Generator().manual_seed(seed)
+    rank = int(coords.shape[1])
+    layers: dict[int, LayerSubspace] = {}
+    for i, layer in enumerate(LAYERS):
+        q, _ = torch.linalg.qr(torch.randn(DIM, rank, generator=g))
+        basis = q.T.contiguous()
+        layers[layer] = LayerSubspace.affine(
+            torch.full((DIM,), float(i)), basis, basis.clone(), node_coords=coords,
+        )
+    return Manifold(
+        name=name, domain=CustomDomain(rank), node_labels=[f"{name}{j}" for j in range(len(coords))],
+        node_coords=coords, layers=layers, mahalanobis_share=dict.fromkeys(LAYERS, 1.0),
+    )
+
+
+def test_ties_rank_in_candidate_order_and_never_past_a_probe_s_labels() -> None:
+    """Regression (the GPU dashboard gate's ``IndexError``): the flat engine
+    ranks each probe's candidates in a grid padded to the roster's widest
+    probe. Two tight node pairs far apart send a state at one pair to
+    assignment probability exactly 0 on the other, tied with the padding;
+    ``torch.topk`` broke the tie toward padding slots on CUDA (and on wide
+    rows on CPU), indices past the probe's labels. Ties now rank in candidate
+    order, as drowse-core's ``rank_largest`` does."""
+    pairs = torch.tensor([[0.0], [0.1], [20.0], [20.1]])
+    wide = torch.linspace(-50.0, 50.0, 300).reshape(-1, 1)
+    small, big = _flat_at(pairs, seed=1, name="a"), _flat_at(wide, seed=2, name="w")
+    mon = Monitor(whitener=synthetic_whitener(small.layers, DIM, seed=5), n_layers=N_LAYERS)
+    mon.add_probe("pairs", small, top_n=4)
+    mon.add_probe("wide", big, top_n=12)
+    probe = mon.attached_probes()["pairs"]
+    for at in (0, 2):
+        state = {L: sub.eval_at(pairs[at]) for L, sub in small.layers.items()}
+        reading = mon.score_single_token(state)["pairs"]
+        core = probe.core.read({L: h.double().numpy() for L, h in state.items()}, n_layers=N_LAYERS)
+        probabilities = core["probabilities"]
+        assert probabilities is not None
+        assert sum(p == 0.0 for p in probabilities) >= 2  # the far pair underflows
+        order = sorted(range(len(probabilities)), key=lambda c: (-probabilities[c], c))[:4]
+        assert [label for label, _ in reading.assignment] == [probe.candidate_labels[c] for c in order]
+        nearest = sorted(range(len(probabilities)), key=lambda c: (core["distances"][c], c))[:4]
+        assert [label for label, _ in reading.nearest] == [probe.candidate_labels[c] for c in nearest]
