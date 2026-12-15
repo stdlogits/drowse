@@ -35,6 +35,7 @@
 
 pub mod bake;
 pub mod compose;
+pub mod curved_wgsl;
 pub mod error;
 pub mod fit;
 pub mod grammar;
