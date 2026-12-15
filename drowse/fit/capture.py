@@ -405,7 +405,7 @@ def _prepare_capture_batch(
         )
     ]
     # One batched call amortizes normalization/pretokenization over the corpus.
-    encoded = tokenizer(texts, add_special_tokens=False)["input_ids"]
+    encoded = encode_capture_text(tokenizer, texts)
     rows: list[tuple[torch.Tensor, int]] = []
     for token_row in encoded:
         values = [int(token) for token in token_row]
@@ -419,6 +419,21 @@ def _prepare_capture_batch(
             last_content_index(values, tokenizer, skip=skip),
         ))
     return rows
+
+
+def encode_capture_text(tokenizer: Any, text: "str | list[str]") -> Any:
+    """Tokenize capture text the way the model reads it in generation.
+
+    A chat render already holds its special tokens (the template writes
+    Gemma's ``<bos>``), so the tokenizer adds none. A template-less base
+    model's render is plain text, so the tokenizer adds its own, as base
+    generation does (drowse-core's ``render_markers`` prompt sets
+    ``add_special_tokens``): Gemma and Llama base rows start at ``<bos>``,
+    GPT-2, Pythia and Qwen rows are unchanged since their tokenizers add none.
+    Returns the tokenizer's ``input_ids`` for ``text``, a list per text for a batch.
+    """
+    base = getattr(tokenizer, "chat_template", None) is None
+    return tokenizer(text, add_special_tokens=base)["input_ids"]
 
 
 def _render_capture_text(

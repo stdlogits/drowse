@@ -54,6 +54,15 @@ rides the text. Only an explicit manifest `role` (the `:role-<x>` fit) is
 substituted at capture too, which is why `personas` needs a role-capable family
 to regenerate but fits on any.
 
+`encode_capture_text` tokenizes every capture row (and naturalness scoring's
+renders) as the model reads it in generation. A chat render's template already
+wrote its special tokens, so none are added. A template-less base model's row
+(`directive\nhistory\nresponse`) takes the tokenizer's own, as base generation's
+marker render does: Gemma and Llama base rows start at `<bos>`, and GPT-2,
+Pythia and Qwen base rows are unchanged since their tokenizers add none. Before
+this, base rows went in without `<bos>`, off the distribution generation runs
+on; the render digest covers the ids, so those fits read as stale and refit.
+
 `_LENGTH_DIRECTIVE` ("Answer in one short paragraph.") is identical at all four
 sites (node and neutral generation and capture): common-mode, it cancels in
 `node − ν` and keeps answers under the 256-token cap. Generation is HF

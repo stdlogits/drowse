@@ -27,7 +27,11 @@ from typing import TYPE_CHECKING, Any, Callable, Protocol, Sequence
 import torch
 
 from drowse.errors import DrowseError
-from drowse.fit.capture import _load_baseline_prompts, _render_capture_text
+from drowse.fit.capture import (
+    _load_baseline_prompts,
+    _render_capture_text,
+    encode_capture_text,
+)
 from drowse.geometry.domains import ManifoldDomain, domain_from_spec
 from drowse.geometry.invert import invert_parameterization
 from drowse.model.tokens import last_content_index, special_token_ids
@@ -224,7 +228,7 @@ def node_behavior_centroid(
 
 
 def _token_ids(tokenizer: Any, text: str) -> list[int]:
-    ids = tokenizer(text, add_special_tokens=False)["input_ids"]
+    ids = encode_capture_text(tokenizer, text)
     if isinstance(ids, torch.Tensor):
         ids = ids.tolist()
     if ids and isinstance(ids[0], list):
