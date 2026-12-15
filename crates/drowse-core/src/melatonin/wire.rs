@@ -8,16 +8,23 @@
 //! default (`any`): the host's per-forward active mask, not melatonin's
 //! phase filter, decides when a write runs.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
 /// The hook-program wire format version drowse emits (melatonin's
 /// `HOOK_PROGRAM_WIRE_VERSION`).
 pub const HOOK_WIRE_FORMAT: u32 = 1;
 
-/// The envelope: `actions[i]` registers as melatonin action id `i`.
+/// The envelope: `actions[i]` registers as melatonin action id `i`, and
+/// `state_slots` declares each persistent slot's `f32` length (melatonin
+/// allocates them zeroed on first use and zeroes them in place on
+/// `Session::reset`; omitted when there are none).
 #[derive(Debug, Serialize)]
 pub(crate) struct Envelope<'a> {
     pub format: u32,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub state_slots: BTreeMap<&'a str, u32>,
     pub actions: &'a [Action],
 }
 

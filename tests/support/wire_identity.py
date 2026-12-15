@@ -579,6 +579,7 @@ def _wire_out(wire: _core.MelatoninWire) -> dict[str, Any]:
             action["source"] = "sha256:" + _sha(action["source"].encode())
     return {
         "json_sha256": _sha(wire.json.encode()),
+        "state_slots": body.get("state_slots", {}),
         "actions": body["actions"],
         "buffers": [_f32_digest(b) for b in wire.buffers],
         "num_actions": wire.num_actions,

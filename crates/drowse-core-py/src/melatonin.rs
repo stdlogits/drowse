@@ -142,8 +142,8 @@ impl PyMelatoninWire {
         Ok(out)
     }
 
-    /// The state slots `(name, len)` a session holds, created zeroed at
-    /// generation start.
+    /// The state slots `(name, len)` the wire declares in `state_slots`
+    /// (melatonin allocates them zeroed and `Session.reset()` zeroes them).
     #[getter]
     fn state(&self) -> Vec<(String, u32)> {
         self.inner

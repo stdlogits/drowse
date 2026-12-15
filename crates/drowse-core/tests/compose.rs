@@ -930,6 +930,11 @@ fn a_curved_write_lowers_to_the_curved_kernel_on_melatonin() -> Result<()> {
     let wire = program.to_melatonin_wire(&sites, &BTreeMap::new())?;
     let json: serde_json::Value = serde_json::from_str(&wire.json).unwrap();
     let actions = json["actions"].as_array().unwrap();
+    let kernel = pack_curved(curved_write(&program))?;
+    assert_eq!(
+        json["state_slots"],
+        serde_json::json!({"drowse.foot.0": kernel.state_len})
+    );
     // Curved before affine at the layer.
     assert_eq!(actions[0]["op"], "custom_wgsl");
     assert_eq!(actions[0]["site"], "blocks.0.resid_post");
@@ -942,7 +947,6 @@ fn a_curved_write_lowers_to_the_curved_kernel_on_melatonin() -> Result<()> {
     assert_eq!(actions[0]["positions"], serde_json::json!({"kind": "all"}));
     assert_eq!(actions[0]["state_slot"], "drowse.foot.0");
     assert_eq!(actions.last().unwrap()["op"], "add");
-    let kernel = pack_curved(curved_write(&program))?;
     let params = actions[0]["params_buf_idx"].as_u64().unwrap() as usize;
     assert_eq!(wire.buffers[params], kernel.params);
     assert_eq!(

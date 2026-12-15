@@ -100,7 +100,7 @@ pub enum WireRead {
     Unbound,
 }
 
-/// One state slot the session must hold before a forward (a curved foot).
+/// One state slot the wire declares (a curved foot).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct WireState {
     pub slot: String,
@@ -122,8 +122,9 @@ pub struct MelatoninWire {
     /// Where each program read lands, parallel to [`Program::reads`].
     pub reads: Vec<WireRead>,
     /// The state slots the session holds (one per curved foot: `n`
-    /// coordinates and a warm flag), created zeroed at generation start
-    /// (melatonin's `Session::reset` drops them).
+    /// coordinates and a warm flag), declared in the JSON's `state_slots`:
+    /// melatonin allocates them zeroed and its `Session::reset` zeroes them
+    /// in place, so a generation start needs no state bookkeeping.
     pub state: Vec<WireState>,
 }
 
@@ -304,6 +305,11 @@ impl<'a> Emitter<'a> {
         let reads = self.reads()?;
         let json = serde_json::to_string(&Envelope {
             format: HOOK_WIRE_FORMAT,
+            state_slots: self
+                .state
+                .iter()
+                .map(|s| (s.slot.as_str(), s.len))
+                .collect(),
             actions: &self.actions,
         })
         .map_err(|e| CoreError::new(ErrorKind::Runtime, format!("wire JSON: {e}")))?;

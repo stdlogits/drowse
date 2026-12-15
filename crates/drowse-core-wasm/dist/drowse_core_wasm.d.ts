@@ -81,7 +81,7 @@ export type WireRead =
 tag: string; proj_tag: string | null }
 | { kind: "residual"; layers: [number, string][] }
 | { kind: "unbound" };
-/** A state slot the session holds, created zeroed at generation start. */
+/** A state slot the wire declares in `state_slots` (melatonin allocates it zeroed; `Session.reset` zeroes it). */
 export interface WireState { slot: string; len: number }
 
 
@@ -420,7 +420,7 @@ export class MelatoninWire {
      */
     readonly numActions: number;
     /**
-     * The state slots a session holds, created zeroed at generation start.
+     * The state slots the wire declares in its JSON's `state_slots`.
      */
     readonly state: WireState[];
 }

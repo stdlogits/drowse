@@ -21,8 +21,8 @@ The program is emitted once as melatonin hook-program wire v1
 No gate fires in the prefill (it has no last forward), and a decode step's
 gates see the previous forward's last row: the one-forward lag the torch
 loop has.  :meth:`MelatoninSteering.reset` starts a generation: it clears
-the session (its KV cache and state bank), recreates the zeroed state
-slots (curved feet) and forgets the scores.
+the session (its KV cache; melatonin zeroes the state slots the wire
+declares, the curved feet, in place) and forgets the scores.
 
 melatonin-py is optional: it is imported when a :class:`MelatoninSteering`
 is built, and a missing install raises
@@ -202,10 +202,11 @@ class MelatoninSteering:
         self.reset()
 
     def reset(self) -> None:
-        """Start a generation: an empty session, zeroed state, no scores."""
+        """Start a generation: an empty session, zeroed state, no scores.
+
+        The wire declares its state slots (``state_slots``), so melatonin
+        allocates them zeroed and ``Session.reset`` zeroes them in place."""
         self.session.reset()
-        for slot, length in self.wire.state:
-            self.session.create_state_zeros(slot, length)
         self.scores = None
         self.records = []
 

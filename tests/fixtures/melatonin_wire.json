@@ -4920,6 +4920,7 @@
     },
     "wire": {
      "json_sha256": "7fcd4e7c29a356dc9bbb380f8f91a5eaaeffbceef4c19c192d7e63fc1f86b74c",
+     "state_slots": {},
      "actions": [
       {
        "op": "add",
@@ -5117,6 +5118,7 @@
     },
     "wire": {
      "json_sha256": "06e8a55ec96db1b6cb792f48b4f3fb45e1f03e437456cfa7a278ff0e6707552b",
+     "state_slots": {},
      "actions": [
       {
        "op": "project_out",
@@ -5448,6 +5450,7 @@
     },
     "wire": {
      "json_sha256": "fc96b1f16d44fe1d8e277720fdcd3b3c456b9ddc2dce66457bce2373326d02f1",
+     "state_slots": {},
      "actions": [
       {
        "op": "scale_shift_units",
@@ -5739,6 +5742,7 @@
     },
     "wire": {
      "json_sha256": "5150f22c6ba6e39077f181fac71ee5a94107af68a4e8df47167e1fdbaa26fbc2",
+     "state_slots": {},
      "actions": [
       {
        "op": "scale_shift_units",
@@ -6128,6 +6132,7 @@
     },
     "wire": {
      "json_sha256": "d0be69895b51ea6ffd331bcb0fbba0f9d7452a1d7edd343cf8cc7868881f3c92",
+     "state_slots": {},
      "actions": [
       {
        "op": "add",
@@ -6406,7 +6411,13 @@
      "down_needed": {}
     },
     "wire": {
-     "json_sha256": "7d6b0645017ee0a15447357934eb3acffc37152286b5fd7d6c3f480b9c55ab61",
+     "json_sha256": "bb68e116a38df2bb2ec81d8beb2161c65f19ce68c59dd64e0e1e84b10f75775c",
+     "state_slots": {
+      "drowse.foot.0": 2,
+      "drowse.foot.1": 2,
+      "drowse.foot.2": 2,
+      "drowse.foot.3": 2
+     },
      "actions": [
       {
        "op": "custom_wgsl",
@@ -6720,7 +6731,13 @@
      "down_needed": {}
     },
     "wire": {
-     "json_sha256": "099d6b283331f5683d38d00fdf69cfaf8b7b500ed2ed0fedf4abf6daf1ef0b7f",
+     "json_sha256": "5255739f83e83965f18dea47801edaef066467a82cda3c9ea34e8018e3cf11a2",
+     "state_slots": {
+      "drowse.foot.0": 2,
+      "drowse.foot.1": 2,
+      "drowse.foot.2": 2,
+      "drowse.foot.3": 2
+     },
      "actions": [
       {
        "op": "custom_wgsl",
@@ -7181,6 +7198,7 @@
     },
     "wire": {
      "json_sha256": "7292ac05982d669946bccf0ee7cbd629b417d50a2ffd3e7bb010e66eb55b0527",
+     "state_slots": {},
      "actions": [
       {
        "op": "add",
@@ -7517,6 +7535,7 @@
     },
     "wire": {
      "json_sha256": "cbe9858ad16a7836d0deb2422aceae71eb6e48a30e86873ffede77498c075175",
+     "state_slots": {},
      "actions": [],
      "buffers": [],
      "num_actions": 0,

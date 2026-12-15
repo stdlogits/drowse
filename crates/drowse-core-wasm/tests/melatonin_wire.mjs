@@ -121,6 +121,7 @@ function wireOut(wire) {
   }
   return {
     json_sha256: sha(wire.json),
+    state_slots: body.state_slots ?? {},
     actions: body.actions,
     buffers: wire.buffers.map(f32Digest),
     num_actions: wire.numActions,

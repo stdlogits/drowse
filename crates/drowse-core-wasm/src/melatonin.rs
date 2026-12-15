@@ -3,8 +3,9 @@
 //! (`crates/drowse-core-py/src/melatonin.rs`).
 //!
 //! drowse.ai's host loop prepares the wire once
-//! (`prepareHooksFromWire(json, buffers)`), creates the `state` slots zeroed
-//! at each generation start, and per forward sets melatonin's active mask to
+//! (`prepareHooksFromWire(json, buffers)`; melatonin allocates the slots its
+//! `state_slots` declares and zeroes them on `Session.reset`), and per
+//! forward sets melatonin's active mask to
 //! `mask(program.frame(...))`, runs the forward and scores the next
 //! forward's gates from the readbacks `reads()` locates. Python's reference
 //! loop is `drowse/generation/melatonin.py`.
@@ -35,7 +36,7 @@ export type WireRead =
       tag: string; proj_tag: string | null }
   | { kind: "residual"; layers: [number, string][] }
   | { kind: "unbound" };
-/** A state slot the session holds, created zeroed at generation start. */
+/** A state slot the wire declares in `state_slots` (melatonin allocates it zeroed; `Session.reset` zeroes it). */
 export interface WireState { slot: string; len: number }
 "#;
 
@@ -166,7 +167,7 @@ impl JsMelatoninWire {
         to_js(&self.inner.reads)
     }
 
-    /// The state slots a session holds, created zeroed at generation start.
+    /// The state slots the wire declares in its JSON's `state_slots`.
     #[wasm_bindgen(getter, unchecked_return_type = "WireState[]")]
     pub fn state(&self) -> JsResult<JsValue> {
         to_js(&self.inner.state)

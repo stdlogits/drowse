@@ -22,7 +22,7 @@ narrow protocols (`render.ConversationHistory`).
 | `finalize.py` | `FinalReads`, `finalize_generation`, `MIN_ELAPSED_FOR_RATE = 0.1` |
 | `results.py` | `GenerationResult`, `RunSet`, `TokenEvent`, `TokenAlt`, `ProbeReadings`, `ResultCollector` |
 | `scoring.py` | `ChoiceScorer`, `ChoiceScores`, `shared_prefix_len` |
-| `melatonin.py` | `MelatoninSteering`: a `_core.Program` run on melatonin-py through its hook-program wire, the reference host loop drowse.ai's TypeScript loop follows (frame → `wire.mask` → `set_active` → `forward_prepared` / `sample_next` → readback → next forward's gate scores; `reset` clears the session and recreates the zeroed state slots); `UnitGate` / `unit_gates` (a unit tap's reading from its readback), `layer_sites`, `require_melatonin` (melatonin imports lazily; missing, `MelatoninImportError`) |
+| `melatonin.py` | `MelatoninSteering`: a `_core.Program` run on melatonin-py through its hook-program wire, the reference host loop drowse.ai's TypeScript loop follows (frame → `wire.mask` → `set_active` → `forward_prepared` / `sample_next` → readback → next forward's gate scores; `reset` clears the session, which zeroes the state slots the wire declares); `UnitGate` / `unit_gates` (a unit tap's reading from its readback), `layer_sites`, `require_melatonin` (melatonin imports lazily; missing, `MelatoninImportError`) |
 
 ## Decode loop
 

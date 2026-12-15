@@ -830,7 +830,7 @@ export class MelatoninWire {
         return takeFromExternrefTable0(ret[0]);
     }
     /**
-     * The state slots a session holds, created zeroed at generation start.
+     * The state slots the wire declares in its JSON's `state_slots`.
      * @returns {WireState[]}
      */
     get state() {
