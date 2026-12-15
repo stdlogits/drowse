@@ -213,21 +213,6 @@ def reading_scales(
             attn_top=tables["attn"][i], attn=soft["attn"][i],
             expert_top=tables["expert"][i], expert=soft["expert"][i],
         )
-    from drowse._shadow import ENABLED
-
-    if ENABLED:
-        from drowse._shadow import close, record
-        from drowse._shadow.reads import reading_scales as old_scales
-
-        old = old_scales(
-            neuron_top, head_top, source=source, detail=detail,
-            attn_top=attn_top, expert_top=expert_top,
-        )
-        ok = set(old) == set(out) and all(
-            close(getattr(out[L], kind), old[L][kind], 1e-6)
-            for L in out for kind in ("neuron", "head", "attn", "expert")
-        )
-        record("reading_scales", ok, source=source, layers=len(out))
     return UnitScales(source=source, detail=detail, layers=out)
 
 

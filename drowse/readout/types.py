@@ -193,20 +193,7 @@ def parse_gate_ref(key: str) -> GateRef:
     (``NAME_REGEX`` forbids both), and ``:`` is treated as a channel
     separator only for the two exact channel words.
     """
-    ref = gate_ref_of(*_core.parse_gate_ref(key))
-    from drowse._shadow import ENABLED
-
-    if ENABLED:
-        from drowse._shadow import record
-        from drowse._shadow.reads import parse_gate_ref as old_parse
-
-        try:
-            old = old_parse(key)
-        except ValueError as exc:  # ``int()`` of a non-ASCII digit
-            record("parse_gate_ref", True, key=key, old_error=repr(exc))
-        else:
-            record("parse_gate_ref", old == ref, key=key, new=repr(ref), old=repr(old))
-    return ref
+    return gate_ref_of(*_core.parse_gate_ref(key))
 
 
 def validate_gate_channels(ref: GateRef, *, family: InstrumentFamily) -> None:
@@ -220,25 +207,6 @@ def validate_gate_channels(ref: GateRef, *, family: InstrumentFamily) -> None:
     not yet available) stays quietly inactive.  This guard rejects only
     configuration that can never fire.
     """
-    from drowse._shadow import ENABLED
-
-    if ENABLED:
-        from drowse._shadow import record
-        from drowse._shadow.reads import validate_gate_channels as old_validate
-
-        allowed = (Axis, Fraction, Membership, Distance, Assignment) if family == "geometry" else (Axis,)
-        old_err: str | None = None
-        try:
-            old_validate(ref, allowed, family=family)
-        except Exception as exc:
-            old_err = str(exc)
-        try:
-            _core.validate_gate_channel(ref.scalar_key(), family)
-        except Exception as exc:
-            record("validate_gate", str(exc) == old_err, key=ref.scalar_key(), new=str(exc), old=old_err)
-            raise
-        record("validate_gate", old_err is None, key=ref.scalar_key(), old=old_err)
-        return
     _core.validate_gate_channel(ref.scalar_key(), family)
 
 

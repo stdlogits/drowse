@@ -390,19 +390,6 @@ class Monitor:
                 out[name] = self._curved_reading(
                     probe, H, sih, stack, present, 0, coords_only=coords_only,
                 )
-        if not coords_only:
-            from drowse._shadow import ENABLED
-
-            if ENABLED:
-                from drowse._shadow.attach import compare_reading
-                from drowse.readout.monitor_flat import _last_row
-
-                rows = {L: _last_row(h) for L, h in hidden_per_layer.items()}
-                n_layers = int(round(self._depth_denom)) + 1 if self._depth_denom > 0 else None
-                for name, probe in self._probes.items():
-                    compare_reading(
-                        probe, rows, out[name], n_layers=n_layers, warm=self._curved_warm,
-                    )
         return {name: out[name] for name in self._probes}
 
     def _flat_readings(

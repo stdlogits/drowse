@@ -365,17 +365,7 @@ def _attach_on_host(
     )
     if not probe.is_affine and probe.whitened:
         probe.curved = _CurvedStack.build(probe)
-    if _shadow_enabled():
-        from drowse._shadow.attach import compare_attach
-
-        compare_attach(probe, manifold, whitener, top_n=int(top_n))
     return probe
-
-
-def _shadow_enabled() -> bool:
-    from drowse._shadow import ENABLED
-
-    return ENABLED
 
 
 @dataclass(eq=False)

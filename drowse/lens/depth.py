@@ -49,9 +49,7 @@ def s_weights(
     """``w_S`` at each of ``layers``, normalized to sum 1 over them (all
     zeros when none has S weight): the ``slens/`` probe's layer weights."""
     band = LensBand() if band is None else band
-    out = _core.lens_s_weights([int(layer) for layer in layers], int(n_layers), band.lo, band.hi)
-    _shadow_check("s_weights", out, layers, n_layers, band)
-    return out
+    return _core.lens_s_weights([int(layer) for layer in layers], int(n_layers), band.lo, band.hi)
 
 
 def kind_weights(
@@ -59,24 +57,7 @@ def kind_weights(
 ) -> list[tuple[float, float]]:
     """``(w_S, w_R)`` for every layer ``0..n_layers−1``, each pair summing to 1."""
     band = LensBand() if band is None else band
-    out = [tuple(pair) for pair in _core.lens_kind_weights(int(n_layers), band.lo, band.hi)]
-    _shadow_check("kind_weights", out, n_layers, band)
-    return out  # pyright: ignore[reportReturnType]
-
-
-def _shadow_check(name: str, new: object, *args: object) -> None:
-    from drowse._shadow import ENABLED
-
-    if not ENABLED:
-        return
-    from drowse._shadow import record
-    from drowse._shadow import reads as old_reads
-
-    band = args[-1]
-    assert isinstance(band, LensBand)
-    old_band = old_reads.LensBand(band.lo, band.hi)
-    old = getattr(old_reads, name)(*args[:-1], old_band)
-    record(f"lens.{name}", list(old) == list(new), new=new, old=old)  # pyright: ignore[reportArgumentType]
+    return [(s, r) for s, r in _core.lens_kind_weights(int(n_layers), band.lo, band.hi)]
 
 
 __all__ = [
