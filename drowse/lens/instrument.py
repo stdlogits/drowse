@@ -30,10 +30,11 @@ from typing import Any, Literal, NamedTuple, Protocol, cast, overload
 
 import torch
 
+from drowse import _core
+from drowse.geometry.coreconv import np32, whitener_core
 from drowse.readout.measurements import LensAggregateRow
 from drowse.readout.replay import TokenReplay
 from drowse.readout.types import (
-    Axis,
     DepthSummary,
     GateRef,
     InstrumentBinding,
@@ -344,7 +345,6 @@ class LensInstrument:
     family: InstrumentFamily = "lens"
 
     #: Gate channels a lens probe can produce: the one strength axis.
-    _GATE_CHANNELS: tuple[type, ...] = (Axis,)
 
     def __init__(
         self,
@@ -1356,21 +1356,17 @@ class LensInstrument:
         a dot product), while a profile is a write.  The write that moves a
         read ``u`` furthest per unit of Mahalanobis displacement is ``Σu``;
         folded, it reads with ``Σ⁻¹Σu = u`` again, so a push raises the token's
-        reading and ``!`` zeroes exactly that reading (LEACE).  Needs the
-        session whitener over every layer, like any steering composition.
+        reading and ``!`` zeroes exactly that reading (LEACE).  drowse-core
+        raises them (``_core.raise_reads``), and needs the session whitener
+        over every layer, like any steering composition.
         """
-        from drowse.errors import WhitenerError
-
-        whitener = self._whitener()
-        layers = sorted(reads)
-        if whitener is None or not whitener.covers_all(layers):
-            raise WhitenerError(
-                f"{name} needs a Mahalanobis whitener covering its layers "
-                f"{layers}: a lens atom is a read, and steering writes along "
-                "its whitener-raised vector"
-            )
+        raised = _core.raise_reads(
+            name,
+            whitener_core(self._whitener()),
+            {int(layer): np32(u) for layer, u in reads.items()},
+        )
         return {
-            layer: whitener.apply(layer, u).to(device=u.device, dtype=u.dtype)
+            layer: torch.from_numpy(raised[layer]).to(device=u.device, dtype=u.dtype)
             for layer, u in reads.items()
         }
 
@@ -1876,7 +1872,7 @@ class LensInstrument:
             return out
 
     def validate_gate(self, ref: GateRef) -> None:
-        validate_gate_channels(ref, self._GATE_CHANNELS, family=self.family)
+        validate_gate_channels(ref, family=self.family)
 
     # ---------------------------------------------------------------- planning
 

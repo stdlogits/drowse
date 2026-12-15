@@ -1456,12 +1456,22 @@ def test_coords_only_mixed_flat_and_curved_roster():
 # ==================================================== depth statistics ===
 # depth_com / depth_spread: per-axis depth center of mass of the per-layer
 # coordinate trace, mass = share_weight_L · |coord_L[axis]|, depths
-# normalized layer/(n_layers−1).
+# normalized layer/(n_layers−1).  drowse-core computes it (the curved read
+# calls it; the flat engine computes the same moments on device).
+
+
+def _depth_stats(
+    coords: dict[int, tuple[float, ...]], weights: dict[int, float], denom: float,
+) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    from drowse import _core
+
+    com, spread = _core.depth_stats(
+        [(layer, weights[layer], list(c)) for layer, c in coords.items()], denom,
+    )
+    return tuple(com), tuple(spread)
 
 
 def test_depth_stats_math():
-    from drowse.readout.monitor import _depth_stats
-
     coords = {0: (1.0,), 8: (3.0,)}
     weights = {0: 0.5, 8: 0.5}
     com, spread = _depth_stats(coords, weights, 8.0)
@@ -1475,8 +1485,6 @@ def test_depth_stats_math():
 
 
 def test_depth_stats_empty_and_zero_mass():
-    from drowse.readout.monitor import _depth_stats
-
     assert _depth_stats({}, {}, 8.0) == ((), ())
     # denominator unset (monitor constructed without n_layers)
     assert _depth_stats({0: (1.0,)}, {0: 1.0}, 0.0) == ((), ())
@@ -1487,8 +1495,6 @@ def test_depth_stats_empty_and_zero_mass():
 
 
 def test_depth_stats_per_axis_independent():
-    from drowse.readout.monitor import _depth_stats
-
     # axis 0 reads only at L0, axis 1 only at L4 → coms split to the ends
     coords = {0: (2.0, 0.0), 4: (0.0, 2.0)}
     weights = {0: 1.0, 4: 1.0}
@@ -1568,9 +1574,11 @@ def test_remove_probe_keeps_the_single_factor_copy(monkeypatch: pytest.MonkeyPat
     mon = Monitor(whitener=synthetic_whitener(m_a.layers, 16))
     mon.add_probe("a", m_a)
     mon.add_probe("b", m_b)
-    assert sorted(uploads) == sorted(m_a.layers)
+    # Attach is host algebra (drowse-core); the first read uploads the factors.
+    assert uploads == []
     hidden = _flat_node_hidden(m_b, 0)
     before = mon.score_single_token(hidden)["b"]
+    assert sorted(uploads) == sorted(m_a.layers)
 
     mon.remove_probe("a")
     mon.add_probe("c", m_c)

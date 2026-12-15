@@ -37,7 +37,6 @@ import torch
 from drowse.base.lru import BoundedLRU
 from drowse.readout.replay import TokenReplay
 from drowse.readout.types import (
-    Axis,
     DepthSummary,
     GateRef,
     InstrumentBinding,
@@ -138,7 +137,6 @@ class SaeInstrument:
     family: InstrumentFamily = "sae"
 
     #: Gate channels an SAE probe can produce: the one activation axis.
-    _GATE_CHANNELS: tuple[type, ...] = (Axis,)
 
     def __init__(
         self,
@@ -472,7 +470,7 @@ class SaeInstrument:
             return list(self.probes)
 
     def validate_gate(self, ref: GateRef) -> None:
-        validate_gate_channels(ref, self._GATE_CHANNELS, family=self.family)
+        validate_gate_channels(ref, family=self.family)
 
     # ---------------------------------------------------------------- planning
 

@@ -39,7 +39,6 @@ from drowse.naming import AttnNeuronRef, ExpertRef, NeuronRef, UnitRef, parse_un
 from drowse.readout.replay import TokenReplay
 from drowse.readout.types import (
     AGG_TAIL_DEPTH,
-    Axis,
     DepthSummary,
     GateRef,
     InstrumentBinding,
@@ -202,7 +201,6 @@ class UnitsInstrument:
     family: InstrumentFamily = "units"
 
     #: Gate channels a unit probe produces: the one strength axis.
-    _GATE_CHANNELS: tuple[type, ...] = (Axis,)
 
     def __init__(
         self,
@@ -305,7 +303,7 @@ class UnitsInstrument:
         )).encode("utf-8")).hexdigest()
 
     def validate_gate(self, ref: GateRef) -> None:
-        validate_gate_channels(ref, self._GATE_CHANNELS, family=self.family)
+        validate_gate_channels(ref, family=self.family)
 
     def gate_unit(self, ref: GateRef) -> bool:
         """Whether a gate reads this family: it names an attached probe, or a

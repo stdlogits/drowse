@@ -778,18 +778,21 @@ class SteeringComposer:
         )
 
     def gate_refs(self) -> "list[tuple[str, GateRef]]":
-        """Every active probe-gate reference as ``(scalar key, GateRef)``,
-        parsed once (:func:`parse_gate_ref` is the one key-shape parser).
-        The read plane resolves them against the attached rosters."""
-        from drowse.readout.types import parse_gate_ref
+        """Every probe gate the installed program reads, as ``(scalar key,
+        GateRef)`` in first-use order: the program's typed gate sources
+        (``Program.gate_sources``, one per distinct key), converted.  The read
+        plane resolves them against the attached rosters."""
+        from drowse.readout.types import gate_ref_of
 
-        refs = []
-        for entry in self.flatten_stack().values():
-            gate = entry_trigger(entry).gate
-            if gate is None:
-                continue
-            refs.append((gate.probe, parse_gate_ref(gate.probe)))
-        return refs
+        plan = self._manager.plan
+        if plan is None:
+            return []
+        program = plan.program
+        reads = program.reads()
+        return [
+            (key, gate_ref_of(reads[read][0], kind, arg))
+            for key, read, (kind, arg) in program.gate_sources()
+        ]
 
     def steering_active_in_prefill(self) -> bool:
         """Return True iff any active steering term fires during prompt prefill.

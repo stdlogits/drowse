@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import torch
 
+from drowse import _core
 from drowse.readout.types import Axis, Distance, Fraction, Membership, parse_gate_ref
 from drowse.geometry.domains import (
     BoxDomain,
@@ -139,52 +140,6 @@ def _fold_layers(t: torch.Tensor) -> torch.Tensor:
     return acc
 
 
-def _depth_stats(
-    coords_per_layer: dict[int, tuple[float, ...]],
-    weights: dict[int, float],
-    denom: float,
-) -> tuple[tuple[float, ...], tuple[float, ...]]:
-    """Per-axis depth center of mass (+ std) of a per-layer coordinate trace.
-
-    Mass per (layer, axis) is ``weight_L · |coord_L[axis]|`` — where in depth
-    the probe's signal actually reads, weighted the same way the cross-layer
-    aggregate coordinate is (the Mahalanobis share).  Depths are
-    ``layer / denom`` (``denom = n_layers − 1``), so 0 = first block, 1 =
-    last.  Empty tuples when the trace is empty or ``denom`` unset; a
-    zero-mass axis (activation at neutral) reports ``(0.0, 0.0)``.  The flat
-    roster computes the same statistic on device
-    (:meth:`_FlatEngine.depth_moments`); this host form serves curved probes.
-    """
-    if not coords_per_layer or denom <= 0.0:
-        return (), ()
-    n_dim = max(len(c) for c in coords_per_layer.values())
-    coms: list[float] = []
-    spreads: list[float] = []
-    for axis in range(n_dim):
-        total = 0.0
-        first_moment = 0.0
-        for layer, coords in coords_per_layer.items():
-            if axis >= len(coords):
-                continue
-            m = weights.get(layer, 0.0) * abs(coords[axis])
-            total += m
-            first_moment += m * (layer / denom)
-        if total <= 1e-12:
-            coms.append(0.0)
-            spreads.append(0.0)
-            continue
-        com = first_moment / total
-        var = 0.0
-        for layer, coords in coords_per_layer.items():
-            if axis >= len(coords):
-                continue
-            m = weights.get(layer, 0.0) * abs(coords[axis])
-            var += m * ((layer / denom) - com) ** 2
-        coms.append(com)
-        spreads.append(max(var / total, 0.0) ** 0.5)
-    return tuple(coms), tuple(spreads)
-
-
 class Monitor:
     """Reads probes as whitened subspace coordinates — flat and curved alike.
 
@@ -305,8 +260,7 @@ class Monitor:
         try:
             self._probes = {
                 name: _attach_manifold_probe(
-                    name, probe.manifold, top_n=probe.top_n,
-                    whitener=whitener, stack_for=self._stack_for,
+                    name, probe.manifold, top_n=probe.top_n, whitener=whitener,
                 )
                 for name, probe in self._probes.items()
             }
@@ -436,6 +390,19 @@ class Monitor:
                 out[name] = self._curved_reading(
                     probe, H, sih, stack, present, 0, coords_only=coords_only,
                 )
+        if not coords_only:
+            from drowse._shadow import ENABLED
+
+            if ENABLED:
+                from drowse._shadow.attach import compare_reading
+                from drowse.readout.monitor_flat import _last_row
+
+                rows = {L: _last_row(h) for L, h in hidden_per_layer.items()}
+                n_layers = int(round(self._depth_denom)) + 1 if self._depth_denom > 0 else None
+                for name, probe in self._probes.items():
+                    compare_reading(
+                        probe, rows, out[name], n_layers=n_layers, warm=self._curved_warm,
+                    )
         return {name: out[name] for name in self._probes}
 
     def _flat_readings(
@@ -801,8 +768,12 @@ class Monitor:
             layer: tuple(coord_layer[i * n_dim:(i + 1) * n_dim])
             for i, layer in enumerate(shared)
         }
-        depth_com, depth_spread = _depth_stats(
-            coords_per_layer, terms.w_shared, self._depth_denom,
+        depth_com, depth_spread = (
+            _core.depth_stats(
+                [(layer, terms.w_shared[layer], list(c)) for layer, c in coords_per_layer.items()],
+                self._depth_denom,
+            )
+            if self._depth_denom > 0.0 else ((), ())
         )
         reading = ProbeReading(
             fraction=frac_mean,
@@ -814,8 +785,8 @@ class Monitor:
             residual_per_layer=dict(zip(shared, resid_layer, strict=True)),
             assignment=assignment,
             membership=membership,
-            depth_com=depth_com,
-            depth_spread=depth_spread,
+            depth_com=tuple(depth_com),
+            depth_spread=tuple(depth_spread),
         )
         if subspace:
             assert terms.cq_layers is not None
@@ -1285,14 +1256,14 @@ class Monitor:
     def add_probe(self, name: str, manifold: "Manifold", *, top_n: int = DEFAULT_NEAREST_TOP_N):
         """Register a :class:`Manifold` probe — flat (any rank) or curved.
 
-        Pre-caches the per-layer node values, share weights and whitened
-        factors (:func:`_attach_manifold_probe`); the wired whitener must
-        cover the fit's layers.  The Woodbury factors come from (and, for a
-        new layer, grow) the Monitor's shared :class:`_FactorStack`.
+        drowse-core computes the per-layer node values, share weights,
+        whitened factors and bandwidths (:func:`_attach_manifold_probe`); the
+        wired whitener must cover the fit's layers.  A read takes the Woodbury
+        factors from (and, for a new layer, grows) the Monitor's shared
+        :class:`_FactorStack`.
         """
         self._probes[name] = _attach_manifold_probe(
             name, manifold, top_n=top_n, whitener=self._whitener,
-            stack_for=self._stack_for,
         )
         self._invalidate()
 
@@ -1339,21 +1310,15 @@ class Monitor:
         return self._score_full(pooled)
 
     def probe_geometry(self, name: str) -> dict[str, Any]:
-        """Static geometry payload for one attached probe (inspector plot):
-        :func:`~drowse.readout.monitor_attach.probe_geometry_payload`, built on
-        the host at attach.  It reads no resident tensor, so it answers beside
-        a model op that holds the device.  ``KeyError`` for a name not
-        attached."""
+        """Static geometry payload for one attached probe (inspector plot),
+        in the whitened frame the reads use: per layer the nodes and the
+        neutral anchor, the node cloud's principal axes when ``rank >= 3``,
+        and a curved box surface of dimension 1 or 2 sampled into the same
+        frame when it lives in a higher rank
+        (:meth:`drowse._core.GeometryProbe.geometry`).  It reads only the
+        core's host arrays, so it answers beside a model op that holds the
+        device.  ``KeyError`` for a name not attached."""
         probe = self._probes.get(name)
         if probe is None:
             raise KeyError(name)
-        return _listed(probe.geometry)
-
-
-def _listed(value: Any) -> Any:
-    """``value`` with every tensor under its dicts as nested lists."""
-    if isinstance(value, torch.Tensor):
-        return value.tolist()
-    if isinstance(value, dict):
-        return {key: _listed(item) for key, item in value.items()}
-    return value
+        return probe.core.geometry()

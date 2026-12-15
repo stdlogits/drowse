@@ -94,14 +94,14 @@ def test_ref_round_trip_is_exact():
 
 def test_validate_passes_allowed_channel():
     validate_gate_channels(
-        GateRef("sae/123", Axis(0)), (Axis,), family="sae",
+        GateRef("sae/123", Axis(0)), family="sae",
     )
 
 
 def test_validate_rejects_unsupported_channel():
     with pytest.raises(UnsupportedProbeChannelError) as exc_info:
         validate_gate_channels(
-            GateRef("sae/123", Membership()), (Axis,), family="sae",
+            GateRef("sae/123", Membership()), family="sae",
         )
     err = exc_info.value
     # DrowseError family + stdlib MRO + 400 user_message, per errors.py
@@ -114,14 +114,27 @@ def test_validate_rejects_unsupported_channel():
     assert "sae" in text
 
 
+def test_geometry_probes_produce_every_channel_and_the_rest_one_axis():
+    """drowse-core decides which channels a family produces: a geometry
+    probe every one, the lens, SAE and unit families their strength axis."""
+    channels = [Axis(0), Axis(2), Fraction(), Membership(), Distance("x"), Assignment("x")]
+    for channel in channels:
+        validate_gate_channels(GateRef("p", channel), family="geometry")
+    for family in ("lens", "sae", "units"):
+        validate_gate_channels(GateRef("p", Axis(1)), family=family)
+        for channel in channels[2:]:
+            with pytest.raises(UnsupportedProbeChannelError, match=f"which a {family} probe"):
+                validate_gate_channels(GateRef("p", channel), family=family)
+
+
 def test_validate_rejects_label_channels_for_lens():
     with pytest.raises(UnsupportedProbeChannelError):
         validate_gate_channels(
-            GateRef("jlens/fake", Distance("x")), (Axis,), family="lens",
+            GateRef("jlens/fake", Distance("x")), family="lens",
         )
     with pytest.raises(UnsupportedProbeChannelError):
         validate_gate_channels(
-            GateRef("jlens/fake", Assignment("x")), (Axis,), family="lens",
+            GateRef("jlens/fake", Assignment("x")), family="lens",
         )
 
 

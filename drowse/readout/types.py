@@ -10,9 +10,11 @@ lens readout channel, and SAE feature reads — speak the types defined here.
   discipline) — ``GateRef`` exists for *composition preflight*: a family
   validates that a referenced channel is one it can actually produce, so
   ``@when:sae/123:membership`` is a 400 at compose time instead of a
-  silently-inactive gate.  ``parse_gate_ref`` is the ONE place the key-shape
-  discrimination lives (it inverts the key family ``Monitor.flat_scalars``
-  emits).
+  silently-inactive gate.  drowse-core owns the key-shape discrimination
+  and which channels each family produces (``drowse._core.parse_gate_ref``,
+  ``validate_gate_channel``); :func:`parse_gate_ref` converts its answer to
+  these dataclasses, the IR view (it inverts the key family
+  ``Monitor.flat_scalars`` emits).
 * **ScalarReading** is the honest reading shape for the single-channel
   families (lens strength, SAE feature activation).  The geometry family
   carries the full :class:`ProbeReading`.
@@ -36,11 +38,12 @@ lens readout channel, and SAE feature reads — speak the types defined here.
 
 from __future__ import annotations
 
+import functools
 import itertools
 from dataclasses import dataclass, field
-from typing import Any, ClassVar, Literal, Mapping, Union
+from typing import Any, ClassVar, Literal, Mapping, Union, cast
 
-from drowse.errors import UnsupportedProbeChannelError
+from drowse import _core
 
 
 #: The four read families.  THE enumeration — ``session.instruments`` is
@@ -161,51 +164,82 @@ class GateRef:
         return _CHANNEL_WORDS[type(self.channel)]
 
 
+def gate_ref_of(probe: str, kind: str, arg: object) -> GateRef:
+    """A :class:`GateRef` from drowse-core's ``(probe, kind, arg)`` form
+    (``kind`` one of ``axis``, ``fraction``, ``membership``, ``distance``,
+    ``assignment``; ``arg`` the axis index or the node label)."""
+    channel: GateChannel
+    if kind == "axis":
+        channel = Axis(int(cast(int, arg)))
+    elif kind == "fraction":
+        channel = Fraction()
+    elif kind == "membership":
+        channel = Membership()
+    elif kind == "distance":
+        channel = Distance(str(arg))
+    else:
+        channel = Assignment(str(arg))
+    return GateRef(probe, channel)
+
+
+@functools.lru_cache(maxsize=4096)
 def parse_gate_ref(key: str) -> GateRef:
     """Parse a verbatim gate scalar key into its structured form.
 
-    The inverse of the key family ``Monitor.flat_scalars`` emits.  Safe
-    on namespaced (``ns/name``) and variant-suffixed (``name:role-x``)
-    probe names: ``@`` and ``~`` cannot appear inside a probe name or a
-    node label (``NAME_REGEX`` forbids both), and ``:`` is treated as a
-    channel separator only for the two exact channel words.
+    The inverse of the key family ``Monitor.flat_scalars`` emits, parsed by
+    drowse-core (``drowse._core.parse_gate_ref``).  Safe on namespaced
+    (``ns/name``) and variant-suffixed (``name:role-x``) probe names: ``@``
+    and ``~`` cannot appear inside a probe name or a node label
+    (``NAME_REGEX`` forbids both), and ``:`` is treated as a channel
+    separator only for the two exact channel words.
     """
-    if key.endswith("]"):
-        head, bracket, idx = key[:-1].rpartition("[")
-        if bracket and head and idx.isdigit():
-            return GateRef(head, Axis(int(idx)))
-    if key.endswith(":fraction"):
-        return GateRef(key[: -len(":fraction")], Fraction())
-    if key.endswith(":membership"):
-        return GateRef(key[: -len(":membership")], Membership())
-    for sep, ctor in (("@", Distance), ("~", Assignment)):
-        if sep in key:
-            head, _, label = key.partition(sep)
-            if head and label:
-                return GateRef(head, ctor(label))
-    return GateRef(key, Axis(0))
+    ref = gate_ref_of(*_core.parse_gate_ref(key))
+    from drowse._shadow import ENABLED
+
+    if ENABLED:
+        from drowse._shadow import record
+        from drowse._shadow.reads import parse_gate_ref as old_parse
+
+        try:
+            old = old_parse(key)
+        except ValueError as exc:  # ``int()`` of a non-ASCII digit
+            record("parse_gate_ref", True, key=key, old_error=repr(exc))
+        else:
+            record("parse_gate_ref", old == ref, key=key, new=repr(ref), old=repr(old))
+    return ref
 
 
-def validate_gate_channels(
-    ref: GateRef,
-    allowed: tuple[type, ...],
-    *,
-    family: str,
-) -> None:
-    """Raise :class:`UnsupportedProbeChannelError` when ``ref.channel``
-    is not one of ``allowed`` for this family.
+def validate_gate_channels(ref: GateRef, *, family: InstrumentFamily) -> None:
+    """Raise :class:`~drowse.errors.UnsupportedProbeChannelError` when a
+    ``family`` probe can never produce ``ref.channel`` (drowse-core decides:
+    a geometry probe produces every channel, the lens, SAE and unit families
+    one strength axis).
 
     The runtime rule is unchanged for *supported* channels: a valid
     channel whose value is temporarily absent this step (prefill, capture
     not yet available) stays quietly inactive.  This guard rejects only
     configuration that can never fire.
     """
-    if not isinstance(ref.channel, allowed):
-        raise UnsupportedProbeChannelError(
-            f"probe gate '{ref.scalar_key()}' references the "
-            f"{ref.describe_channel()} channel, which a {family} probe "
-            f"does not produce"
-        )
+    from drowse._shadow import ENABLED
+
+    if ENABLED:
+        from drowse._shadow import record
+        from drowse._shadow.reads import validate_gate_channels as old_validate
+
+        allowed = (Axis, Fraction, Membership, Distance, Assignment) if family == "geometry" else (Axis,)
+        old_err: str | None = None
+        try:
+            old_validate(ref, allowed, family=family)
+        except Exception as exc:
+            old_err = str(exc)
+        try:
+            _core.validate_gate_channel(ref.scalar_key(), family)
+        except Exception as exc:
+            record("validate_gate", str(exc) == old_err, key=ref.scalar_key(), new=str(exc), old=old_err)
+            raise
+        record("validate_gate", old_err is None, key=ref.scalar_key(), old=old_err)
+        return
+    _core.validate_gate_channel(ref.scalar_key(), family)
 
 
 # --------------------------------------------------------------------------

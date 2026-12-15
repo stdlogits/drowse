@@ -67,8 +67,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+import numpy as np
 import torch
 
+from drowse import _core
 from drowse.model.anatomy import Anatomy, DenseMLP, LayerAnatomy, Norm, SparseMLP, experts_call
 from drowse.model.units import head_write_matrix
 
@@ -103,26 +105,26 @@ ScaleSource = Literal["catalog", "neutral"]
 #: within 3% of its own scale (11% at half the median) and holds the far tail
 #: (``L31n2394+`` at 0.024 of the median) to about four times the floor's
 #: reading instead of forty.
-SCALE_FLOOR_SHARE = 0.25
+SCALE_FLOOR_SHARE: float = _core.SCALE_FLOOR_SHARE
 
 
 def typical_scale(scale: torch.Tensor) -> torch.Tensor:
     """A layer's typical unit scale: the median of ``scale``'s positive
-    entries (0-dim fp32; 0 when none is positive)."""
-    flat = scale.reshape(-1).float()
-    positive = flat[flat > 0]
-    if positive.numel() == 0:
-        return torch.zeros((), dtype=torch.float32)
-    return positive.median()
+    entries (0-dim fp32; 0 when none is positive).  drowse-core computes it
+    (``drowse._core.typical_scale``)."""
+    return torch.tensor(_core.typical_scale(_np32(scale)), dtype=torch.float32)
 
 
 def soft_scale(scale: torch.Tensor, base: torch.Tensor) -> torch.Tensor:
     """``sqrt(s² + (c · m)²)``: a unit's own scale ``s`` blended with the floor
     ``c · m`` (``m`` the floor's base, :func:`reading_scales`; ``c`` =
     :data:`SCALE_FLOOR_SHARE`), the scale every ``activation_over_scale``
-    divides by."""
-    floor = SCALE_FLOOR_SHARE * base.float()
-    return torch.sqrt(scale.float().pow(2) + floor.pow(2))
+    divides by.  drowse-core computes it (``drowse._core.soft_scale``)."""
+    return torch.from_numpy(_core.soft_scale(_np32(scale), float(base)))
+
+
+def _np32(t: torch.Tensor) -> "np.ndarray":
+    return np.ascontiguousarray(t.detach().to(device="cpu", dtype=torch.float32).numpy())
 
 
 @dataclass(frozen=True, eq=False)
@@ -191,29 +193,41 @@ def reading_scales(
     """
     layers = sorted(int(layer) for layer in neuron_top)
     tables = {
-        "neuron": {L: neuron_top[L].float() for L in layers},
-        "head": {L: head_top[L].float() for L in layers},
-        "attn": {L: (attn_top or {}).get(L, torch.zeros(2, 0)).float() for L in layers},
-        "expert": {L: (expert_top or {}).get(L, torch.zeros(0)).float() for L in layers},
+        "neuron": [neuron_top[L].float() for L in layers],
+        "head": [head_top[L].float() for L in layers],
+        "attn": [(attn_top or {}).get(L, torch.zeros(2, 0)).float() for L in layers],
+        "expert": [(expert_top or {}).get(L, torch.zeros(0)).float() for L in layers],
     }
-    zero = torch.zeros((), dtype=torch.float32)
-    model_base = {kind: zero for kind in tables}
-    if source == "neutral":
-        for kind, per_layer in tables.items():
-            flat = [t.reshape(-1) for t in per_layer.values()]
-            model_base[kind] = typical_scale(torch.cat(flat)) if flat else zero
+    soft = {
+        kind: [
+            torch.from_numpy(t)
+            for t in _core.unit_reading_scales([_np32(t) for t in per_layer], source == "neutral")
+        ]
+        for kind, per_layer in tables.items()
+    }
     out: dict[int, LayerScales] = {}
-    for L in layers:
-        soft = {
-            kind: soft_scale(per_layer[L], torch.maximum(typical_scale(per_layer[L]), model_base[kind]))
-            for kind, per_layer in tables.items()
-        }
+    for i, L in enumerate(layers):
         out[L] = LayerScales(
-            neuron_top=tables["neuron"][L], head_top=tables["head"][L],
-            neuron=soft["neuron"], head=soft["head"],
-            attn_top=tables["attn"][L], attn=soft["attn"],
-            expert_top=tables["expert"][L], expert=soft["expert"],
+            neuron_top=tables["neuron"][i], head_top=tables["head"][i],
+            neuron=soft["neuron"][i], head=soft["head"][i],
+            attn_top=tables["attn"][i], attn=soft["attn"][i],
+            expert_top=tables["expert"][i], expert=soft["expert"][i],
         )
+    from drowse._shadow import ENABLED
+
+    if ENABLED:
+        from drowse._shadow import close, record
+        from drowse._shadow.reads import reading_scales as old_scales
+
+        old = old_scales(
+            neuron_top, head_top, source=source, detail=detail,
+            attn_top=attn_top, expert_top=expert_top,
+        )
+        ok = set(old) == set(out) and all(
+            close(getattr(out[L], kind), old[L][kind], 1e-6)
+            for L in out for kind in ("neuron", "head", "attn", "expert")
+        )
+        record("reading_scales", ok, source=source, layers=len(out))
     return UnitScales(source=source, detail=detail, layers=out)
 
 

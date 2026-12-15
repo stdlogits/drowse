@@ -1,26 +1,28 @@
-"""Attach-time probe algebra for :class:`~drowse.readout.monitor.Monitor`.
+"""The device side of a geometry probe's attach for :class:`~drowse.readout.monitor.Monitor`.
 
-Everything here runs once per ``add_probe`` (or once per roster change), off
-the per-token hot path: the :class:`AttachedManifoldProbe` / :class:`_LayerWhiten`
-caches, the Mahalanobis factor build, the soft-assignment bandwidths, and the
-:class:`_FactorStack` — the Monitor's single device copy of the whitener's
-Woodbury factors — and a curved probe's :class:`_CurvedStack`.  The one
-per-token primitive kept here is :func:`_curved_geometry` (the curved probe's
-per-layer projections, every layer at once).  This module must not import
-:mod:`drowse.readout.monitor`.
+drowse-core owns the attach algebra (:class:`drowse._core.GeometryProbe`):
+the whitened factors, the share weights, the soft-assignment bandwidths and
+their log-volume bias, the ``@label`` scale and the inspector payload, all
+computed once on the host in f64.  This module wraps them for the torch read
+engines: :class:`AttachedManifoldProbe` / :class:`_LayerWhiten` hold the
+core's arrays as tensors, packed onto the probe's device; :class:`_FactorStack`
+is the Monitor's single device copy of the whitener's Woodbury factors; a
+curved probe's :class:`_CurvedStack` stacks its layers for the batched read.
+The one per-token primitive kept here is :func:`_curved_geometry` (the curved
+probe's per-layer projections, every layer at once).  This module must not
+import :mod:`drowse.readout.monitor`.
 """
 
 from __future__ import annotations
 
-import math
-
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any
 
 import torch
 
+from drowse import _core
 from drowse.errors import WhitenerError
-from drowse.geometry.domains import BoxDomain
+from drowse.geometry.coreconv import core_manifold, t32, whitener_core
 from drowse.geometry.invert import invert_stacked
 from drowse.geometry.packing import pack_to_device
 from drowse.geometry.subspace import StackedRbf
@@ -34,7 +36,7 @@ if TYPE_CHECKING:
 
 # Default top-N nearest-node count for manifold probes.  Per-probe
 # override available on ``Monitor.add_probe``.
-DEFAULT_NEAREST_TOP_N: int = 3
+DEFAULT_NEAREST_TOP_N: int = _core.DEFAULT_NEAREST_TOP_N
 
 # Synthetic label for the neutral anchor in the nearest-node readout.  Every
 # fit is neutral-anchored (the per-model neutral mean is the frame origin), so
@@ -45,14 +47,7 @@ DEFAULT_NEAREST_TOP_N: int = 3
 # reports ``("neutral", dist)`` and ``flat_scalars`` exposes the uniform
 # ``<probe>@neutral`` gate channel.  Suppressed when a manifold already carries a
 # real node with this label (the corpus node owns the name).
-NEUTRAL_LABEL: str = "neutral"
-
-# Floor for the per-layer share weight on a manifold layer with a
-# degenerate (near-zero) Mahalanobis share — keeps the share-weighted
-# cross-layer aggregation from collapsing to NaN on a manifold whose
-# every layer reports share ≈ 0.  Negligible against a real per-layer
-# share (~O(1) whitened units), so it doesn't de-peak the weighting.
-_MIN_SHARE_WEIGHT: float = 1e-6
+NEUTRAL_LABEL: str = _core.NEUTRAL_LABEL
 
 # Guard against division by zero in the subspace_fraction / cosine
 # denominator (a zero or near-zero activation norm).
@@ -195,427 +190,92 @@ class _FactorStack:
 
 
 # ---------------------------------------------------------------------------
-# Attach-time algebra — runs once per add_probe, off the hot path
+# The attached probe: drowse-core's factors as tensors
 # ---------------------------------------------------------------------------
 
 @dataclass
 class AttachedManifoldProbe:
     """One manifold registered on a :class:`~drowse.readout.monitor.Monitor`.
 
-    Pairs the loaded :class:`~drowse.geometry.manifold.Manifold` artifact with
-    the per-layer cache the monitor uses on the hot path:
-    ``node_values_reduced`` is the per-layer ``(K, R)`` tensor of node
-    activations in subspace coords — ``sub.node_coords`` for a flat fit (the
-    M-projected node coords directly, pruned-basis-consistent), else
-    ``(sub.eval_at(domain.embed(node_coords)) - sub.mean) @ sub.read.T`` for
-    a curved fit (RBF surface eval) — pre-computed once at attach so per-token
-    distance computations are one batched cdist in R-dim per layer.
-    ``share_weights`` is the per-layer Mahalanobis share (the steering budget)
-    used to weight cross-layer aggregation — the layer that carries the most
-    push is the most reliable to read from; floored at
-    :data:`_MIN_SHARE_WEIGHT` so a degenerate layer doesn't crash the
-    aggregator.
+    Pairs the loaded :class:`~drowse.geometry.manifold.Manifold` artifact
+    (the device form the curved read's surfaces come from) with ``core``,
+    drowse-core's :class:`~drowse._core.GeometryProbe`, and the core's
+    factors as tensors packed onto the probe's device for the hot path.
+    ``node_values_reduced`` is the per-layer ``(K, R)`` node activations in
+    subspace coords; ``share_weights`` the per-layer Mahalanobis share,
+    floored and normalized to sum 1, that weights every cross-layer
+    aggregation (the layer carrying the most push is the most reliable to
+    read from).
     """
 
     name: str
     manifold: "Manifold"
-    # Candidate order and exact lookup are attachment invariants, built once
-    # from corpus nodes plus the optional synthetic neutral anchor.
+    core: "_core.GeometryProbe"
+    # Candidate order and exact lookup: corpus nodes plus, when injected, the
+    # synthetic neutral anchor (duplicate corpus labels resolve to their last
+    # occurrence).
     candidate_labels: tuple[str, ...]
     label_to_candidate_idx: dict[str, int]
     top_n: int = DEFAULT_NEAREST_TOP_N
     is_affine: bool = True
-    # Whether the neutral anchor competes as a virtual candidate in this
-    # probe's ``nearest`` ranking (see :data:`NEUTRAL_LABEL`).  Set at attach to
-    # ``NEUTRAL_LABEL not in manifold.node_labels`` so a real node named
-    # ``neutral`` keeps sole ownership of the label.
+    # Whether the neutral anchor competes as a virtual candidate (see
+    # :data:`NEUTRAL_LABEL`): a real node named ``neutral`` owns the label.
     inject_neutral: bool = True
-    # Candidate order for exact ``@label`` / ``~label`` gate reads: corpus nodes
-    # followed by the synthetic neutral anchor when injected.  The mapping is
-    # built once at attach (duplicate corpus labels resolve to their last
-    # occurrence, matching the historic per-token dict comprehension).
-    # Per-layer cache, indexed by layer index — same set of layers as
-    # ``manifold.layers``.
     node_values_reduced: dict[int, torch.Tensor] = field(default_factory=dict)
-    # Per-layer Mahalanobis-share weight, normalized to sum to 1 across
-    # attached layers.
     share_weights: dict[int, float] = field(default_factory=dict)
-    # Host-side state taken at attach for the lock-free readers (the probe
-    # listing and the inspector plot): the authoring node coords ``(K, n)``
-    # and the geometry payload (:func:`probe_geometry_payload`, its arrays
-    # fp32 host tensors that the upload skips).  Reading the resident tensors
-    # there copies off the MPS device while another thread's model op holds
-    # its one command buffer, which aborts the process; taking the model lock
-    # instead would stall the inspector for a whole reply.
-    node_coords_host: list[list[float]] = field(default_factory=list)
-    geometry: dict[str, Any] = field(default_factory=dict)
-    # Per-candidate soft-assignment bandwidth ``τ`` ``(Kc,)`` in the **whitened**
-    # metric (the metric the nearest-node distances live in), share-weighted across
-    # layers, candidate order = nodes then the neutral anchor (when injected).
-    # A curved fit's within-node σ-field mapped into the whitened metric (×
-    # ``√(tr(M_R)/R)``, the isotropic-σ scale); a flat fit's local layout scale
-    # (each node's nearest-neighbor whitened distance).  Drives the
-    # ``softmax(−d²/2τ² − R·log(τ))`` soft assignment.  ``None`` until the
-    # post-attach bandwidth pass runs (an empty / degenerate manifold leaves it
-    # ``None`` ⇒ assignment empty, argmax ``nearest`` unaffected).
+    # Per-candidate soft-assignment bandwidth ``τ`` ``(Kc,)`` in the whitened
+    # metric, and the Gaussian log-volume bias ``−R·log τ`` the hot-path logit
+    # adds (``softmax(−d²/2τ² − R·log τ)``, the isotropic mixture posterior;
+    # without the bias a diffuse candidate swallows probability from far
+    # away).  drowse-core computes both at attach.
     assign_bandwidth: torch.Tensor | None = None
-    # Per-candidate Gaussian log-volume bias ``−R·log(τ_k)`` ``(Kc,)`` —
-    # precomputed at attach so the hot-path logit is
-    # ``−d²/(2τ²) + logvol_bias`` (one add, no per-token ``log``).  This is the
-    # missing Gaussian normalization that turns the bare ``softmax(−d²/2τ²)``
-    # into a proper isotropic R-D mixture posterior with a uniform node prior:
-    # the bias penalizes diffuse-``τ`` candidates by their log-volume so a wide
-    # node can't swallow probability from far away (the "broadest-node-wins"
-    # pathology the bare form has).  ``R`` is the manifold's per-layer subspace
-    # rank — the effective dimension of the space ``τ`` measures.
     assign_logvol_bias: torch.Tensor | None = None
-    # Robust per-probe scale for the ``nearest`` / ``@label`` distance: the
-    # **median node nearest-neighbor whitened spacing** (a single scalar, not the
-    # per-candidate ``τ`` above).  The reported nearest distance is divided by it
-    # so ``@label`` reads "how many typical label-spacings away" — portable across
-    # probes (raw whitened distance spans ~60× by fit), while staying a *uniform*
-    # rescale that preserves the raw nearest **ranking** (``nearest`` stays
-    # literally nearest, distinct from the density-aware ``assignment``).  A
-    # single-node fit / degenerate manifold leaves it ``1.0`` (raw distance).
+    # The median node bandwidth: ``nearest`` / ``@label`` distances read in
+    # typical label spacings (a uniform rescale, so the raw ranking stands).
     label_scale: float = 1.0
-    # Per-layer Mahalanobis bundle, populated at attach.  The wired whitener
-    # must cover every layer of this manifold (all-or-nothing per probe), else
-    # ``_build_whitened`` raises ``WhitenerError`` — there is no Euclidean
-    # readout.  Each entry is ``_LayerWhiten`` — the precomputed factors that
-    # turn the per-token fraction + nearest-node distance into their whitened
-    # forms (M-orthogonal subspace projection + Mahalanobis distance).  Empty
-    # only for an empty manifold (no layers to read).
+    # Per-layer Mahalanobis factors (see :class:`_LayerWhiten`).
     whitened: dict[int, "_LayerWhiten"] = field(default_factory=dict)
     # A curved probe's read state, every layer stacked (``None`` for a flat
-    # probe, which the Monitor's ``_FlatEngine`` reads instead).  Built on the
-    # host with ``whitened`` and uploaded packed with the rest of the probe.
+    # probe, which the Monitor's ``_FlatEngine`` reads instead).
     curved: "_CurvedStack | None" = None
+
+    @property
+    def node_coords_host(self) -> list[list[float]]:
+        """The authoring node coords from the core's host copy: the probe
+        listing reads them beside a model op without touching the device."""
+        return self.core.node_coords
 
 
 @dataclass
 class _LayerWhiten:
-    """Precomputed per-layer Mahalanobis factors for a manifold probe.
+    """One probed layer's Mahalanobis factors, from drowse-core's attach.
 
-    Built at attach from the wired :class:`~drowse.geometry.whitener.LayerWhitener`
-    + the layer's subspace.  ``m_r_inv`` and ``chol`` are the ``(R, R)``
-    inverse and lower-Cholesky factor of the subspace-restricted inverse
-    covariance ``M_R = B Σ⁻¹ Bᵀ``
-    (:meth:`~drowse.geometry.whitener.LayerWhitener.subspace_gram`);
-    ``node_white`` is the ``(K, R)`` node coords transformed into the whitened
-    metric (``v_reduced @ chol``) so a plain cdist against the transformed
-    query yields the true Mahalanobis distance restricted to the subspace.
-    The Woodbury factors themselves live once on the Monitor's
-    :class:`_FactorStack`, not per probe.  All tensors live on the manifold's
-    fit device.
+    ``m_r_inv`` and ``chol`` are the ``(R, R)`` inverse and lower-Cholesky
+    factor of the subspace-restricted inverse covariance ``M_R = B Σ⁻¹ Bᵀ``;
+    ``node_white`` the ``(K, R)`` nodes in the whitened frame (``v_reduced @
+    chol``), so a plain distance against the whitened query is the
+    Mahalanobis distance restricted to the subspace.  ``neutral_white`` is the
+    neutral anchor in the same frame (zero for a flat fit, whose frame origin
+    is neutral; the baked origin's surface point for a curved one), and
+    ``node_white_aug`` the candidates a read measures: ``node_white`` with
+    the anchor appended when the probe injects it.  ``s_mean`` is ``Σ⁻¹
+    mean``, so a read centers the shared ``Σ⁻¹h`` with one subtract.  A flat
+    layer carries its affine reduced→domain map ``dom = c @ coord_Sᵀ +
+    coord_b``; a curved one recovers coords through the foot solve.  The
+    Woodbury factors themselves live once on the Monitor's
+    :class:`_FactorStack`.
     """
 
-    m_r_inv: torch.Tensor      # (R, R) = (B Σ⁻¹ Bᵀ)⁻¹
-    chol: torch.Tensor         # (R, R) lower-tri, M_R = chol @ cholᵀ
-    node_white: torch.Tensor   # (K, R) = node_values_reduced @ chol
-    # Neutral anchor in the same whitened metric as ``node_white`` (R,).  For a
-    # neutral-anchored affine fit the frame origin *is* neutral, so this is the
-    # zero vector; a curved fit centers on the PCA-frame mean, so it is the baked
-    # per-layer ``origin`` (the authoring-coord foot of the neutral mean) mapped
-    # through ``eval_at`` → basis → ``chol``.  The neutral candidate's distance
-    # is then ``‖cdist_query − neutral_white‖``, identical machinery to a node.
+    m_r_inv: torch.Tensor      # (R, R)
+    chol: torch.Tensor         # (R, R)
+    node_white: torch.Tensor   # (K, R)
     neutral_white: torch.Tensor  # (R,)
-    # ``node_white`` with the neutral anchor appended as the ``K``-th candidate
-    # row **iff** the probe injects neutral — i.e. exactly the
-    # ``(Kc, R)`` cdist target the per-probe read needs.  Precomputed at attach
-    # so the per-token curved/gate path does one ``vector_norm`` against a
-    # standing tensor instead of re-``cat``-ing ``neutral_white`` onto
-    # ``node_white`` every token.  Equals ``node_white`` when neutral is not
-    # injected.
     node_white_aug: torch.Tensor  # (Kc, R)
-    mean: torch.Tensor         # (D,) fit mean on the scoring device
-    basis: torch.Tensor        # (R, D) basis on the scoring device
-    # Precomputed ``Σ⁻¹ mean`` (D,): the Woodbury apply is linear, so the
-    # per-token centered apply ``Σ⁻¹(h − mean)`` is the shared ``Σ⁻¹h`` minus
-    # this — one subtract instead of a per-probe apply.
-    s_mean: torch.Tensor       # (D,) = Σ⁻¹ mean
-    # Affine reduced→domain coordinate map (flat probes only; ``None`` for a
-    # curved fit, which recovers coords through ``invert_parameterization``).
-    # ``dom = c @ coord_S.T + coord_b`` sends the whitened M-orthogonal
-    # reduced coords ``c = M_R⁻¹ B Σ⁻¹ x`` to the fit's domain frame, fit by
-    # least squares so each node's reduced coord maps to its
-    # ``node_coords`` (the rank-1 case reproduces the old slope/intercept).
+    mean: torch.Tensor         # (D,)
+    basis: torch.Tensor        # (R, D)
+    s_mean: torch.Tensor       # (D,)
     coord_S: torch.Tensor | None = None   # (n_dim, R)
     coord_b: torch.Tensor | None = None   # (n_dim,)
-
-
-def _affine_coord_map(
-    sub: Any, manifold: "Manifold", m_r_inv: torch.Tensor,
-    stack: _FactorStack, layer_idx: int,
-) -> "tuple[torch.Tensor, torch.Tensor]":
-    """Least-squares affine map: whitened M-proj reduced coords → domain.
-
-    Returns ``(coord_S (n_dim, R), coord_b (n_dim,))`` such that
-    ``dom = c @ coord_Sᵀ + coord_b`` sends each node's whitened M-orthogonal
-    reduced coords ``c_k = M_R⁻¹ B Σ⁻¹ (v_k − mean)`` to its domain
-    ``node_coords`` — the rank-R generalization of the old rank-1 2-node
-    slope/intercept (which it reproduces exactly at R=1, K=2).  The small
-    solve runs on CPU (MPS has ``linalg.lstsq`` gaps); the per-node
-    ``Σ⁻¹`` apply rides the device Woodbury.
-    """
-    dev = stack.device
-    sub_f = sub.to(device=dev, dtype=torch.float32)
-    basis = sub_f.basis                                   # (R, D)
-    R = int(basis.shape[0])
-    node_coords = manifold.node_coords.to(device=dev, dtype=torch.float32)
-    K_nodes = int(node_coords.shape[0])
-    n_dim = int(manifold.domain.intrinsic_dim)
-    assert sub_f.node_coords is not None
-    v_centered = sub_f.node_coords.to(device=dev, dtype=torch.float32) @ basis
-    si_vc = stack.apply(layer_idx, v_centered)          # (K, D) = Σ⁻¹ v_centered
-    g_nodes = si_vc @ basis.T                             # (K, R) = B Σ⁻¹ v_centered
-    c_nodes = (g_nodes @ m_r_inv.T).cpu()                # (K, R) whitened M-proj coords
-    dc = node_coords.reshape(K_nodes, -1)[:, :n_dim].cpu()  # (K, n_dim) domain target
-    if K_nodes == 1:
-        # Monopolar ray (R == 1): anchor through the origin (neutral → 0),
-        # the single node → its domain coord; minimal-norm S, b = 0.
-        c0 = c_nodes[0]
-        denom = (c0 @ c0).clamp(min=_FRACTION_EPSILON)
-        coord_S = torch.outer(dc[0], c0) / denom         # (n_dim, R)
-        coord_b = torch.zeros(n_dim, dtype=torch.float32)
-    else:
-        ones = torch.ones((K_nodes, 1), dtype=torch.float32)
-        c1 = torch.cat([c_nodes, ones], dim=1)           # (K, R+1)
-        sol = torch.linalg.lstsq(c1, dc).solution        # (R+1, n_dim)
-        coord_S = sol[:R].T.contiguous()                 # (n_dim, R)
-        coord_b = sol[R].contiguous()                    # (n_dim,)
-    return (
-        coord_S.to(device=dev, dtype=torch.float32),
-        coord_b.to(device=dev, dtype=torch.float32),
-    )
-
-
-def _require_covering_whitener(whitener: Any, layers: "list[int]") -> None:
-    """Raise unless ``whitener`` covers every layer (reads are Mahalanobis-only)."""
-    if whitener is None or not whitener.covers_all(layers):
-        raise WhitenerError(
-            "subspace probe reads require a Mahalanobis whitener covering "
-            f"every fit layer {sorted(layers)}; regenerate the neutral "
-            "activation cache for this model (the Euclidean path is gone)"
-        )
-
-
-#: ``stack_for(device, layers)`` — the Monitor's factor stack on ``device``,
-#: grown to cover ``layers``.
-StackFor = Callable[[torch.device, "list[int]"], _FactorStack]
-
-
-def _build_whitened_factors(
-    whitener: Any, probe: "AttachedManifoldProbe", stack_for: StackFor,
-) -> dict[int, "_LayerWhiten"]:
-    """Per-layer :class:`_LayerWhiten` map for a probe (Mahalanobis-only).
-
-    The whitener must cover every fit layer; the Woodbury factors come from
-    the Monitor's shared :class:`_FactorStack`.  Off the hot path.
-    """
-    manifold = probe.manifold
-    if not manifold.layers:
-        return {}
-    layers = list(manifold.layers.keys())
-    _require_covering_whitener(whitener, layers)
-    device = next(iter(probe.node_values_reduced.values())).device
-    stack = stack_for(device, layers)
-    out: dict[int, _LayerWhiten] = {}
-    for layer_idx, sub in manifold.layers.items():
-        v_reduced = probe.node_values_reduced.get(layer_idx)
-        if v_reduced is None:
-            raise WhitenerError(
-                f"subspace probe cache missing reduced node coords for "
-                f"layer {layer_idx}; rebuild the probe before scoring"
-            )
-        dev = v_reduced.device
-        basis = sub.basis.to(device=torch.device("cpu"), dtype=torch.float32)
-        # M_R = B Σ⁻¹ Bᵀ (R, R): ≈ I for a fitted (Mahalanobis-orthonormal)
-        # frame under the fit's own whitener; computed so a regenerated
-        # neutral cache still reads the exact M-projection.
-        m_r = whitener.subspace_gram(layer_idx, basis)  # CPU fp32
-        R = m_r.shape[0]
-        try:
-            chol = torch.linalg.cholesky(m_r)
-        except torch.linalg.LinAlgError:  # pyright: ignore[reportPrivateImportUsage]  # public runtime exception, absent from torch stubs
-            # Defensive jitter for a near-singular subspace gram.
-            eye = torch.eye(R, dtype=m_r.dtype)
-            jitter = 1e-8 * float(m_r.diagonal().mean().clamp_min(1e-12))
-            chol = torch.linalg.cholesky(m_r + jitter * eye)
-        m_r_inv = torch.cholesky_inverse(chol)
-        chol_dev = chol.to(device=dev, dtype=torch.float32)
-        m_r_inv_dev = m_r_inv.to(device=dev, dtype=torch.float32)
-        # Flat probes carry the affine reduced→domain coord map (the rank-R
-        # generalization of the rank-1 slope/intercept); a curved fit leaves
-        # it ``None`` and recovers coords via ``invert_parameterization``.
-        coord_S = coord_b = None
-        if sub.is_affine:
-            coord_S, coord_b = _affine_coord_map(
-                sub, manifold, m_r_inv_dev, stack, layer_idx,
-            )
-        # Neutral anchor in the whitened metric.  Affine: the frame is
-        # neutral-anchored, so neutral is reduced coord 0.  Curved: map the
-        # baked per-layer ``origin`` (authoring-coord foot of the neutral mean)
-        # through the same eval_at → basis → chol pipeline as a node.
-        if sub.is_affine:
-            neutral_white = torch.zeros(R, device=dev, dtype=torch.float32)
-        else:
-            o = manifold.origin[layer_idx]
-            o_dom = o.to(device=dev, dtype=torch.float32).reshape(1, -1)
-            emb = manifold.domain.embed(
-                manifold.domain.clamp_position(o_dom)
-            ).to(device=dev, dtype=torch.float32)
-            v_centered = sub.eval_at(emb) - sub.mean.to(
-                device=dev, dtype=torch.float32,
-            )
-            v_red = v_centered @ sub.read.to(
-                device=dev, dtype=torch.float32,
-            ).T                                  # (1, R)
-            neutral_white = (v_red @ chol_dev).reshape(-1)
-        mean_dev = sub.mean.to(device=dev, dtype=torch.float32)
-        # Precompute ``Σ⁻¹ mean`` once (constant in mean + whitener), so the
-        # per-token curved read centers via ``sih − s_mean`` against the
-        # shared ``Σ⁻¹h`` rather than a full per-probe Woodbury apply.
-        s_mean = stack.apply(layer_idx, mean_dev)
-        node_white = v_reduced.to(torch.float32) @ chol_dev   # (K, R)
-        # Append the neutral anchor as the ``K``-th candidate once, here, so the
-        # per-token read does one ``vector_norm`` against a standing
-        # ``(Kc, R)`` tensor, so the hot path never pays a per-token ``cat``.
-        node_white_aug = (
-            torch.cat([node_white, neutral_white.reshape(1, -1)], dim=0)
-            if probe.inject_neutral else node_white
-        )
-        out[layer_idx] = _LayerWhiten(
-            m_r_inv=m_r_inv_dev,
-            chol=chol_dev,
-            node_white=node_white,
-            neutral_white=neutral_white,
-            node_white_aug=node_white_aug,
-            mean=mean_dev,
-            basis=sub.basis.to(device=dev, dtype=torch.float32),
-            s_mean=s_mean,
-            coord_S=coord_S, coord_b=coord_b,
-        )
-    return out
-
-
-def probe_geometry_payload(
-    probe: "AttachedManifoldProbe", *, grid_resolution: int = 24,
-) -> dict[str, Any]:
-    """Static geometry payload for one probe (inspector plot).
-
-    Everything in the **whitened frame** the reads use: per-layer node
-    centroids (``wh.node_white``), the neutral anchor (``wh.neutral_white``),
-    a top-3 PCA rotation of the node cloud when ``rank >= 3``, and — for a
-    curved fit of intrinsic dim 1/2 embedded in a higher-rank subspace — the
-    manifold curve/surface sampled and whitened into the same frame.  Pairs
-    with the per-token ``ProbeReading.subspace_coords_per_layer`` (the live
-    point + trail), which carries the same ``cdist_query`` whitened coord.
-    Attach builds it from the host factors before the upload, CPU/fp32 for
-    the SVD + grid; the arrays stay host tensors until
-    :meth:`~drowse.readout.monitor.Monitor.probe_geometry` lists them.
-    """
-    manifold = probe.manifold
-    domain = manifold.domain
-    n = int(domain.intrinsic_dim)
-    layers_out: dict[str, Any] = {}
-    ranks: set[int] = set()
-    for layer_idx in sorted(manifold.layers):
-        wh = probe.whitened.get(layer_idx)
-        if wh is None:
-            continue
-        sub = manifold.layers[layer_idx]
-        node_white = wh.node_white.detach().to(torch.float32).cpu()   # (K, R)
-        R = int(node_white.shape[1])
-        ranks.add(R)
-        neutral_white = (
-            wh.neutral_white.detach().to(torch.float32).cpu().reshape(-1)
-        )
-        pca_rotation: list[list[float]] | None = None
-        ev_pcs: list[float] | None = None
-        if R >= 3 and node_white.shape[0] >= 2:
-            centered = node_white - node_white.mean(dim=0, keepdim=True)
-            try:
-                _u, s, vh = torch.linalg.svd(centered, full_matrices=False)
-                pca_rotation = vh[:3].transpose(0, 1).contiguous().tolist()
-                var = s ** 2
-                tot = float(var.sum().clamp(min=1e-12))
-                ev_pcs = [float(v) / tot for v in var[:3].tolist()]
-            except Exception:
-                pca_rotation, ev_pcs = None, None
-        overlay: dict[str, Any] | None = None
-        if (
-            (not sub.is_affine)
-            and n in (1, 2)
-            and n < R
-            and isinstance(domain, BoxDomain)
-        ):
-            overlay = _sample_overlay(sub, domain, wh, n, grid_resolution)
-        layers_out[str(layer_idx)] = {
-            "layer": layer_idx,
-            "rank": R,
-            "intrinsic_dim": n,
-            "is_affine": bool(sub.is_affine),
-            "node_white": node_white,
-            "neutral_white": neutral_white,
-            "pca_rotation": pca_rotation,
-            "explained_variance_pcs": ev_pcs,
-            "mahalanobis_share": float(
-                manifold.mahalanobis_share[layer_idx],
-            ),
-            "overlay": overlay,
-        }
-    return {
-        "name": probe.name,
-        "manifold": manifold.name,
-        "intrinsic_dim": n,
-        "is_affine": bool(probe.is_affine),
-        "node_labels": list(manifold.node_labels),
-        "rank_uniform": len(ranks) <= 1,
-        "layers": layers_out,
-    }
-
-
-def _sample_overlay(
-    sub: Any, domain: BoxDomain, wh: Any, n: int, res: int,
-) -> dict[str, Any]:
-    """Sample a curved manifold's curve (n=1) / surface (n=2), whitened.
-
-    Returns the sampled points already in the ``node_white`` frame
-    (``r @ chol``), so the frontend overlays them on the same plot without a
-    second transform.  CPU/fp32 throughout.
-    """
-    cpu = torch.device("cpu")
-    sub_c = sub.to(device=cpu, dtype=torch.float32)
-    chol = wh.chol.detach().to(torch.float32).cpu()       # (R, R)
-    read = sub_c.read                                     # (R, D)
-    mean = sub_c.mean                                     # (D,)
-    axes = domain.axes
-
-    def _axis_grid(ax: Any) -> torch.Tensor:
-        if ax.periodic:
-            return torch.linspace(
-                0.0, float(ax.period), res + 1, dtype=torch.float32,
-            )[:-1]
-        return torch.linspace(
-            float(ax.lo), float(ax.hi), res, dtype=torch.float32,
-        )
-
-    def _whiten(coords: torch.Tensor) -> torch.Tensor:
-        world = sub_c.eval_at(domain.embed(domain.clamp_position(coords)))
-        reduced = (world - mean) @ read.transpose(0, 1)   # (.., R)
-        return reduced @ chol                             # (.., R) whitened
-
-    if n == 1:
-        g = _axis_grid(axes[0]).reshape(-1, 1)            # (S, 1)
-        return {"kind": "curve", "points": _whiten(g)}
-    gu, gv = _axis_grid(axes[0]), _axis_grid(axes[1])
-    uu, vv = torch.meshgrid(gu, gv, indexing="ij")
-    grid = torch.stack([uu.reshape(-1), vv.reshape(-1)], dim=1)  # (nu*nv, 2)
-    return {
-        "kind": "surface",
-        "points": _whiten(grid),
-        "grid_shape": [int(gu.numel()), int(gv.numel())],
-    }
 
 
 def _attach_manifold_probe(
@@ -624,11 +284,11 @@ def _attach_manifold_probe(
     *,
     top_n: int = DEFAULT_NEAREST_TOP_N,
     whitener: Any,
-    stack_for: StackFor,
 ) -> "AttachedManifoldProbe":
     """Attach ``manifold`` as a probe on the device its tensors live on.
 
-    The attach math runs on the host and the finished probe uploads packed
+    drowse-core computes the factors on the host; they and the curved stack
+    are assembled on the CPU and the finished probe uploads packed
     (:func:`~drowse.geometry.packing.pack_to_device`).  Attaching on the
     device itself would interleave the probe's long-lived per-layer tensors
     with transient ones and fragment the MPS heap for every later decode.
@@ -636,15 +296,13 @@ def _attach_manifold_probe(
     layers = list(manifold.layers.values())
     device = layers[0].mean.device if layers else manifold.node_coords.device
     if device.type == "cpu":
-        return _attach_on_host(
-            name, manifold, top_n=top_n, whitener=whitener, stack_for=stack_for,
-        )
+        return _attach_on_host(name, manifold, top_n=top_n, whitener=whitener)
     probe = _attach_on_host(
         name, manifold.to(device=torch.device("cpu"), dtype=torch.float32),
-        top_n=top_n, whitener=whitener, stack_for=stack_for,
+        top_n=top_n, whitener=whitener,
     )
     probe.manifold = manifold
-    pack_to_device(probe, device, skip=("manifold", "geometry"))
+    pack_to_device(probe, device, skip=("manifold", "core"))
     return probe
 
 
@@ -654,215 +312,70 @@ def _attach_on_host(
     *,
     top_n: int,
     whitener: Any,
-    stack_for: StackFor,
 ) -> "AttachedManifoldProbe":
-    """Build an :class:`AttachedManifoldProbe`: node values + share weights + whitened.
+    """Build an :class:`AttachedManifoldProbe` from drowse-core's attach.
 
-    Pre-caches, once at attach, the per-layer reduced ``(K, R)`` node
-    activations (hot-path cdist working space) and the normalized per-layer
-    Mahalanobis-share weights, then the Mahalanobis bundle via
-    :func:`_build_whitened_factors` (the whitener must cover the fit's layers).
-    The share is baked at fit under the same whitener the monitor requires, so
-    it is present for every probed layer; an absent share (CPU stub / partial
-    fit) falls back to uniform weighting via the floor.
+    The whitener must cover every fitted layer (``WhitenerError``; reads are
+    Mahalanobis-only), and every share must be finite and positive.
     """
     manifold.validate_runtime_geometry()
-    if manifold.node_coords.numel() == 0 or not manifold.node_labels:
-        raise ValueError(
-            f"manifold {manifold.name!r} carries no node coords / labels"
-        )
+    core = _core.GeometryProbe(
+        name, core_manifold(manifold), whitener_core(whitener), int(top_n),
+    )
+    whitened: dict[int, _LayerWhiten] = {}
     node_values_reduced: dict[int, torch.Tensor] = {}
-    share_weights_raw: dict[int, float] = {}
-    coords = manifold.node_coords.to(torch.float32)
-    clamped = manifold.domain.clamp_position(coords)
-    embedded = manifold.domain.embed(clamped)  # (K, m)
-    for layer_idx, sub in manifold.layers.items():
-        sub_f32 = sub.to(device=sub.mean.device, dtype=torch.float32)
-        if sub_f32.is_affine and sub_f32.node_coords is not None:
-            # Flat fit: the per-layer reduced node coords ARE the cdist working
-            # space — analytically ``c_k = node_coords`` in the same M-projected
-            # frame the running-activation query uses.  They're already pruned
-            # in lockstep with a DLS-pruned basis, whereas feeding the shared
-            # (intrinsic_dim) domain layout through ``eval_at`` mis-dimensions a
-            # pruned layer (basis rank R < intrinsic_dim ⇒ ``embedded @ basis``
-            # shape mismatch) *and* conflates the abstract layout frame with the
-            # per-layer activation frame.
-            v_reduced = sub_f32.node_coords.to(torch.float32)  # (K, R)
-        else:
-            embedded_dev = embedded.to(
-                device=sub_f32.mean.device, dtype=torch.float32,
-            )
-            v_world = sub_f32.eval_at(embedded_dev)  # (K, D)
-            v_centered = v_world - sub_f32.mean
-            v_reduced = v_centered @ sub_f32.read.T  # (K, R)
-        node_values_reduced[layer_idx] = v_reduced.contiguous()
-        share_weights_raw[layer_idx] = float(manifold.mahalanobis_share[layer_idx])
-    if any(
-        not math.isfinite(value) or value <= 0.0
-        for value in share_weights_raw.values()
-    ):
-        raise ValueError("manifold probe shares must be finite and positive")
-    total = sum(max(_MIN_SHARE_WEIGHT, w) for w in share_weights_raw.values())
-    share_weights = {
-        idx: max(_MIN_SHARE_WEIGHT, w) / total
-        for idx, w in share_weights_raw.items()
-    }
-    inject_neutral = NEUTRAL_LABEL not in manifold.node_labels
-    candidate_labels = tuple(manifold.node_labels)
-    label_to_candidate_idx = {
-        label: idx for idx, label in enumerate(manifold.node_labels)
-    }
-    if inject_neutral:
-        label_to_candidate_idx[NEUTRAL_LABEL] = len(manifold.node_labels)
-        candidate_labels = (*candidate_labels, NEUTRAL_LABEL)
+    share_weights: dict[int, float] = {}
+    for layer in core.layers:
+        f = core.layer(layer)
+        sub = manifold.layers[layer]
+        coord_S, coord_b = f["coord_S"], f["coord_b"]
+        whitened[layer] = _LayerWhiten(
+            m_r_inv=t32(f["m_r_inv"]),
+            chol=t32(f["chol"]),
+            node_white=t32(f["node_white"]),
+            neutral_white=t32(f["neutral_white"]),
+            node_white_aug=t32(f["candidates_white"]),
+            mean=sub.mean.to(torch.float32),
+            basis=sub.basis.to(torch.float32),
+            s_mean=t32(f["s_mean"]),
+            coord_S=None if coord_S is None else t32(coord_S),
+            coord_b=None if coord_b is None else t32(coord_b),
+        )
+        node_values_reduced[layer] = t32(f["node_reduced"])
+        share_weights[layer] = float(f["share"])
+    candidate_labels = tuple(core.candidate_labels)
+    tau, logvol = core.tau, core.logvol_bias
     probe = AttachedManifoldProbe(
         name=name,
         manifold=manifold,
-        top_n=int(top_n),
-        is_affine=manifold.is_affine,
-        inject_neutral=inject_neutral,
+        core=core,
         candidate_labels=candidate_labels,
-        label_to_candidate_idx=label_to_candidate_idx,
+        # A duplicated label resolves to its last occurrence, as
+        # ``GeometryProbe.candidate`` does.
+        label_to_candidate_idx={label: i for i, label in enumerate(candidate_labels)},
+        top_n=int(top_n),
+        is_affine=bool(core.is_affine),
+        inject_neutral=bool(core.inject_neutral),
         node_values_reduced=node_values_reduced,
         share_weights=share_weights,
-        node_coords_host=[
-            [float(x) for x in row]
-            for row in manifold.node_coords.detach().to("cpu").tolist()
-        ],
+        assign_bandwidth=None if tau is None else t32(tau),
+        assign_logvol_bias=None if logvol is None else t32(logvol),
+        label_scale=float(core.label_scale),
+        whitened=whitened,
     )
-    probe.whitened = _build_whitened_factors(whitener, probe, stack_for)
     if not probe.is_affine and probe.whitened:
         probe.curved = _CurvedStack.build(probe)
-    probe.geometry = probe_geometry_payload(probe)
-    bw, lvb = _compute_assign_bandwidth(probe, embedded)
-    # Park the soft-assignment factors on the scoring device once, so
-    # the per-token ``probe.assign_bandwidth.to(dist_acc_t.device, fp32)`` in the
-    # curved/gate read is a no-op (``.to`` returns self on a device+dtype match)
-    # rather than a per-token host→device copy of the ``(Kc,)`` tensors.
-    probe_device = next(iter(node_values_reduced.values())).device
-    probe.assign_bandwidth = (
-        bw.to(device=probe_device, dtype=torch.float32) if bw is not None else None
-    )
-    probe.assign_logvol_bias = (
-        lvb.to(device=probe_device, dtype=torch.float32) if lvb is not None else None
-    )
-    # Robust per-probe ``@label`` distance scale: the median of the *node*
-    # bandwidths (``bw`` is candidate-order nodes-then-neutral; the node entries
-    # are each node's nearest-neighbor whitened spacing, share-weighted across
-    # layers).  Median, not per-candidate, so one crowded pair can't make a label
-    # weirdly ungateable; a single scalar, so it rescales the reported distance
-    # without reordering ``nearest``.  K=1 / no bandwidth ⇒ 1.0 (raw distance).
-    n_nodes = len(manifold.node_labels)
-    if bw is not None and bw.numel() >= 1 and n_nodes >= 1:
-        node_bw = bw[:n_nodes] if bw.numel() >= n_nodes else bw
-        if node_bw.numel():
-            probe.label_scale = float(
-                node_bw.median().clamp(min=_FRACTION_EPSILON)
-            )
+    if _shadow_enabled():
+        from drowse._shadow.attach import compare_attach
+
+        compare_attach(probe, manifold, whitener, top_n=int(top_n))
     return probe
 
 
-def _compute_assign_bandwidth(
-    probe: "AttachedManifoldProbe", embedded: torch.Tensor,
-) -> "tuple[torch.Tensor | None, torch.Tensor | None]":
-    """Per-candidate ``(τ, −R·log(τ))`` ``(Kc,)`` each, share-weighted.
+def _shadow_enabled() -> bool:
+    from drowse._shadow import ENABLED
 
-    ``τ`` is the soft-assignment bandwidth in the **whitened** metric the
-    nearest-node distances use, candidate order = nodes then the neutral anchor
-    (when ``inject_neutral``).  Two sources for ``τ``, per the chosen within-
-    node-thickness variance:
-
-    * **curved + σ-field**: each node's reduced within-node thickness
-      ``σ(z)`` (:meth:`~drowse.geometry.subspace.LayerSubspace.sigma_at`) mapped
-      into the whitened metric by the isotropic scale ``√(tr(M_R)/R)``
-      (``M_R = chol cholᵀ``), so a reduced-space σ is comparable to the
-      chol-whitened distances; the neutral anchor takes the per-layer median
-      node σ.
-    * **flat / no σ-field**: each node's *local layout scale* — its
-      nearest-neighbor distance among the whitened node coords ``node_white`` —
-      so a dense cluster assigns sharply and an isolated node softly; the neutral
-      anchor takes its own nearest-node distance.
-
-    The second return ``−R·log(τ)`` is the precomputed Gaussian log-volume
-    bias for the soft-assignment logit: the proper isotropic R-D Gaussian
-    posterior is ``softmax(−d²/(2τ²) − R·log(τ))`` (the ``−R·log(τ)`` is the
-    log of the normalization ``(2πτ²)^(-R/2)`` with the constant dropped — it
-    cancels in softmax).  Without this term the bare ``−d²/2τ²`` softmax has a
-    *broadest-node-wins* pathology: a wide-``τ`` candidate's logit sits near 0
-    while crisp-``τ`` candidates have strongly-negative logits, so the diffuse
-    node swallows probability regardless of distance.  Precomputed once at
-    attach so the hot path is a single add.  ``R`` is the manifold's per-layer
-    subspace rank (one number per probe — fits are rank-uniform across layers).
-
-    Share-weighted across layers (same weights as every other cross-layer
-    read), floored positive.  Returns ``(None, None)`` for a degenerate
-    manifold (no layers / single node), which leaves the assignment empty
-    without disturbing ``nearest``.
-    """
-    shared = list(probe.manifold.layers.keys())
-    if not shared:
-        return None, None
-    K = probe.node_values_reduced[shared[0]].shape[0]
-    if K < 1:
-        return None, None
-    sw = probe.share_weights
-    acc: torch.Tensor | None = None
-    wsum = 0.0
-    for layer_idx in shared:
-        wh = probe.whitened.get(layer_idx)
-        if wh is None:
-            continue
-        sub = probe.manifold.layers[layer_idx]
-        node_white = wh.node_white.to(torch.float32)        # (K, R)
-        R = int(node_white.shape[1])
-        if (not sub.is_affine) and sub.has_sigma:
-            # σ-field (reduced units) → whitened via the isotropic scale.
-            emb = embedded.to(device=node_white.device, dtype=torch.float32)
-            sig_reduced = sub.sigma_at(emb).reshape(-1).to(torch.float32)  # (K,)
-            m_r = wh.chol @ wh.chol.transpose(-1, -2)        # M_R (R, R)
-            scale = float((torch.diagonal(m_r).sum() / max(R, 1)).clamp(min=1e-12).sqrt())
-            band = sig_reduced * scale                       # (K,) whitened
-            neutral_band = band.median()
-        else:
-            # Local layout scale: each node's nearest-neighbor whitened distance.
-            if K >= 2:
-                dmat = torch.cdist(node_white, node_white)   # (K, K)
-                dmat = dmat + torch.eye(
-                    K, device=dmat.device, dtype=dmat.dtype,
-                ) * 1e9                                       # mask self
-                band = dmat.min(dim=1).values                # (K,)
-            else:
-                band = node_white.new_ones(K)
-            if probe.inject_neutral:
-                nd = torch.linalg.vector_norm(
-                    node_white - wh.neutral_white.reshape(1, -1), dim=-1,
-                )                                            # (K,)
-                neutral_band = nd.min()
-            else:
-                neutral_band = band.median() if K else node_white.new_tensor(1.0)
-        cand = (
-            torch.cat([band, neutral_band.reshape(1)])
-            if probe.inject_neutral else band
-        )                                                    # (Kc,)
-        w = float(sw[layer_idx])
-        acc = cand * w if acc is None else acc + cand * w
-        wsum += w
-    if acc is None:
-        return None, None
-    acc_t = acc
-    if wsum > _MIN_SHARE_WEIGHT:
-        acc_t = acc_t / wsum
-    # Floor positive so the softmax denominator never divides by ~0.
-    med = float(acc_t.median().clamp(min=1e-6))
-    tau = acc_t.clamp(min=1e-3 * med).to(torch.float32)
-    # Gaussian log-volume bias ``−R·log(τ)`` for the soft-assignment logit.
-    # ``R`` = the manifold's per-layer subspace rank (rank-uniform across a
-    # fit's layers), the effective dimension of the space the bandwidth ``τ``
-    # lives in.  Precomputed here so the hot path adds a single scalar per
-    # candidate with no per-token ``log()``.
-    R = int(next(iter(probe.manifold.layers.values())).rank)
-    logvol_bias = (-float(R) * torch.log(tau)).to(torch.float32)
-    return tau, logvol_bias
+    return ENABLED
 
 
 @dataclass(eq=False)
