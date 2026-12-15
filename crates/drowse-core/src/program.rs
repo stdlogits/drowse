@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 
 use crate::fit::domain::Domain;
 use crate::ir::Control;
+use crate::reads::{GateSource, ReadOp};
 
 /// The program format; an executor refuses any other.
 pub const PROGRAM_FORMAT: u32 = 1;
@@ -302,6 +303,10 @@ pub struct Program {
     pub gate_keys: Vec<String>,
     pub layers: BTreeMap<u32, LayerOps>,
     pub state: Vec<StateDecl>,
+    /// What the program reads back each forward: one read per gated probe.
+    pub reads: Vec<ReadOp>,
+    /// Each gate key's read and channel, parallel to `gate_keys`.
+    pub gate_sources: Vec<GateSource>,
 }
 
 impl Program {
@@ -377,6 +382,8 @@ mod tests {
             gate_keys: gate_keys.into_iter().map(str::to_owned).collect(),
             layers: BTreeMap::new(),
             state: Vec::new(),
+            reads: Vec::new(),
+            gate_sources: Vec::new(),
         }
     }
 

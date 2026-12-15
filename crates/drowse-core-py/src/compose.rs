@@ -30,6 +30,7 @@ use pyo3::types::{PyDict, PyList, PyTuple};
 use super::fit::{
     Mat, PyManifold, PyWhitener, mat, mat_of, out_mat, out_vec, spec_out, vec_map, vec_of,
 };
+use super::reads::channel_out;
 use super::{TriggerWire, core, layers_in, position_in, trigger_in, trigger_out};
 
 // ----------------------------------------------------------- conversions ---
@@ -411,6 +412,30 @@ impl PyProgram {
     #[getter]
     fn gate_keys(&self) -> Vec<String> {
         self.inner.gate_keys.clone()
+    }
+
+    /// What the program reads back: `(probe, [(kind, arg), ...])` per read,
+    /// one per gated probe in first-use order.
+    fn reads<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        let out = PyList::empty(py);
+        for read in &self.inner.reads {
+            let channels = PyList::empty(py);
+            for channel in &read.channels {
+                channels.append(channel_out(py, channel)?)?;
+            }
+            out.append((read.probe.as_str(), channels))?;
+        }
+        Ok(out)
+    }
+
+    /// Each gate key's source, `(key, read index, (kind, arg))`, in
+    /// `gate_keys` order.
+    fn gate_sources<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        let out = PyList::empty(py);
+        for (key, source) in self.inner.gate_keys.iter().zip(&self.inner.gate_sources) {
+            out.append((key.as_str(), source.read, channel_out(py, &source.channel)?))?;
+        }
+        Ok(out)
     }
 
     /// One foot length per curved write's state.

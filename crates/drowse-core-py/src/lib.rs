@@ -10,6 +10,7 @@
 
 mod compose;
 mod fit;
+mod reads;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -48,6 +49,7 @@ fn to_py_err(py: Python<'_>, error: CoreError) -> PyErr {
         ErrorKind::OverlappingManifold => ("drowse.errors", "OverlappingManifoldError"),
         ErrorKind::UnknownManifoldLabel => ("drowse.errors", "UnknownManifoldLabelError"),
         ErrorKind::Alignment => ("drowse.geometry.procrustes", "AlignmentError"),
+        ErrorKind::UnsupportedProbeChannel => ("drowse.errors", "UnsupportedProbeChannelError"),
         ErrorKind::Host | ErrorKind::Value => return PyValueError::new_err(error.message),
         ErrorKind::Runtime => return PyRuntimeError::new_err(error.message),
     };
@@ -725,5 +727,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(resolve_manifold_name, m)?)?;
     m.add_function(wrap_pyfunction!(resolve_bare_atom, m)?)?;
     fit::register(m)?;
+    reads::register(m)?;
     Ok(())
 }

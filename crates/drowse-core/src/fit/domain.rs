@@ -627,6 +627,97 @@ impl Domain {
             .sum::<f64>()
             .sqrt()
     }
+
+    /// Whether points average in the embedding (a circle axis, a sphere,
+    /// Klein or `RP²`) rather than in authoring coordinates.
+    pub fn averages_embedded(&self) -> bool {
+        match self {
+            Domain::Box(axes) => axes.iter().any(|axis| axis.periodic),
+            Domain::Sphere(_) | Domain::Klein | Domain::Projective => true,
+            Domain::Custom { .. } => false,
+        }
+    }
+
+    /// A point in the space [`Domain::averages_embedded`] names.
+    pub fn mean_space(&self, p: &[f64]) -> Vec<f64> {
+        if self.averages_embedded() {
+            self.embed(p)
+        } else {
+            p.to_vec()
+        }
+    }
+
+    /// A weighted mean of [`Domain::mean_space`] points back to authoring
+    /// coordinates: the circular mean per periodic axis, the normalized
+    /// direction on a sphere, the nearest point of Klein's embedding, `RP²`'s
+    /// top eigenvector of the mean Veronese matrix. A mean too near the
+    /// center to name a direction (or, on `RP²`, a degenerate top
+    /// eigenvalue) falls back to `reference`.
+    pub fn average(&self, mean: &[f64], reference: &[f64]) -> Vec<f64> {
+        match self {
+            Domain::Box(axes) if self.averages_embedded() => {
+                let mut out = Vec::with_capacity(axes.len());
+                let mut offset = 0;
+                for (index, axis) in axes.iter().enumerate() {
+                    if axis.periodic {
+                        let (cosine, sine) = (mean[offset], mean[offset + 1]);
+                        out.push(if math::hypot(sine, cosine) < 1e-6 {
+                            reference[index]
+                        } else {
+                            remainder(
+                                math::atan2(sine, cosine) * axis.period / (2.0 * PI),
+                                axis.period,
+                            )
+                        });
+                        offset += 2;
+                    } else {
+                        out.push(mean[offset]);
+                        offset += 1;
+                    }
+                }
+                out
+            }
+            Domain::Sphere(n) => {
+                if dot(mean, mean).sqrt() < 1e-6 {
+                    reference.to_vec()
+                } else {
+                    sphere_clamp(&sphere_unembed(mean, *n), *n)
+                }
+            }
+            Domain::Klein => {
+                let radius = math::hypot(mean[0], mean[1]);
+                let u = remainder(math::atan2(mean[1], mean[0]), 2.0 * PI);
+                let sine = mean[2] * math::cos(u / 2.0) + mean[3] * math::sin(u / 2.0);
+                if radius < 1e-6 || math::hypot(sine, radius - 2.0) < 1e-6 {
+                    return reference.to_vec();
+                }
+                self.clamp(&[u, math::atan2(sine, radius - 2.0)])
+            }
+            Domain::Projective => {
+                let (a, b, c, d, e) = (mean[0], mean[1], mean[2], mean[3], mean[4]);
+                let (r2, r6) = (2.0_f64.sqrt(), 6.0_f64.sqrt());
+                let matrix = [
+                    a / r2 + b / r6,
+                    c / r2,
+                    d / r2,
+                    c / r2,
+                    -a / r2 + b / r6,
+                    e / r2,
+                    d / r2,
+                    e / r2,
+                    -2.0 * b / r6,
+                ];
+                match super::linalg::symmetric_eigen(&matrix, 3) {
+                    Ok((values, vectors)) if values[0] - values[1] >= 1e-6 => {
+                        let top = [vectors[0], vectors[3], vectors[6]];
+                        self.clamp(&sphere_unembed(&top, 2))
+                    }
+                    _ => reference.to_vec(),
+                }
+            }
+            _ => mean.to_vec(),
+        }
+    }
 }
 
 /// The log map at unit vector `ea` toward `eb`, a tangent in `R^(n+1)`.

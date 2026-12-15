@@ -24,6 +24,12 @@
 //! orthogonalization, unit lowering), [`program::Program::frame`] evaluates
 //! its controls once per forward, and [`reference`] runs it in f64 to check
 //! the executors.
+//!
+//! Stage 4 holds the read side, [`reads`]: gate keys and the read families
+//! that produce them, a program's [`reads::ReadOp`]s and
+//! [`reads::GateSource`]s, the geometry probe's attach algebra and f64 host
+//! read, the unit taps' reading scales and the lens family's depth weights
+//! and read raise.
 
 #![forbid(unsafe_code)]
 
@@ -38,6 +44,7 @@ pub mod naming;
 pub mod program;
 pub mod pyfmt;
 mod pyfmt_printable;
+pub mod reads;
 pub mod reference;
 pub mod selectors;
 

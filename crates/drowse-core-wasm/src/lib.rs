@@ -118,6 +118,7 @@ fn class_name(kind: ErrorKind) -> &'static str {
         ErrorKind::OverlappingManifold => "OverlappingManifoldError",
         ErrorKind::UnknownManifoldLabel => "UnknownManifoldLabelError",
         ErrorKind::Runtime => "RuntimeError",
+        ErrorKind::UnsupportedProbeChannel => "UnsupportedProbeChannelError",
     }
 }
 
@@ -142,6 +143,7 @@ fn kind_name(kind: ErrorKind) -> &'static str {
         ErrorKind::OverlappingManifold => "overlapping_manifold",
         ErrorKind::UnknownManifoldLabel => "unknown_manifold_label",
         ErrorKind::Runtime => "runtime",
+        ErrorKind::UnsupportedProbeChannel => "unsupported_probe_channel",
     }
 }
 

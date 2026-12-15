@@ -57,6 +57,9 @@ pub enum ErrorKind {
     UnknownManifoldLabel,
     /// A numerical step that failed to converge or decide (`RuntimeError`).
     Runtime,
+    /// A probe gate on a channel its read family never produces
+    /// (`UnsupportedProbeChannelError`, a `RequestError`, 400).
+    UnsupportedProbeChannel,
 }
 
 /// A typed core error: its kind, its text and, for parse errors, the

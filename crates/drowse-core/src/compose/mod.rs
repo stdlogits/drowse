@@ -444,6 +444,8 @@ impl Composer {
             gate_keys: Vec::new(),
             layers,
             state,
+            reads: Vec::new(),
+            gate_sources: Vec::new(),
         }))
     }
 
@@ -729,8 +731,11 @@ fn compact(mut program: Program) -> Program {
             gate_keys.push(gate.probe.clone());
         }
     }
+    let (reads, gate_sources) = crate::reads::lower_reads(&gate_keys);
     program.controls = controls;
     program.gate_keys = gate_keys;
+    program.reads = reads;
+    program.gate_sources = gate_sources;
     program
 }
 
