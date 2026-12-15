@@ -50,7 +50,10 @@ drowse.ai needs reaches it with a drowse release and a pin bump there.
 (the grammar, lowering, controls, read algebra and fit math), built into the
 wheel as `drowse._core` (`crates/drowse-core-py`, pyo3, abi3) and for the
 browser as the committed `crates/drowse-core-wasm/dist/` (wasm-bindgen 0.2.130,
-exported as `@stdlogits/drowse/core`). Python executes its program with torch
+exported as `@stdlogits/drowse/core`; its `NOTICE` lists the third-party crates
+the build compiles with their license texts, which `scripts/core_wasm_notice.sh`
+generates with cargo-about 0.9.3 in `.tools`, and the dist check fails when it
+is stale). Python executes its program with torch
 hooks; drowse.ai executes it on melatonin. It moves in from Python in stages,
 each a release with the suite green; `crates/drowse-core/DESIGN.md` is the plan
 and says which stages have landed (stage 1, the steering language; stage 2,
@@ -153,7 +156,7 @@ cd webui && npm ci && npm run check && npm run build      # Node 24.x; commit dr
 python scripts/migrate_lens_v7.py --home DIR [--dry-run]  # pre-5.4 lens homes
 python scripts/regenerate_bundled.py [TARGETS...]         # bundled corpora + neutral baseline
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
-scripts/build_core_wasm.sh                                # commit crates/drowse-core-wasm/dist
+scripts/build_core_wasm.sh                                # commit crates/drowse-core-wasm/dist (NOTICE included)
 scripts/check_core_wasm_dist.sh                           # CI: the committed wasm build is current
 node --test crates/drowse-core-wasm/tests/*.mjs   # the wasm build: recipe_chips, fit, runtime, wire identity
 maturin sdist -o dist && maturin build -r -o dist && python scripts/check_package.py dist

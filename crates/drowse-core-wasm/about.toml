@@ -1,0 +1,13 @@
+# cargo-about's configuration for dist/NOTICE (scripts/core_wasm_notice.sh):
+# the third-party crates the wasm build compiles, and their licenses.
+#
+# A dual-licensed crate is listed under the first license here it offers. A
+# dependency under any other license fails the notice, and so the dist build
+# and its CI check, until it is reviewed and added.
+accepted = ["MIT", "Apache-2.0", "Unicode-3.0"]
+targets = ["wasm32-unknown-unknown"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# drowse-core and drowse-core-wasm (publish = false) are drowse's own code,
+# under the repository's LICENSE.
+private = { ignore = true }

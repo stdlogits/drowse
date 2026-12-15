@@ -3,9 +3,10 @@
 #
 # The wasm bytes differ between hosts for one tree (rustc mixes the host into
 # crate hashes, which reorders functions), so the check is what holds on any
-# machine: dist/SOURCE_HASH must name the current sources, and the generated
-# JavaScript and TypeScript glue must equal a fresh build byte for byte. The
-# node tests then exercise the committed wasm itself.
+# machine: dist/SOURCE_HASH must name the current sources, dist/NOTICE must
+# list the crates the build compiles now with their licenses, and the
+# generated JavaScript and TypeScript glue must equal a fresh build byte for
+# byte. The node tests then exercise the committed wasm itself.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -16,6 +17,11 @@ want="$("$ROOT/scripts/core_wasm_source_hash.sh")"
 have="$(cat "$DIST/SOURCE_HASH" 2>/dev/null || true)"
 if [[ "$want" != "$have" ]]; then
   echo "ERROR: $DIST was built from other sources (SOURCE_HASH $have, tree $want)." >&2
+  echo "Run scripts/build_core_wasm.sh and commit $DIST." >&2
+  exit 1
+fi
+if ! "$ROOT/scripts/core_wasm_notice.sh" | cmp -s - "$DIST/NOTICE"; then
+  echo "ERROR: $DIST/NOTICE does not match the crates and licenses the build compiles now." >&2
   echo "Run scripts/build_core_wasm.sh and commit $DIST." >&2
   exit 1
 fi
