@@ -115,6 +115,32 @@ def test_unit_gates_read_as_the_torch_tap_does() -> None:
     assert head.value(np.array([1.0, 0.0])) == pytest.approx(1.0)
     normed = UnitGate("head", (1.0,), gram=gram, norm=(4.0, 0.0))
     assert normed.value(np.array([1.0, 0.0]), np.full(4, 2.0)) == pytest.approx(1.0)
+    assert (normed.kind, normed.scale, normed.norm) == ("head", (1.0,), (4.0, 0.0))
+    np.testing.assert_array_equal(normed.gram, gram)
+    with pytest.raises(ValueError, match="query"):
+        UnitGate("query", (1.0, 1.0))
+    with pytest.raises(ValueError, match="2 scale"):
+        UnitGate("neuron", (1.0,))
+
+
+def test_unit_gates_score_as_the_numpy_reading_did() -> None:
+    """drowse-core scores a head as the host loop's numpy reading did before
+    the scoring moved into Rust: ``sqrt(a @ G @ a)``, over the normed mixer
+    output's ``sqrt(o·o/dim + eps)``, over the floored scale."""
+    rng = np.random.default_rng(3)
+    for _ in range(20):
+        m = rng.normal(size=(16, 4))
+        gram = m.T @ m
+        act = rng.normal(size=4).astype(np.float32)
+        proj = rng.normal(size=16).astype(np.float32)
+        dim, eps, scale = 16.0, 1e-6, float(rng.uniform(0.1, 3.0))
+        a = act.astype(np.float64)
+        o = proj.astype(np.float64)
+        want = float(np.sqrt(max(float(a @ gram @ a), 0.0)))
+        want /= float(np.sqrt(float(o @ o) / dim + eps))
+        want /= max(scale, 1e-6)
+        got = UnitGate("head", (scale,), gram=gram, norm=(dim, eps)).value(act, proj)
+        assert got == pytest.approx(want, rel=1e-13)
 
 
 def test_the_host_loop_names_a_missing_melatonin(monkeypatch: pytest.MonkeyPatch) -> None:

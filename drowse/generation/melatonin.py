@@ -15,8 +15,8 @@ The program is emitted once as melatonin hook-program wire v1
 3. runs the forward (``Model.forward_prepared``, or ``Model.sample_next``
    to sample on the device);
 4. reads the program's readbacks into gate scores for the *next* forward
-   (unit taps scaled as drowse reads them, geometry probes through
-   drowse-core's host read).
+   (unit taps through drowse-core's :data:`UnitGate`, geometry probes
+   through its host read).
 
 No gate fires in the prefill (it has no last forward), and a decode step's
 gates see the previous forward's last row: the one-forward lag the torch
@@ -37,15 +37,22 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from drowse import _core
 from drowse.errors import MelatoninImportError
 
 if TYPE_CHECKING:
-    from drowse import _core
     from drowse.session.session import DrowseSession
 
-#: A unit reading's scale floor (``drowse.units.capture.SCALE_FLOOR``).
-SCALE_FLOOR = 1e-6
-
+#: How a unit tap's last-row readback becomes its gate value, as
+#: :class:`~drowse.units.capture.UnitTap` reads it: drowse-core's
+#: ``reads::unit_gate``, which the browser's host loop scores through too.
+#: ``UnitGate(kind, scale, gram=None, norm=None)``: a neuron's or an
+#: attention neuron's activation over its pole's scale (``scale`` is
+#: ``(plus, minus)``), an expert's output norm over its scale, a head's write
+#: norm ``sqrt(zᵀGz)`` (``gram`` is ``G``; behind a normed mixer output also
+#: over ``sqrt(‖o‖²/dim + eps)``, ``norm`` being ``(dim, eps)``) over its
+#: scale; ``.value(act, proj=None)`` reads one readback.
+UnitGate = _core.UnitGate
 
 def require_melatonin() -> Any:
     """The ``melatonin`` package, or :class:`MelatoninImportError`."""
@@ -60,44 +67,7 @@ def require_melatonin() -> Any:
     return melatonin
 
 
-@dataclass(frozen=True)
-class UnitGate:
-    """How a unit tap's last-row readback becomes its gate value, as
-    :class:`~drowse.units.capture.UnitTap` reads it: a neuron's or an
-    attention neuron's activation over its pole's scale, an expert's output
-    norm over its scale, a head's write norm ``sqrt(zᵀGz)`` (times the
-    mixer-output norm's ``rsqrt(‖o‖²/dim + eps)`` when the mixer output is
-    normed) over its scale."""
-
-    kind: str
-    #: ``(plus, minus)`` for a neuron or attention neuron, ``(scale,)``
-    #: for a head or expert.
-    scale: tuple[float, ...]
-    #: A head's ``[head_dim, head_dim]`` gram ``MᵀM`` of its write.
-    gram: np.ndarray | None = None
-    #: ``(dim, eps)`` of the norm on a head's mixer output.
-    norm: tuple[float, float] | None = None
-
-    def value(self, act: np.ndarray, proj: np.ndarray | None = None) -> float:
-        a = np.asarray(act, dtype=np.float64).reshape(-1)
-        if self.kind in ("neuron", "attn"):
-            x = float(a[0])
-            pole = self.scale[0] if x >= 0 else self.scale[1]
-            return x / max(pole, SCALE_FLOOR)
-        if self.kind == "expert":
-            return float(a[0]) / max(self.scale[0], SCALE_FLOOR)
-        if self.kind == "head":
-            assert self.gram is not None
-            n = float(np.sqrt(max(float(a @ self.gram @ a), 0.0)))
-            if self.norm is not None and proj is not None:
-                o = np.asarray(proj, dtype=np.float64).reshape(-1)
-                dim, eps = self.norm
-                n /= float(np.sqrt(float(o @ o) / dim + eps))
-            return n / max(self.scale[0], SCALE_FLOOR)
-        raise ValueError(f"no gate reading for a {self.kind} unit")
-
-
-def unit_gates(session: "DrowseSession", program: "_core.Program") -> dict[str, UnitGate]:
+def unit_gates(session: "DrowseSession", program: _core.Program) -> dict[str, _core.UnitGate]:
     """The :class:`UnitGate` of every unit probe ``program`` reads, from a
     drowse session's units runtime (its neutral unit statistics, reading
     scales and layer anatomy): the torch side's numbers, for a host loop
@@ -111,7 +81,7 @@ def unit_gates(session: "DrowseSession", program: "_core.Program") -> dict[str, 
     runtime = session.units.runtime
     stats = runtime.stats()
     scales = runtime.scales(stats=stats)
-    out: dict[str, UnitGate] = {}
+    out: dict[str, _core.UnitGate] = {}
     for probe, _channels in program.reads():
         namespace, _, text = probe.partition("/")
         if namespace not in ("neuron", "attn", "head", "expert"):
@@ -189,7 +159,7 @@ class MelatoninSteering:
         model: Any,
         program: "_core.Program",
         *,
-        unit_gates: Mapping[str, UnitGate] | None = None,
+        unit_gates: Mapping[str, _core.UnitGate] | None = None,
         probes: "Mapping[str, _core.GeometryProbe] | None" = None,
         extra_reads: Sequence[str] = (),
         max_seq: int = 4096,

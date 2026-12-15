@@ -1,6 +1,7 @@
 //! The read side for Python: gate keys, the geometry probe's attach algebra
 //! and host read, nearest/assignment ranking, the unit taps' reading scales
-//! and the lens family's depth weights and raise.
+//! and gate values ([`PyUnitGate`]), and the lens family's depth weights and
+//! raise.
 //!
 //! The torch read engines (`drowse/readout/monitor*.py`) upload a
 //! [`PyGeometryProbe`]'s factors once at attach and read on the device;
@@ -13,20 +14,22 @@ use std::sync::Arc;
 
 use drowse_core::fit::manifold::Manifold;
 use drowse_core::fit::whitener::Whitener;
+use drowse_core::naming::UnitKind;
 use drowse_core::program::Rows;
 use drowse_core::reads::geometry::{
     self as core_geometry, GeometryProbe, Overlay, ReadRequest, Reading,
 };
-use drowse_core::reads::{Channel, GateRef, ReadFamily, lens, scales};
+use drowse_core::reads::{Channel, GateRef, MixerNorm, ReadFamily, UnitGate, lens, scales};
 use numpy::{
-    PyArray1, PyArray2, PyArrayDyn, PyArrayMethods, PyReadonlyArrayDyn, PyUntypedArrayMethods,
+    AllowTypeChange, PyArray1, PyArray2, PyArrayDyn, PyArrayLikeDyn, PyArrayMethods,
+    PyReadonlyArrayDyn, PyUntypedArrayMethods,
 };
 use pyo3::IntoPyObjectExt;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 
 use super::core;
-use super::fit::{PyManifold, PyWhitener, vec_map, vec_of};
+use super::fit::{Mat, PyManifold, PyWhitener, mat, vec_map, vec_of};
 
 fn f32_mat<'py>(py: Python<'py>, rows: &Rows) -> PyResult<Bound<'py, PyArray2<f32>>> {
     PyArray1::from_slice(py, &rows.data).reshape([rows.rows, rows.cols])
@@ -487,6 +490,116 @@ fn soft_scale<'py>(
     PyArray1::from_vec(py, scales::soft_scale(&values, base)).reshape(table.shape().to_vec())
 }
 
+// ------------------------------------------------------------- unit gates ---
+
+type AnyArray<'py> = PyArrayLikeDyn<'py, f64, AllowTypeChange>;
+
+fn flat(array: &AnyArray<'_>) -> Vec<f64> {
+    array.as_array().iter().copied().collect()
+}
+
+/// How a unit tap's last-row readback becomes its gate value, as drowse's
+/// torch tap reads it (drowse-core's `reads::unit_gate`).
+#[pyclass(frozen, name = "UnitGate", module = "drowse._core")]
+pub struct PyUnitGate {
+    inner: UnitGate,
+}
+
+#[pymethods]
+impl PyUnitGate {
+    /// `kind` a unit namespace; `scale` `(plus, minus)` for a neuron or an
+    /// attention neuron, `(scale,)` for an expert or a head; a head's
+    /// `gram` (`[head_dim, head_dim]`) and its normed mixer output's
+    /// `(dim, eps)`.
+    #[new]
+    #[pyo3(signature = (kind, scale, gram=None, norm=None))]
+    fn new(
+        py: Python<'_>,
+        kind: &str,
+        scale: Vec<f64>,
+        gram: Option<Mat<'_>>,
+        norm: Option<(f64, f64)>,
+    ) -> PyResult<Self> {
+        let unit = UnitKind::from_namespace(kind).ok_or_else(|| {
+            pyo3::exceptions::PyValueError::new_err(format!("no gate reading for a {kind} unit"))
+        })?;
+        let gram = gram.map(|g| mat(&g)).map(|m| {
+            if m.rows == m.cols {
+                Ok(m.data)
+            } else {
+                Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "a head gate's gram must be square, got {} x {}",
+                    m.rows, m.cols
+                )))
+            }
+        });
+        let inner = core(
+            py,
+            UnitGate::new(
+                unit,
+                &scale,
+                gram.transpose()?,
+                norm.map(|(dim, eps)| MixerNorm { dim, eps }),
+            ),
+        )?;
+        Ok(Self { inner })
+    }
+
+    #[getter]
+    fn kind(&self) -> &'static str {
+        self.inner.kind().namespace()
+    }
+
+    #[getter]
+    fn scale<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.inner.scale())
+    }
+
+    /// A head's `[head_dim, head_dim]` write gram, else `None`.
+    #[getter]
+    fn gram<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyArray2<f64>>>> {
+        match &self.inner {
+            UnitGate::Head { head_dim, gram, .. } => Ok(Some(
+                PyArray1::from_slice(py, gram).reshape([*head_dim, *head_dim])?,
+            )),
+            _ => Ok(None),
+        }
+    }
+
+    /// `(dim, eps)` of a head's normed mixer output, else `None`.
+    #[getter]
+    fn norm(&self) -> Option<(f64, f64)> {
+        match &self.inner {
+            UnitGate::Head {
+                norm: Some(norm), ..
+            } => Some((norm.dim, norm.eps)),
+            _ => None,
+        }
+    }
+
+    /// The gate value of the unit's readback `act` (any shape, flattened);
+    /// `proj` is the last row of `attn.proj` for a head behind a normed
+    /// mixer output.
+    #[pyo3(signature = (act, proj=None))]
+    fn value(
+        &self,
+        py: Python<'_>,
+        act: AnyArray<'_>,
+        proj: Option<AnyArray<'_>>,
+    ) -> PyResult<f64> {
+        let proj = proj.as_ref().map(flat);
+        core(py, self.inner.score(&flat(&act), proj.as_deref()))
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "UnitGate(kind={:?}, scale={:?})",
+            self.inner.kind().namespace(),
+            self.inner.scale()
+        )
+    }
+}
+
 // ------------------------------------------------------------------- lens ---
 
 /// Check an S→R crossover band (`ValueError` unless `0 ≤ lo ≤ hi ≤ 1`).
@@ -560,7 +673,9 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("SCALE_FLOOR_SHARE", scales::SCALE_FLOOR_SHARE)?;
     m.add("DEFAULT_BAND_LO", lens::DEFAULT_BAND_LO)?;
     m.add("DEFAULT_BAND_HI", lens::DEFAULT_BAND_HI)?;
+    m.add("UNIT_SCALE_FLOOR", drowse_core::reads::UNIT_SCALE_FLOOR)?;
     m.add_class::<PyGeometryProbe>()?;
+    m.add_class::<PyUnitGate>()?;
     m.add_function(wrap_pyfunction!(parse_gate_ref, m)?)?;
     m.add_function(wrap_pyfunction!(validate_gate_channel, m)?)?;
     m.add_function(wrap_pyfunction!(rank_nearest, m)?)?;

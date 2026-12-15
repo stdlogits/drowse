@@ -7,18 +7,21 @@
 //! that will produce it. [`geometry`] is the geometry family: the attach
 //! algebra (whitened factors, bandwidths, the label scale) and the f64 host
 //! read with its nearest/assignment ranking. [`scales`] holds the unit taps'
-//! reading scales and [`lens`] the lens family's depth weights and its
-//! read-covector raise. Model weights and lens/SAE matrices never enter core;
+//! reading scales, [`unit_gate`] how a unit tap's readback becomes its gate
+//! value, and [`lens`] the lens family's depth weights and its read-covector
+//! raise. Model weights and lens/SAE matrices never enter core;
 //! a read is given its rows.
 
 pub mod gate;
 pub mod geometry;
 pub mod lens;
 pub mod scales;
+pub mod unit_gate;
 
 use serde::Serialize;
 
 pub use gate::{Channel, GateRef, ReadFamily};
+pub use unit_gate::{MixerNorm, UNIT_SCALE_FLOOR, UnitGate};
 
 /// One probe a program reads back each forward (once per distinct gated
 /// probe, in first-use order). Which family serves it is the host's roster

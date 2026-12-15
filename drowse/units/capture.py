@@ -37,6 +37,7 @@ from typing import Any
 import torch
 import torch.nn as nn
 
+from drowse import _core
 from drowse.model.anatomy import LayerAnatomy, SparseMLP, experts_call
 from drowse.model.units import head_write_matrix
 from drowse.units.runtime import UnitSite
@@ -44,8 +45,8 @@ from drowse.units.stats import ScaleSource
 
 #: Numeric guard under a unit's reading scale (already soft-floored,
 #: :class:`~drowse.units.stats.UnitScales`), for a layer whose units never
-#: fired.
-SCALE_FLOOR = 1e-6
+#: fired; drowse-core's, which scores melatonin's unit readbacks with it.
+SCALE_FLOOR: float = _core.UNIT_SCALE_FLOOR
 
 
 @dataclass(frozen=True, eq=False)
