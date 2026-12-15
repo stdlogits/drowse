@@ -6411,7 +6411,7 @@
      "down_needed": {}
     },
     "wire": {
-     "json_sha256": "bb68e116a38df2bb2ec81d8beb2161c65f19ce68c59dd64e0e1e84b10f75775c",
+     "json_sha256": "8b83d85237c3c25ff7c3394a86535290faaa9c3c3549f14a15655ed9abecf9d0",
      "state_slots": {
       "drowse.foot.0": 2,
       "drowse.foot.1": 2,
@@ -6422,9 +6422,12 @@
       {
        "op": "custom_wgsl",
        "site": "blocks.0.resid_post",
-       "source": "sha256:15b33477bce9c60500dd14950bf9ee599593bcae6e30f36f4c07d108dd43dc0e",
+       "source": "sha256:e2bcef29a38c18b723330d15b4da856465240ddb4badfa8ab9195d4a909ef34d",
        "entry_point": "main",
        "params_buf_idx": 0,
+       "uniforms": [
+        1
+       ],
        "state_slot": "drowse.foot.0",
        "workgroups": {
         "kind": "per_row"
@@ -6444,9 +6447,12 @@
       {
        "op": "custom_wgsl",
        "site": "blocks.1.resid_post",
-       "source": "sha256:15b33477bce9c60500dd14950bf9ee599593bcae6e30f36f4c07d108dd43dc0e",
+       "source": "sha256:e2bcef29a38c18b723330d15b4da856465240ddb4badfa8ab9195d4a909ef34d",
        "entry_point": "main",
        "params_buf_idx": 2,
+       "uniforms": [
+        1
+       ],
        "state_slot": "drowse.foot.1",
        "workgroups": {
         "kind": "per_row"
@@ -6458,9 +6464,12 @@
       {
        "op": "custom_wgsl",
        "site": "blocks.2.resid_post",
-       "source": "sha256:15b33477bce9c60500dd14950bf9ee599593bcae6e30f36f4c07d108dd43dc0e",
+       "source": "sha256:e2bcef29a38c18b723330d15b4da856465240ddb4badfa8ab9195d4a909ef34d",
        "entry_point": "main",
        "params_buf_idx": 3,
+       "uniforms": [
+        1
+       ],
        "state_slot": "drowse.foot.2",
        "workgroups": {
         "kind": "per_row"
@@ -6480,9 +6489,12 @@
       {
        "op": "custom_wgsl",
        "site": "blocks.3.resid_post",
-       "source": "sha256:15b33477bce9c60500dd14950bf9ee599593bcae6e30f36f4c07d108dd43dc0e",
+       "source": "sha256:e2bcef29a38c18b723330d15b4da856465240ddb4badfa8ab9195d4a909ef34d",
        "entry_point": "main",
        "params_buf_idx": 5,
+       "uniforms": [
+        1
+       ],
        "state_slot": "drowse.foot.3",
        "workgroups": {
         "kind": "per_row"
@@ -6561,46 +6573,58 @@
      {
       "layer": 0,
       "index": 0,
-      "source_sha256": "15b33477bce9c60500dd14950bf9ee599593bcae6e30f36f4c07d108dd43dc0e",
+      "source_sha256": "e2bcef29a38c18b723330d15b4da856465240ddb4badfa8ab9195d4a909ef34d",
       "entry_point": "main",
       "params": {
        "len": 128,
        "sha256": "f9574544792dcecccdbb761fc56f3cd6d385f98c29be7cbad3e3d049f31078d5"
       },
-      "state_len": 2
+      "state_len": 2,
+      "uniforms": [
+       1
+      ]
      },
      {
       "layer": 1,
       "index": 0,
-      "source_sha256": "15b33477bce9c60500dd14950bf9ee599593bcae6e30f36f4c07d108dd43dc0e",
+      "source_sha256": "e2bcef29a38c18b723330d15b4da856465240ddb4badfa8ab9195d4a909ef34d",
       "entry_point": "main",
       "params": {
        "len": 157,
        "sha256": "e75c97401cd0db42d7d41c6cfcdfab136e950fd0e57bec2d5ded85e2a80c57ac"
       },
-      "state_len": 2
+      "state_len": 2,
+      "uniforms": [
+       1
+      ]
      },
      {
       "layer": 2,
       "index": 0,
-      "source_sha256": "15b33477bce9c60500dd14950bf9ee599593bcae6e30f36f4c07d108dd43dc0e",
+      "source_sha256": "e2bcef29a38c18b723330d15b4da856465240ddb4badfa8ab9195d4a909ef34d",
       "entry_point": "main",
       "params": {
        "len": 128,
        "sha256": "6d60422f8a44849355fede6c31b7e0daff006e9dedcc3389f4e5786e94472e30"
       },
-      "state_len": 2
+      "state_len": 2,
+      "uniforms": [
+       1
+      ]
      },
      {
       "layer": 3,
       "index": 0,
-      "source_sha256": "15b33477bce9c60500dd14950bf9ee599593bcae6e30f36f4c07d108dd43dc0e",
+      "source_sha256": "e2bcef29a38c18b723330d15b4da856465240ddb4badfa8ab9195d4a909ef34d",
       "entry_point": "main",
       "params": {
        "len": 157,
        "sha256": "715259529fadd8377060303273d12ebc061e0e8bb0924f6fe5b3033fd6baa382"
       },
-      "state_len": 2
+      "state_len": 2,
+      "uniforms": [
+       1
+      ]
      }
     ],
     "frames": [
@@ -6731,7 +6755,7 @@
      "down_needed": {}
     },
     "wire": {
-     "json_sha256": "5255739f83e83965f18dea47801edaef066467a82cda3c9ea34e8018e3cf11a2",
+     "json_sha256": "85f58bbe07c24dccf011b33f6b2c5f24da1b823e5e7afc1cc23769202651c59b",
      "state_slots": {
       "drowse.foot.0": 2,
       "drowse.foot.1": 2,
@@ -6742,9 +6766,12 @@
       {
        "op": "custom_wgsl",
        "site": "blocks.0.resid_post",
-       "source": "sha256:15b33477bce9c60500dd14950bf9ee599593bcae6e30f36f4c07d108dd43dc0e",
+       "source": "sha256:e2bcef29a38c18b723330d15b4da856465240ddb4badfa8ab9195d4a909ef34d",
        "entry_point": "main",
        "params_buf_idx": 0,
+       "uniforms": [
+        1
+       ],
        "state_slot": "drowse.foot.0",
        "workgroups": {
         "kind": "per_row"
@@ -6756,9 +6783,12 @@
       {
        "op": "custom_wgsl",
        "site": "blocks.1.resid_post",
-       "source": "sha256:15b33477bce9c60500dd14950bf9ee599593bcae6e30f36f4c07d108dd43dc0e",
+       "source": "sha256:e2bcef29a38c18b723330d15b4da856465240ddb4badfa8ab9195d4a909ef34d",
        "entry_point": "main",
        "params_buf_idx": 1,
+       "uniforms": [
+        1
+       ],
        "state_slot": "drowse.foot.1",
        "workgroups": {
         "kind": "per_row"
@@ -6770,9 +6800,12 @@
       {
        "op": "custom_wgsl",
        "site": "blocks.2.resid_post",
-       "source": "sha256:15b33477bce9c60500dd14950bf9ee599593bcae6e30f36f4c07d108dd43dc0e",
+       "source": "sha256:e2bcef29a38c18b723330d15b4da856465240ddb4badfa8ab9195d4a909ef34d",
        "entry_point": "main",
        "params_buf_idx": 2,
+       "uniforms": [
+        1
+       ],
        "state_slot": "drowse.foot.2",
        "workgroups": {
         "kind": "per_row"
@@ -6784,9 +6817,12 @@
       {
        "op": "custom_wgsl",
        "site": "blocks.3.resid_post",
-       "source": "sha256:15b33477bce9c60500dd14950bf9ee599593bcae6e30f36f4c07d108dd43dc0e",
+       "source": "sha256:e2bcef29a38c18b723330d15b4da856465240ddb4badfa8ab9195d4a909ef34d",
        "entry_point": "main",
        "params_buf_idx": 3,
+       "uniforms": [
+        1
+       ],
        "state_slot": "drowse.foot.3",
        "workgroups": {
         "kind": "per_row"
@@ -6891,46 +6927,58 @@
      {
       "layer": 0,
       "index": 0,
-      "source_sha256": "15b33477bce9c60500dd14950bf9ee599593bcae6e30f36f4c07d108dd43dc0e",
+      "source_sha256": "e2bcef29a38c18b723330d15b4da856465240ddb4badfa8ab9195d4a909ef34d",
       "entry_point": "main",
       "params": {
        "len": 128,
        "sha256": "73e02dab67ccf530dfa14716043285d0b6e9efd093237d97c93df218dbf32efb"
       },
-      "state_len": 2
+      "state_len": 2,
+      "uniforms": [
+       1
+      ]
      },
      {
       "layer": 1,
       "index": 0,
-      "source_sha256": "15b33477bce9c60500dd14950bf9ee599593bcae6e30f36f4c07d108dd43dc0e",
+      "source_sha256": "e2bcef29a38c18b723330d15b4da856465240ddb4badfa8ab9195d4a909ef34d",
       "entry_point": "main",
       "params": {
        "len": 157,
        "sha256": "d07234d17483fba2ef30fd1a5298bbb08a6f65898ed219724fdd595e90232a3c"
       },
-      "state_len": 2
+      "state_len": 2,
+      "uniforms": [
+       1
+      ]
      },
      {
       "layer": 2,
       "index": 0,
-      "source_sha256": "15b33477bce9c60500dd14950bf9ee599593bcae6e30f36f4c07d108dd43dc0e",
+      "source_sha256": "e2bcef29a38c18b723330d15b4da856465240ddb4badfa8ab9195d4a909ef34d",
       "entry_point": "main",
       "params": {
        "len": 128,
        "sha256": "c9bc3a789f0f3f29ad2d64976008f34bea6bcd1e9a48c358ba5e0514e2bdcc16"
       },
-      "state_len": 2
+      "state_len": 2,
+      "uniforms": [
+       1
+      ]
      },
      {
       "layer": 3,
       "index": 0,
-      "source_sha256": "15b33477bce9c60500dd14950bf9ee599593bcae6e30f36f4c07d108dd43dc0e",
+      "source_sha256": "e2bcef29a38c18b723330d15b4da856465240ddb4badfa8ab9195d4a909ef34d",
       "entry_point": "main",
       "params": {
        "len": 157,
        "sha256": "d022d656cd78c2d858245e8243f2cdb1bcbb5d39c6638e9375e39366487770b1"
       },
-      "state_len": 2
+      "state_len": 2,
+      "uniforms": [
+       1
+      ]
      }
     ],
     "frames": [

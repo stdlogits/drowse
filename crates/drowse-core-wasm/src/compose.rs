@@ -23,6 +23,7 @@ use drowse_core::fit::whitener::Whitener;
 use drowse_core::ir::{Control, LayerScope, Position};
 use drowse_core::program::{Program, ResidualWrite, SitePoint, TriggerState};
 use drowse_core::reads::Channel;
+use drowse_core::{CoreError, ErrorKind};
 use js_sys::{Array, Float32Array, Object};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -33,7 +34,7 @@ use crate::values::{
     f64_array, field, indices, is_absent, known_keys, layer_map, layer_object, layer_vectors,
     optional_field, put, row_arrays, rows_or_vector, string_map, vector,
 };
-use crate::{JsResult, core, from_js, share, to_js, type_error};
+use crate::{JsResult, core, core_error, from_js, share, to_js, type_error};
 
 #[wasm_bindgen(typescript_custom_section)]
 const TYPES: &'static str = r#"
@@ -59,8 +60,10 @@ export interface ReadOp { probe: string; channels: Channel[] }
 export interface GateSource { key: string; read: number; channel: Channel }
 /** Each gate's last score: aligned with `gateKeys` (NaN or null missing), or by key. */
 export type GateScores = ArrayLike<number | null> | Map<string, number> | Record<string, number>;
-/** A curved write packed for `curved.wgsl`. */
-export interface CurvedKernel { source: string; entry_point: string; params: Float32Array; state_len: number }
+/** A curved write packed for `curved.wgsl`, with the action's uniform scalars (`u0..`). */
+export interface CurvedKernel {
+  source: string; entry_point: string; params: Float32Array; state_len: number; uniforms: Uint32Array;
+}
 /** A scope entry for `resolveScopeRole`. */
 export type ScopeEntry =
   | { kind: "additive"; key: string }
@@ -552,10 +555,16 @@ impl JsProgram {
             .layers
             .get(&layer)
             .and_then(|ops| ops.residual.get(index))
-            .ok_or_else(|| type_error(format!("no residual write {index} at layer {layer}")))?;
+            .ok_or_else(|| {
+                core_error(CoreError::new(
+                    ErrorKind::Value,
+                    format!("no residual write {index} at layer {layer}"),
+                ))
+            })?;
         let ResidualWrite::Curved(curved) = write else {
-            return Err(type_error(format!(
-                "residual write {index} at layer {layer} is not curved"
+            return Err(core_error(CoreError::new(
+                ErrorKind::Value,
+                format!("residual write {index} at layer {layer} is not curved"),
             )));
         };
         let packed = core(drowse_core::curved_wgsl::pack_curved(curved))?;
@@ -571,6 +580,11 @@ impl JsProgram {
             &out,
             "state_len",
             &JsValue::from_f64(packed.state_len as f64),
+        );
+        put(
+            &out,
+            "uniforms",
+            &js_sys::Uint32Array::from(packed.uniforms.as_slice()).into(),
         );
         Ok(out.into())
     }

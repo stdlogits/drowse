@@ -426,6 +426,7 @@ impl<'a> Emitter<'a> {
                 source: kernel.source,
                 entry_point: kernel.entry_point,
                 params_buf_idx,
+                uniforms: kernel.uniforms,
                 state_slot: slot,
                 workgroups: Workgroups::PerRow,
                 positions: Positions::All,

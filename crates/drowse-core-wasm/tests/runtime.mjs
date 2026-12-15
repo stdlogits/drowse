@@ -96,8 +96,8 @@ test("frames take aligned or keyed scores; a missing score leaves its gate shut"
   assert.ok(wire.buffers.every((b) => b instanceof Float32Array));
   assert.equal(wire.mask(open).length, wire.numActions);
   assert.throws(() => wire.mask(Uint8Array.from([1])), { name: "ValueError" });
-  assert.throws(() => program.packCurved(1), { name: "TypeError", message: /not curved/ });
-  assert.throws(() => program.packCurved(0, 5), { name: "TypeError", message: /no residual write/ });
+  assert.throws(() => program.packCurved(1), { name: "ValueError", message: /not curved/ });
+  assert.throws(() => program.packCurved(0, 5), { name: "ValueError", message: /no residual write/ });
 });
 
 test("unit gates read a tap's readback", () => {

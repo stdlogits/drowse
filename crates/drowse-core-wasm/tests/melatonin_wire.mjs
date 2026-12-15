@@ -145,6 +145,7 @@ function caseOut(spec) {
       entry_point: kernel.entry_point,
       params: f32Digest(kernel.params),
       state_len: kernel.state_len,
+      uniforms: Array.from(kernel.uniforms),
     };
   });
   const frames = [];

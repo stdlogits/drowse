@@ -91,6 +91,7 @@ pub(crate) enum Action {
         source: &'static str,
         entry_point: &'static str,
         params_buf_idx: usize,
+        uniforms: Vec<u32>,
         state_slot: String,
         workgroups: Workgroups,
         positions: Positions,

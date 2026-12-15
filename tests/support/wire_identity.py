@@ -611,10 +611,11 @@ def case_outputs(case: dict[str, Any], inputs: dict[str, Any], whitener: _core.W
         for index, op in enumerate(program.residual(layer)):
             if op["kind"] != "curved":
                 continue
-            source, entry, params, state_len = program.pack_curved(layer, index)
+            source, entry, params, state_len, uniforms = program.pack_curved(layer, index)
             curved.append({"layer": layer, "index": index,
                            "source_sha256": _sha(source.encode()), "entry_point": entry,
-                           "params": _f32_digest(params), "state_len": state_len})
+                           "params": _f32_digest(params), "state_len": state_len,
+                           "uniforms": list(uniforms)})
     frames = []
     for prefill, thinking, gen_step in inputs["states"]:
         for scores in case["scores"]:

@@ -16,7 +16,7 @@
 
 const WORKGROUP_SIZE: u32 = 128u;
 const MAX_RANK: u32 = 128u;
-const RANK_TILES: u32 = 32u; // MAX_RANK / 4
+const RANK_TILES: u32 = 32u; // MAX_RANK / 4, the most tiles `ctx.u0` may ask for
 
 const PI: f32 = 3.14159265358979323846;
 const TAU: f32 = 6.28318530717958647692;
@@ -76,7 +76,17 @@ struct HookContext {
     n_pos: u32,
     n_rows: u32,
     grid_x: u32,
-    _pad: u32,
+    flags: u32,
+    // The action's uniform scalars (bytes 48..80): u0 = ceil(rank / 4), the
+    // reduction's tile count; u1..u7 unused.
+    u0: u32,
+    u1: u32,
+    u2: u32,
+    u3: u32,
+    u4: u32,
+    u5: u32,
+    u6: u32,
+    u7: u32,
 };
 
 @group(0) @binding(0) var<storage, read_write> site_data: array<f32>;
@@ -1297,8 +1307,11 @@ fn main(
     workgroupBarrier();
 
     // Phase 1b: tiled cooperative reductions for q[0..rank] and h_basis[0..rank].
-    // Fixed outer bound keeps every workgroupBarrier() in uniform control flow.
-    for (var tile: u32 = 0u; tile < RANK_TILES; tile = tile + 1u) {
+    // The bound is a uniform (`ctx.u0`, capped at RANK_TILES), so every
+    // workgroupBarrier() stays in uniform control flow and a rank-R write runs
+    // ceil(R / 4) tiles rather than all RANK_TILES.
+    let tiles = min(ctx.u0, RANK_TILES);
+    for (var tile: u32 = 0u; tile < tiles; tile = tile + 1u) {
         let r_base = tile * 4u;
         if (r_base < rank) {
             let count = min(4u, rank - r_base);

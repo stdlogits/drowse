@@ -108,8 +108,10 @@ export interface ReadOp { probe: string; channels: Channel[] }
 export interface GateSource { key: string; read: number; channel: Channel }
 /** Each gate's last score: aligned with `gateKeys` (NaN or null missing), or by key. */
 export type GateScores = ArrayLike<number | null> | Map<string, number> | Record<string, number>;
-/** A curved write packed for `curved.wgsl`. */
-export interface CurvedKernel { source: string; entry_point: string; params: Float32Array; state_len: number }
+/** A curved write packed for `curved.wgsl`, with the action's uniform scalars (`u0..`). */
+export interface CurvedKernel {
+    source: string; entry_point: string; params: Float32Array; state_len: number; uniforms: Uint32Array;
+}
 /** A scope entry for `resolveScopeRole`. */
 export type ScopeEntry =
 | { kind: "additive"; key: string }

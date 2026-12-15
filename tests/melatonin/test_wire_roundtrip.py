@@ -56,8 +56,11 @@ def test_melatonin_decodes_the_emitted_wire(
                 np.testing.assert_array_equal(
                     buffers[theirs[key]], wire.buffers[value],
                 )
+            elif key == "uniforms":  # melatonin keeps all eight, zero-padded
+                assert theirs[key] == value + [0] * (8 - len(value)), (ours, theirs)
             else:
                 assert theirs[key] == value, (key, ours, theirs)
+    assert json.loads(again).get("state_slots", {}) == emitted.get("state_slots", {})
     prepared = model.prepare_hooks_from_wire(wire.json, wire.buffers)
     assert prepared.num_actions == wire.num_actions
     prepared.set_active(wire.mask(program.frame(prefill=True)))

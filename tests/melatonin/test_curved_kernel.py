@@ -1,7 +1,7 @@
 """Live Metal/WebGPU parity for `curved.wgsl` through melatonin-py.
 
 Runs `drowse_core::curved_wgsl::pack_curved` through melatonin's own
-`HookProgram.custom_wgsl(..., workgroups="per_row", state_slot=...)` at a live
+`HookProgram.custom_wgsl(..., workgroups="per_row", uniforms=..., state_slot=...)` at a live
 `blocks.{L}.resid_post` site, and compares per-row `resid_post` and carried
 `StateBank` feet against:
 
@@ -291,7 +291,7 @@ def _run_three_way(
     """Run one curved op on `model` via melatonin-py (`PerRow` + `StateBank`),
     torch `CurvedOp` (CPU fp32), and `_core.reference` (f64) on the exact same
     per-step pre-hook residuals, returning max errors."""
-    source, entry_point, packed_params, state_len = program.pack_curved(layer, 0)
+    source, entry_point, packed_params, state_len, uniforms = program.pack_curved(layer, 0)
     params = packed_params if params_override is None else params_override
     n = domain.intrinsic_dim
     assert state_len == n + 1
@@ -307,7 +307,7 @@ def _run_three_way(
         entry_point=entry_point,
         params=params,
         state_slot=slot,
-        workgroups="per_row",
+        workgroups="per_row", uniforms=uniforms,
         positions=positions,
     )
     hooks.read(site, tag="post")
@@ -562,13 +562,13 @@ def test_binding_soft_norm_cap(
     )
 
     # Confirm the cap genuinely binds on at least one row.
-    source, entry_point, params, state_len = program.pack_curved(layer, 0)
+    source, entry_point, params, state_len, uniforms = program.pack_curved(layer, 0)
     site = f"blocks.{layer}.resid_post"
     hooks = mn.HookProgram()
     hooks.read(site, tag="pre")
     hooks.custom_wgsl(
         site, source, entry_point=entry_point, params=params,
-        state_slot="cap_foot", workgroups="per_row",
+        state_slot="cap_foot", workgroups="per_row", uniforms=uniforms,
     )
     hooks.read(site, tag="post")
     sess = qwen3_tiny.new_session(max_seq=32)
@@ -629,7 +629,7 @@ def test_along_zero_identity_and_pure_onto(
     assert errs_onto["max_rel_ref"] < 1e-4, errs_onto
 
     # 2) along = 0, onto = 0 identity (override packed header + write dict).
-    source, entry_point, params, state_len = program_onto.pack_curved(layer, 0)
+    source, entry_point, params, state_len, uniforms = program_onto.pack_curved(layer, 0)
     params_id = params.copy()
     params_id[_H_ALONG] = 0.0
     params_id[_H_ONTO] = 0.0
@@ -642,7 +642,7 @@ def test_along_zero_identity_and_pure_onto(
     hooks.read(site, tag="pre")
     hooks.custom_wgsl(
         site, source, entry_point=entry_point, params=params_id,
-        state_slot="id_foot", workgroups="per_row",
+        state_slot="id_foot", workgroups="per_row", uniforms=uniforms,
     )
     hooks.read(site, tag="post")
     sess = qwen3_tiny.new_session(max_seq=32)
@@ -689,7 +689,7 @@ def test_session_reset_and_zero_state_return_foot_to_cold(
         along=0.4,
         onto=0.25,
     )
-    source, entry_point, params, state_len = program.pack_curved(layer, 0)
+    source, entry_point, params, state_len, uniforms = program.pack_curved(layer, 0)
     n = domain.intrinsic_dim
     site = f"blocks.{layer}.resid_post"
     slot = "reset_foot"
@@ -698,7 +698,7 @@ def test_session_reset_and_zero_state_return_foot_to_cold(
     hooks.read(site, tag="pre")
     hooks.custom_wgsl(
         site, source, entry_point=entry_point, params=params,
-        state_slot=slot, workgroups="per_row",
+        state_slot=slot, workgroups="per_row", uniforms=uniforms,
     )
     hooks.read(site, tag="post")
 
@@ -804,13 +804,13 @@ def test_sphere_pole_near_and_at_south_pole(
         along=0.3,
         onto=0.2,
     )
-    source, entry_point, params, state_len = program_pole.pack_curved(layer, 0)
+    source, entry_point, params, state_len, uniforms = program_pole.pack_curved(layer, 0)
     site = f"blocks.{layer}.resid_post"
     hooks = mn.HookProgram()
     hooks.read(site, tag="pre")
     hooks.custom_wgsl(
         site, source, entry_point=entry_point, params=params,
-        state_slot="pole_foot", workgroups="per_row",
+        state_slot="pole_foot", workgroups="per_row", uniforms=uniforms,
     )
     hooks.read(site, tag="post")
     sess = qwen3_tiny.new_session(max_seq=32)
@@ -865,14 +865,14 @@ def test_multi_batch_and_high_rank_tiling(
     )
     assert write["basis"].shape[0] == 18
 
-    source, entry_point, params, state_len = program.pack_curved(layer, 0)
+    source, entry_point, params, state_len, uniforms = program.pack_curved(layer, 0)
     site = f"blocks.{layer}.resid_post"
     slot = "batch_foot"
     hooks = mn.HookProgram()
     hooks.read(site, tag="pre")
     hooks.custom_wgsl(
         site, source, entry_point=entry_point, params=params,
-        state_slot=slot, workgroups="per_row",
+        state_slot=slot, workgroups="per_row", uniforms=uniforms,
     )
     hooks.read(site, tag="post")
 

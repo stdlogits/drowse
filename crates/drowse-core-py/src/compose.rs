@@ -36,6 +36,16 @@ use super::{TriggerWire, core, layers_in, position_in, trigger_in, trigger_out};
 
 // ----------------------------------------------------------- conversions ---
 
+/// `pack_curved`'s answer: the WGSL source, its entry point, the packed
+/// params, the foot's state length and the action's uniforms.
+type PackedCurved<'py> = (
+    &'static str,
+    &'static str,
+    Bound<'py, PyArray1<f32>>,
+    usize,
+    Vec<u32>,
+);
+
 fn control_of(trigger: Option<TriggerWire>) -> PyResult<Control> {
     trigger.map_or(Ok(Control::BOTH), trigger_in)
 }
@@ -593,7 +603,7 @@ impl PyProgram {
         py: Python<'py>,
         layer: u32,
         index: usize,
-    ) -> PyResult<(&'static str, &'static str, Bound<'py, PyArray1<f32>>, usize)> {
+    ) -> PyResult<PackedCurved<'py>> {
         let write = self
             .inner
             .layers
@@ -613,6 +623,7 @@ impl PyProgram {
             packed.entry_point,
             PyArray1::from_vec(py, packed.params),
             packed.state_len,
+            packed.uniforms,
         ))
     }
 }

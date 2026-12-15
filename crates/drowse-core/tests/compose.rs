@@ -946,6 +946,7 @@ fn a_curved_write_lowers_to_the_curved_kernel_on_melatonin() -> Result<()> {
     );
     assert_eq!(actions[0]["positions"], serde_json::json!({"kind": "all"}));
     assert_eq!(actions[0]["state_slot"], "drowse.foot.0");
+    assert_eq!(actions[0]["uniforms"], serde_json::json!(kernel.uniforms));
     assert_eq!(actions.last().unwrap()["op"], "add");
     let params = actions[0]["params_buf_idx"].as_u64().unwrap() as usize;
     assert_eq!(wire.buffers[params], kernel.params);

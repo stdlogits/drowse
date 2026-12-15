@@ -125,6 +125,10 @@ pub struct CurvedKernel {
     pub entry_point: &'static str,
     pub params: Vec<f32>,
     pub state_len: usize,
+    /// The action's uniform scalars (`HookContext.u0..`): `u0` is the
+    /// number of 4-row tiles the reduction loop runs, `ceil(rank / 4)`,
+    /// uniform so the loop's barriers stay in uniform control flow.
+    pub uniforms: Vec<u32>,
 }
 
 fn value_err(msg: impl Into<String>) -> CoreError {
@@ -372,6 +376,7 @@ pub fn pack_curved(op: &program::Curved) -> Result<CurvedKernel> {
         entry_point: CURVED_ENTRY_POINT,
         params,
         state_len: n + 1,
+        uniforms: vec![rank.div_ceil(4) as u32],
     })
 }
 
@@ -546,6 +551,7 @@ mod tests {
             assert_eq!(packed.source, CURVED_WGSL);
             assert_eq!(packed.entry_point, CURVED_ENTRY_POINT);
             assert_eq!(packed.state_len, n + 1);
+            assert_eq!(packed.uniforms, vec![rank.div_ceil(4) as u32]);
 
             let p = &packed.params;
             assert_eq!(p[H_DOMAIN_KIND] as u32, expected_tag);
