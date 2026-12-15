@@ -15,7 +15,8 @@ export interface HostedModelOption {
   tier: "fastest" | "balanced" | "quality";
   name: string;
   sourceUrl: string;
-  license: ModelLicense;
+  /** Null for a lineup entry the catalog does not list (it is shown, never downloadable). */
+  license: ModelLicense | null;
   size: string;
   context: string;
   contextTokens: number;
