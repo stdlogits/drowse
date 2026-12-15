@@ -673,7 +673,8 @@ def test_session_reset_and_zero_state_return_foot_to_cold(
     qwen3_tiny_baseline: dict[int, np.ndarray],
 ) -> None:
     """`Session::reset` clears `StateBank` so re-creating the zeroed slot runs
-    cold from `origin` (`cold_steps`), and `zero_state` resets to cold in place."""
+    cold from `origin` (`cold_steps`), `zero_state` resets to cold in place,
+    and a sequence start (`HOOK_FLAG_COLD`) runs cold over a warm foot."""
     layer = 1
     d_model = qwen3_tiny.info["hidden_size"]
     anchor = qwen3_tiny_baseline[layer].mean(axis=0)
@@ -741,6 +742,19 @@ def test_session_reset_and_zero_state_return_foot_to_cold(
     )
     assert _rel_row_error(post_zero, ref_cold2) < 1e-4
     assert _foot_error(domain, sess.read_state(slot)[:n], np.asarray(ref_feet_cold2[0])) < 1e-4
+
+    # A forward that starts a sequence runs cold even over a warm foot:
+    # melatonin sets HOOK_FLAG_COLD at position 0 of a prefill.
+    sess.reset()
+    sess.create_state_zeros(slot, state_len)
+    sess.set_state(slot, warm_state)
+    out_fresh = qwen3_tiny.forward([11], session=sess, hooks=hooks, return_logits=False)
+    pre_fresh = np.asarray(out_fresh.reads["pre"][0], dtype=np.float32)
+    post_fresh = np.asarray(out_fresh.reads["post"][0], dtype=np.float32)
+    ref_fresh, _ = program.reference_residual(
+        layer, pre_fresh.astype(np.float64), [True], [None],
+    )
+    assert _rel_row_error(post_fresh, ref_fresh) < 1e-4
 
 
 def test_sphere_pole_near_and_at_south_pole(
@@ -814,6 +828,10 @@ def test_sphere_pole_near_and_at_south_pole(
     )
     hooks.read(site, tag="post")
     sess = qwen3_tiny.new_session(max_seq=32)
+    # A prefill first, so the step below continues a sequence (melatonin clears
+    # HOOK_FLAG_COLD) and may run warm.
+    sess.create_state_zeros("pole_foot", state_len)
+    qwen3_tiny.forward([1, 7, 19], session=sess, hooks=hooks, return_logits=False)
     # Pre-seed the StateBank with a warm foot sitting directly at the south pole
     # `(theta = pi, phi = 0.7)` (as happens after a previous step clamps to pi).
     sess.set_state("pole_foot", np.array([math.pi, 0.7, 1.0], dtype=np.float32))

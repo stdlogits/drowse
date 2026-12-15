@@ -8,11 +8,18 @@
 //! - `state[0..n]`: the carried pre-slide foot in authoring coordinates;
 //! - `state[n]`: warm flag (`0.0` = cold, `1.0` = warm).
 //!
-//! On a multi-row forward (`seq_len > 1` or `n_rows > 1`) or when `state[n] == 0.0`,
-//! every selected row seeds from `origin` for `cold_steps` Gauss-Newton steps;
-//! on a single-row warm forward (`seq_len == 1 && n_rows == 1 && state[n] != 0.0`),
-//! it seeds from `state[0..n]` for `warm_steps`. Only the last selected row
-//! (`row == n_rows - 1`) stores its pre-slide foot and sets `state[n] = 1.0`.
+//! On a forward that starts a sequence (melatonin sets `HOOK_FLAG_COLD`, bit 0
+//! of `HookContext.flags`), a multi-row forward (`seq_len > 1` or `n_rows > 1`)
+//! or when `state[n] == 0.0`, every selected row seeds from `origin` for
+//! `cold_steps` Gauss-Newton steps; on a single-row warm forward that continues
+//! a sequence, it seeds from `state[0..n]` for `warm_steps`. Only the last
+//! selected row (`row == n_rows - 1`) stores its pre-slide foot and sets
+//! `state[n] = 1.0`.
+//!
+//! # Uniforms (`HookContext.u0..u7`)
+//!
+//! `u0` is the reduction's tile count, `ceil(rank / 4)` ([`CurvedKernel::uniforms`]);
+//! the rest are unused.
 //!
 //! # Parameter buffer layout (`@binding(2)`, flat `f32`)
 //!

@@ -17,6 +17,7 @@
 const WORKGROUP_SIZE: u32 = 128u;
 const MAX_RANK: u32 = 128u;
 const RANK_TILES: u32 = 32u; // MAX_RANK / 4, the most tiles `ctx.u0` may ask for
+const HOOK_FLAG_COLD: u32 = 1u; // `ctx.flags` bit 0: this forward starts a sequence
 
 const PI: f32 = 3.14159265358979323846;
 const TAU: f32 = 6.28318530717958647692;
@@ -1178,10 +1179,12 @@ fn solve_curved_row(row: u32) {
         params[H_ORIGIN + 3u],
     );
 
-    // Cold vs warm seed: warm only on a 1-row forward when the warm flag is set.
-    // On multi-row forwards (`seq_len > 1` or `n_rows > 1`), no workgroup reads
-    // `state` and only the last row writes it, avoiding any cross-workgroup race.
-    let is_warm = (ctx.seq_len == 1u) && (ctx.n_rows == 1u) && (state[n] != 0.0);
+    // Cold vs warm seed: warm only on a 1-row forward that continues a sequence
+    // (melatonin clears HOOK_FLAG_COLD) when the warm flag is set. On multi-row
+    // forwards (`seq_len > 1` or `n_rows > 1`), no workgroup reads `state` and
+    // only the last row writes it, avoiding any cross-workgroup race.
+    let is_warm = ((ctx.flags & HOOK_FLAG_COLD) == 0u) && (ctx.seq_len == 1u)
+        && (ctx.n_rows == 1u) && (state[n] != 0.0);
     var p = origin;
     var steps = cold_steps;
     if (is_warm) {
