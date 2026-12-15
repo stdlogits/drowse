@@ -45,8 +45,22 @@ AFFINE_CASES = [
      "2 a@when:head/L1h1>0.5 + !neuron/L2n5@when:neuron/L1n3>0.1 + 0.3 b@after:4", True),
     ("moe-sparse-ablations", "qwen3_moe",
      "!neuron/L1n5 + 0.5 !expert/L2e3 + 0.5 !neuron/L2n40@response + 0.3 a", False),
+    # A gate reads a unit before the forward's writes at its site (DESIGN.md
+    # §8, decision 12): a unit its own term ablates reads as the model made
+    # it, so the gate does not switch itself off.
+    ("qwen3-self-gated-ablations", "qwen3",
+     "!neuron/L1n3@when:neuron/L1n3>0.1 + !head/L2h0@when:head/L2h0>0.5 + 0.3 a", True),
+    ("gemma3-self-gated-ablations", "gemma3_text",
+     "!neuron/L1n3@when:neuron/L1n3>0.1 + !head/L1h1@when:head/L1h1>0.5 + 0.3 a", True),
+    # The expert gate reads expert 1 before its ablation, but after its
+    # neuron 24's (an earlier site: the expert's output is computed from it).
     ("moe-expert-gates", "qwen3_moe",
-     "!expert/L1e1@when:head/L0h0>0.5 + 0.5 a@when:expert/L3e2>0.2", True),
+     "!expert/L1e1@when:head/L0h0>0.4 + !neuron/L1n24 + 0.5 a@when:expert/L1e1>0.3", True),
+    # An expert ablated with one of its own neurons scales the neuron's edit
+    # (layer 1: one control; layer 2: two).
+    ("moe-expert-own-neuron", "qwen3_moe",
+     "0.5 !expert/L1e1 + !neuron/L1n24 + 0.5 !expert/L2e4@response + !neuron/L2n73 + 0.3 a",
+     False),
 ]
 
 CURVED_CASES = [

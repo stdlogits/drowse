@@ -455,6 +455,20 @@ fn reads_follow_the_writes_and_share_residual_rows() {
     for read in &acts[2..] {
         assert_eq!(read["positions"], serde_json::json!({"kind": "last"}));
     }
+    // A unit tap reads its site before the writes there (melatonin's
+    // pre-write pass, ids unchanged); residual and projection rows follow
+    // them, and leave the flag out (melatonin's default).
+    let before: Vec<Option<bool>> = acts[2..]
+        .iter()
+        .map(|read| {
+            read.get("before_writes")
+                .and_then(serde_json::Value::as_bool)
+        })
+        .collect();
+    assert_eq!(
+        before,
+        [Some(true), None, None, Some(true), None, Some(true)]
+    );
     assert_eq!(
         wire.reads,
         vec![

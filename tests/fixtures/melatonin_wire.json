@@ -5449,7 +5449,7 @@
      "down_needed": {}
     },
     "wire": {
-     "json_sha256": "fc96b1f16d44fe1d8e277720fdcd3b3c456b9ddc2dce66457bce2373326d02f1",
+     "json_sha256": "468816656bd2b51dee877337e1ac0a3c0169880f02f8326104effe430772d06d",
      "state_slots": {},
      "actions": [
       {
@@ -5514,7 +5514,8 @@
        "unit_width": 1,
        "positions": {
         "kind": "last"
-       }
+       },
+       "before_writes": true
       },
       {
        "op": "read_units",
@@ -5526,7 +5527,8 @@
        "unit_width": 2,
        "positions": {
         "kind": "last"
-       }
+       },
+       "before_writes": true
       },
       {
        "op": "read",
@@ -5741,7 +5743,7 @@
      }
     },
     "wire": {
-     "json_sha256": "5150f22c6ba6e39077f181fac71ee5a94107af68a4e8df47167e1fdbaa26fbc2",
+     "json_sha256": "bd2b2b3b2830655612b64e88897487435436eaf2b9df50cdd54d56c2306a14ac",
      "state_slots": {},
      "actions": [
       {
@@ -5824,7 +5826,8 @@
        "unit_width": 1,
        "positions": {
         "kind": "last"
-       }
+       },
+       "before_writes": true
       }
      ],
      "buffers": [
@@ -6131,7 +6134,7 @@
      "down_needed": {}
     },
     "wire": {
-     "json_sha256": "d0be69895b51ea6ffd331bcb0fbba0f9d7452a1d7edd343cf8cc7868881f3c92",
+     "json_sha256": "7cb774ebacc4a5408e4f555361240044c4468b83dc6d81e58231f16d210a7fcf",
      "state_slots": {},
      "actions": [
       {
@@ -6219,7 +6222,8 @@
        "unit_width": 1,
        "positions": {
         "kind": "last"
-       }
+       },
+       "before_writes": true
       }
      ],
      "buffers": [
@@ -7245,7 +7249,7 @@
      "down_needed": {}
     },
     "wire": {
-     "json_sha256": "7292ac05982d669946bccf0ee7cbd629b417d50a2ffd3e7bb010e66eb55b0527",
+     "json_sha256": "9f93a76af7e6f35bdcc10ed543578e9f8544614176b8839dbb4a41e8354bf234",
      "state_slots": {},
      "actions": [
       {
@@ -7306,7 +7310,8 @@
        "unit_width": 2,
        "positions": {
         "kind": "last"
-       }
+       },
+       "before_writes": true
       },
       {
        "op": "read",
@@ -7326,7 +7331,8 @@
        "unit_width": 2,
        "positions": {
         "kind": "last"
-       }
+       },
+       "before_writes": true
       },
       {
        "op": "read_units",
@@ -7338,7 +7344,8 @@
        "unit_width": 1,
        "positions": {
         "kind": "last"
-       }
+       },
+       "before_writes": true
       },
       {
        "op": "read",

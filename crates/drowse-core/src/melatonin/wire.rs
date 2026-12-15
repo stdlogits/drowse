@@ -49,7 +49,15 @@ pub(crate) enum Workgroups {
     PerRow,
 }
 
-/// One action, tagged by `op`.
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// One action, tagged by `op`. A read with `before_writes` runs in
+/// melatonin's pre-write pass at its site: it sees the site before any
+/// write there, wherever it sits in `actions`, so appending it after the
+/// writes leaves their action ids alone (omitted when false, melatonin's
+/// default: the read follows the writes registered before it).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub(crate) enum Action {
@@ -57,6 +65,8 @@ pub(crate) enum Action {
         site: String,
         tag: String,
         positions: Positions,
+        #[serde(skip_serializing_if = "is_false")]
+        before_writes: bool,
     },
     ReadUnits {
         site: String,
@@ -64,6 +74,8 @@ pub(crate) enum Action {
         indices: Vec<u32>,
         unit_width: u32,
         positions: Positions,
+        #[serde(skip_serializing_if = "is_false")]
+        before_writes: bool,
     },
     Add {
         site: String,

@@ -20,13 +20,23 @@
 //! | dense unit write | `scale_shift_units` on `mlp.act` / `attn.z` (`keep`, `shift` per coordinate), from absolute position 1 |
 //! | sparse unit write | `scale_shift_units` on `mlp.act` (neurons) and `mlp.expert_norm` (experts) by `keep`, then `add{Σ biasₙ·downₙ + Σ biasₑ}` on `mlp.out`, all from position 1 |
 //! | curved write | the curved kernel ([`crate::curved_wgsl`]) as `custom_wgsl` with one workgroup per row, its foot and warm flag in a state slot the wire declares (`state_slots`; melatonin zeroes it on `Session::reset`), its tile count a uniform |
-//! | unit tap | `read_units` at the last position (a head behind a normed mixer also reads `attn.proj`) |
+//! | unit tap | `read_units` at the last position with `before_writes` (a head behind a normed mixer also reads `attn.proj`) |
 //! | residual probe | `read` of `resid_post` at the last position, one per layer, shared |
 //!
 //! Actions follow the program, layer by layer (unit writes, then residual
 //! writes, curved before affine), then the reads, so on every site the
-//! writes run in the program's order and the reads see them all. A read is
-//! always active; a write is active when its control fires.
+//! writes run in the program's order. A gate reads a unit before the
+//! forward's writes at its site (DESIGN.md §8, decision 12: a gate
+//! describes the model's state, not the echo of our own intervention), so a
+//! unit tap carries `before_writes` and melatonin runs it in its pre-write
+//! pass there; its action id still follows every write, so the ids the
+//! active mask indexes do not shift. Writes at earlier sites reach it: an
+//! expert's `mlp.expert_norm` is computed from its `mlp.act`, so it sees its
+//! neurons' keeps (the torch tap applies them too), and a head's `attn.proj`
+//! row, which no program writes, is the projection of the written `attn.z`.
+//! A residual probe reads `resid_post` after the writes there, as the torch
+//! capture does (see DESIGN.md §2.5). A read is always active; a write is
+//! active when its control fires.
 
 mod wire;
 
@@ -544,8 +554,10 @@ impl<'a> Emitter<'a> {
         Ok(())
     }
 
-    /// One read per program read, after every write; residual rows and
-    /// `attn.proj` rows are read once per layer and shared.
+    /// One read per program read, registered after every write: a unit tap
+    /// with `before_writes`, so it sees its site before the writes there; a
+    /// residual row after them. Residual rows and `attn.proj` rows are read
+    /// once per layer and shared.
     fn reads(&mut self) -> Result<Vec<WireRead>> {
         let mut residual: BTreeMap<u32, String> = BTreeMap::new();
         let mut projections: BTreeMap<u32, String> = BTreeMap::new();
@@ -580,6 +592,7 @@ impl<'a> Emitter<'a> {
                         indices: vec![unit.index],
                         unit_width,
                         positions: Positions::Last,
+                        before_writes: true,
                     },
                 );
                 let proj_tag = if unit.kind == UnitKind::Head && sites.attn_proj {
@@ -620,6 +633,7 @@ impl<'a> Emitter<'a> {
                 site: site(layer, point),
                 tag: tag.clone(),
                 positions: Positions::Last,
+                before_writes: false,
             },
         );
         seen.insert(layer, tag.clone());

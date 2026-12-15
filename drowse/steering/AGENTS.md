@@ -380,14 +380,16 @@ What melatonin can't run raises `UnexecutableProgramError` (422): a sparse
 write behind a normed MLP output (`mlp.proj`), a query-neuron tap, a curved
 write past the kernel's limits. `drowse/generation/melatonin.py` drives it.
 
-Two places the executors disagree by construction, both on sparse layers: a
-sparse unit tap reads the unablated activation in torch (the tap recomputes
-it from the experts' input) but the written one on melatonin (reads follow
-writes), so a gate on a sparse unit whose own layer ablates it, or ablates
-one of its neurons, reads differently; and ablating an expert and one of its
-own neurons together compounds on melatonin (the expert's `keep` scales the
-neuron's edit) where torch adds both corrections from the unablated
-activations. Dense taps read the written activation on both.
+Both executors read a unit before the forward's writes at its site and a
+residual probe after them (`drowse-core/DESIGN.md` §2.4, §8 decision 12):
+unit taps go out as `read_units` with `before_writes`, melatonin's pre-write
+pass at the site, and their action ids still follow the writes, so the
+active mask doesn't shift. Writes at an earlier site reach a read: an
+expert's read sees its neurons' ablations (`mlp.act` comes before
+`mlp.expert_norm`), and a head's sandwich-norm scale is read from
+`attn.proj`, after `attn.z` is written. An expert ablated with one of its
+own neurons compounds on both (the expert's keep scales the neuron's
+edit). The parity suite runs each of these.
 
 ### Gains
 

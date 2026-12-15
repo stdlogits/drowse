@@ -220,10 +220,14 @@ pub struct SparseExpert {
     pub bias: Vec<f32>,
 }
 
-/// A sparse layer's unit ablations under one control, applied as one
-/// correction to the experts' output computed from the unablated
-/// activations (groups do not see each other's edits). The executor reads
-/// the expert weights itself; the program carries no write rows.
+/// A sparse layer's unit ablations under one control. Each keep acts where
+/// the model computes the unit: a neuron's inside its expert, an expert's on
+/// the output its neurons (as written) make, so an expert ablated with one
+/// of its own neurons scales the neuron's edit; each bias adds to the
+/// experts' output. Groups under different controls compose the same way
+/// when both fire (keeps multiply, biases add), as melatonin's chained
+/// `mlp.act` and `mlp.expert_norm` writes do. The executor reads the expert
+/// weights itself; the program carries no write rows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SparseUnits {
     pub control: ControlId,
