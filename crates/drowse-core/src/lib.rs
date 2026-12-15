@@ -17,18 +17,28 @@
 //! RBF surfaces, domains and the foot solve, the σ-field, topology, fold,
 //! Procrustes, transfer, DLS and the geometry stage `fit::pipeline::fit_geometry`,
 //! bit-identical natively and under wasm32.
+//!
+//! Stage 3 holds composition and lowering: [`compose`] turns a resolved
+//! steering stack head into one backend-neutral [`program::Program`]
+//! (synthesis, gains, shares, κ compensation, the curved/affine
+//! orthogonalization, unit lowering), [`program::Program::frame`] evaluates
+//! its controls once per forward, and [`reference`] runs it in f64 to check
+//! the executors.
 
 #![forbid(unsafe_code)]
 
 pub mod bake;
+pub mod compose;
 pub mod error;
 pub mod fit;
 pub mod grammar;
 pub mod ir;
 pub mod layers;
 pub mod naming;
+pub mod program;
 pub mod pyfmt;
 mod pyfmt_printable;
+pub mod reference;
 pub mod selectors;
 
 pub use error::{CoreError, ErrorKind, Result};

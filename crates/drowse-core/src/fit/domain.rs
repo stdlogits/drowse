@@ -559,6 +559,129 @@ impl Domain {
     }
 }
 
+impl Domain {
+    /// The `along` step: translate the foot `p` by the neutral→target offset,
+    /// parallel-transported to `p` and scaled by `frac`, rather than sliding
+    /// it onto `target` (the fixed offset keeps the per-token spread). Flat
+    /// domains add `frac·(target − origin)`, periodic axes along the shorter
+    /// arc; the sphere and `RP²` transport the log map; the Klein quotient
+    /// flips the offset's `v` with the lift's orientation.
+    pub fn translate_foot(&self, p: &[f64], origin: &[f64], target: &[f64], frac: f64) -> Vec<f64> {
+        match self {
+            Domain::Box(axes) => {
+                let moved: Vec<f64> = axes
+                    .iter()
+                    .zip(p.iter().zip(origin.iter().zip(target)))
+                    .map(|(axis, (p, (o, t)))| {
+                        let mut delta = t - o;
+                        if axis.periodic {
+                            let half = axis.period / 2.0;
+                            delta = remainder(delta + half, axis.period) - half;
+                        }
+                        p + frac * delta
+                    })
+                    .collect();
+                self.clamp(&moved)
+            }
+            Domain::Custom { .. } => p
+                .iter()
+                .zip(origin.iter().zip(target))
+                .map(|(p, (o, t))| p + frac * (t - o))
+                .collect(),
+            Domain::Sphere(n) => {
+                let ep = sphere_embed(p, *n);
+                let eo = sphere_embed(origin, *n);
+                let et = sphere_embed(target, *n);
+                let offset = sphere_transport(&sphere_log(&eo, &et), &eo, &ep);
+                let scaled: Vec<f64> = offset.iter().map(|v| frac * v).collect();
+                sphere_clamp(&sphere_unembed(&sphere_exp(&ep, &scaled), *n), *n)
+            }
+            Domain::Klein => {
+                let (offset, _) = klein_lift(&self.clamp(origin), &self.clamp(target));
+                let (_, sign) = klein_lift(&self.clamp(origin), &self.clamp(p));
+                let base = self.clamp(p);
+                self.clamp(&[
+                    base[0] + frac * offset[0],
+                    base[1] + frac * offset[1] * sign,
+                ])
+            }
+            Domain::Projective => {
+                let eo = canonical(&sphere_embed(origin, 2));
+                let ep = nearest_antipode(&eo, &canonical(&sphere_embed(p, 2)));
+                let et = nearest_antipode(&eo, &canonical(&sphere_embed(target, 2)));
+                let offset = sphere_transport(&sphere_log(&eo, &et), &eo, &ep);
+                let scaled: Vec<f64> = offset.iter().map(|v| frac * v).collect();
+                self.clamp(&sphere_unembed(&sphere_exp(&ep, &scaled), 2))
+            }
+        }
+    }
+
+    /// Chordal distance between the embeddings of two clamped positions,
+    /// the metric nearest-node lookups use.
+    pub fn chordal_distance(&self, a: &[f64], b: &[f64]) -> f64 {
+        let ea = self.embed(&self.clamp(a));
+        let eb = self.embed(&self.clamp(b));
+        ea.iter()
+            .zip(&eb)
+            .map(|(x, y)| (x - y) * (x - y))
+            .sum::<f64>()
+            .sqrt()
+    }
+}
+
+/// The log map at unit vector `ea` toward `eb`, a tangent in `R^(n+1)`.
+fn sphere_log(ea: &[f64], eb: &[f64]) -> Vec<f64> {
+    let cosine = dot(ea, eb).clamp(-1.0, 1.0);
+    let omega = math::acos(cosine);
+    let u: Vec<f64> = eb.iter().zip(ea).map(|(b, a)| b - cosine * a).collect();
+    let norm = dot(&u, &u).sqrt();
+    if norm < 1e-9 {
+        return vec![0.0; u.len()];
+    }
+    u.iter().map(|v| omega * v / norm).collect()
+}
+
+/// Parallel-transport tangent `v` at `ea` along the geodesic to `eb`.
+fn sphere_transport(v: &[f64], ea: &[f64], eb: &[f64]) -> Vec<f64> {
+    let c = dot(ea, eb);
+    let coeff = dot(v, eb) / (1.0 + c).max(1e-9);
+    v.iter()
+        .zip(ea.iter().zip(eb))
+        .map(|(v, (a, b))| v - coeff * (a + b))
+        .collect()
+}
+
+/// `vector` or its antipode, whichever lies on `reference`'s side.
+fn nearest_antipode(reference: &[f64], vector: &[f64]) -> Vec<f64> {
+    let sign = if dot(reference, vector) < 0.0 {
+        -1.0
+    } else {
+        1.0
+    };
+    vector.iter().map(|v| sign * v).collect()
+}
+
+/// The shortest lift from `a` to `b` on the flat Klein quotient (both
+/// clamped): the `(du, dv)` delta and the orientation sign of the chosen
+/// sheet. Candidates are tried at 0, −1 and +1 turns; the first minimum
+/// wins.
+fn klein_lift(a: &[f64], b: &[f64]) -> ([f64; 2], f64) {
+    let tau = 2.0 * PI;
+    let mut best = ([0.0, 0.0], 1.0);
+    let mut best_d2 = f64::INFINITY;
+    for turns in [0.0, -1.0, 1.0] {
+        let sign = 1.0 - 2.0 * remainder(turns, 2.0);
+        let du = b[0] + tau * turns - a[0];
+        let dv = remainder(sign * b[1] - a[1] + PI, tau) - PI;
+        let d2 = du * du + dv * dv;
+        if d2 < best_d2 {
+            best_d2 = d2;
+            best = ([du, dv], sign);
+        }
+    }
+    best
+}
+
 /// `a − b·floor(a/b)`, torch's `remainder` (the sign of the divisor).
 pub fn remainder(a: f64, b: f64) -> f64 {
     a - b * (a / b).floor()

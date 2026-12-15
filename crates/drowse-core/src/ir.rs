@@ -72,9 +72,9 @@ pub struct ProbeGate {
 /// `prompt` covers the prefill; `generated` every decode step, narrowed by
 /// `thinking` / `response` to the phase the step is in; `first_n` / `after_n`
 /// window decode steps by `gen_step`; `gate` requires a probe reading. A
-/// gate never fires in the prefill. Evaluating a control per forward is
-/// stage 3 (`Program::frame`); Python's `Trigger.active` does it until then.
-/// A field missing from JSON takes its value from [`Control::BOTH`].
+/// gate never fires in the prefill. [`Control::fires`] evaluates one per
+/// forward (`Program::frame` does every control of a program at once). A
+/// field missing from JSON takes its value from [`Control::BOTH`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Control {
@@ -150,6 +150,35 @@ impl Control {
 
     pub fn is_both(&self) -> bool {
         *self == Control::BOTH
+    }
+
+    /// Whether this control fires on a forward: the prefill (`prefill`) or
+    /// the decode step `gen_step`, inside a thinking section or not, with
+    /// `score` the gate's reading after the previous forward (NaN when there
+    /// is none, which shuts the gate). A gate never fires in the prefill:
+    /// its score comes after a forward.
+    pub fn fires(&self, prefill: bool, thinking: bool, gen_step: u32, score: f64) -> bool {
+        if prefill {
+            return self.gate.is_none() && self.prompt;
+        }
+        if !self.generated || (thinking && !self.thinking) || (!thinking && !self.response) {
+            return false;
+        }
+        if self.first_n.is_some_and(|n| gen_step >= n) || self.after_n.is_some_and(|n| gen_step < n)
+        {
+            return false;
+        }
+        match &self.gate {
+            None => true,
+            Some(gate) => gate.op.holds(score, gate.threshold),
+        }
+    }
+
+    /// Whether the control steers the prompt prefill (its phase includes the
+    /// prompt and it carries no gate), so a cached unsteered prefix stops
+    /// matching.
+    pub fn fires_in_prefill(&self) -> bool {
+        self.fires(true, false, 0, f64::NAN)
     }
 
     /// Python's `repr` of the equivalent `Trigger`, for error text.

@@ -59,7 +59,8 @@ impl<'a> SurfaceView<'a> {
         })
     }
 
-    fn normalized(&self, domain: &Domain, p: &[f64]) -> Vec<f64> {
+    /// `p`'s embedding in the surface's unit-box normalization.
+    pub fn normalized(&self, domain: &Domain, p: &[f64]) -> Vec<f64> {
         domain
             .embed(p)
             .iter()
@@ -97,8 +98,15 @@ impl<'a> SurfaceView<'a> {
         out
     }
 
-    /// One damped Gauss-Newton step from `p` toward `q`.
-    fn step(&self, domain: &Domain, p: &[f64], q: &[f64], damping: f64) -> crate::Result<Vec<f64>> {
+    /// One damped Gauss-Newton step from `p` toward `q` (the steering
+    /// kernel's warm foot update is one of these).
+    pub fn step(
+        &self,
+        domain: &Domain,
+        p: &[f64],
+        q: &[f64],
+        damping: f64,
+    ) -> crate::Result<Vec<f64>> {
         let s = self.surface;
         let emb = self.normalized(domain, p);
         let (value, jac) = eval_rbf_jet(&s.node_params, &s.rbf_weights, &s.poly_coeffs, &emb);

@@ -46,6 +46,15 @@ pub enum ErrorKind {
     Profile,
     /// Steering terms that cannot compose (`SteeringCompositionError`).
     SteeringComposition,
+    /// A `%` position whose coordinate count does not match the manifold's
+    /// domain (`ManifoldArityError`, a `SteeringCompositionError`).
+    ManifoldArity,
+    /// Two curved manifolds whose spans collide at a shared layer
+    /// (`OverlappingManifoldError`, a `SteeringCompositionError`).
+    OverlappingManifold,
+    /// A `%` position naming a node the manifold does not have
+    /// (`UnknownManifoldLabelError`, a 404).
+    UnknownManifoldLabel,
     /// A numerical step that failed to converge or decide (`RuntimeError`).
     Runtime,
 }

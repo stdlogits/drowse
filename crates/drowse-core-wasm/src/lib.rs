@@ -113,6 +113,9 @@ fn class_name(kind: ErrorKind) -> &'static str {
         ErrorKind::Alignment => "AlignmentError",
         ErrorKind::Profile => "ProfileError",
         ErrorKind::SteeringComposition => "SteeringCompositionError",
+        ErrorKind::ManifoldArity => "ManifoldArityError",
+        ErrorKind::OverlappingManifold => "OverlappingManifoldError",
+        ErrorKind::UnknownManifoldLabel => "UnknownManifoldLabelError",
         ErrorKind::Runtime => "RuntimeError",
     }
 }
@@ -134,6 +137,9 @@ fn kind_name(kind: ErrorKind) -> &'static str {
         ErrorKind::Alignment => "alignment",
         ErrorKind::Profile => "profile",
         ErrorKind::SteeringComposition => "steering_composition",
+        ErrorKind::ManifoldArity => "manifold_arity",
+        ErrorKind::OverlappingManifold => "overlapping_manifold",
+        ErrorKind::UnknownManifoldLabel => "unknown_manifold_label",
         ErrorKind::Runtime => "runtime",
     }
 }

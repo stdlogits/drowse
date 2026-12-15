@@ -2,10 +2,10 @@
 //!
 //! A fit must come out the same to the bit in the Python wheel and in the
 //! browser's wasm build. IEEE 754 fixes `+ - * /` and `sqrt`, but std's
-//! `exp`, `ln`, `sin`, `cos`, `atan2`, `powf` and `hypot` call the platform's
-//! math library, which differs between macOS, Linux and wasm32. `libm` is
-//! one pure-Rust implementation compiled the same way on every target
-//! (`default-features = false` keeps its per-architecture paths out).
+//! `exp`, `ln`, `sin`, `cos`, `acos`, `atan2`, `powf` and `hypot` call the
+//! platform's math library, which differs between macOS, Linux and wasm32.
+//! `libm` is one pure-Rust implementation compiled the same way on every
+//! target (`default-features = false` keeps its per-architecture paths out).
 //! `clippy.toml` disallows the std methods so a new call can't slip past,
 //! and `mul_add` with them: an explicit fma rounds once where `a * b + c`
 //! rounds twice, and hardware and wasm emulation disagree on it.
@@ -30,6 +30,12 @@ pub fn sin(x: f64) -> f64 {
 #[inline]
 pub fn cos(x: f64) -> f64 {
     libm::cos(x)
+}
+
+/// `arccos(x)`, for `x` in `[-1, 1]`.
+#[inline]
+pub fn acos(x: f64) -> f64 {
+    libm::acos(x)
 }
 
 /// The angle of `(x, y)`: `atan2(y, x)` with the receiver-first argument
