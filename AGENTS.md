@@ -67,7 +67,20 @@ melatonin-py, and `tests/melatonin/` checks it live against torch: see
 `drowse/fit/AGENTS.md` and `drowse/readout/AGENTS.md`). drowse-core never
 links melatonin. The wasm build
 exports the `_core` surface in camelCase over plain JSON values and typed
-arrays (`crates/drowse-core-wasm/src/lib.rs`, `fit.rs` and the `.d.ts`). Fit
+arrays (`crates/drowse-core-wasm/src/lib.rs`, `fit.rs` and the `.d.ts`),
+and from stage 5b.0 the runtime drowse.ai drives melatonin with: the
+`Composer`, the `Program` (`frame`, `toMelatoninWire`, `packCurved`), the
+`MelatoninWire` (`json`, `buffers`, `mask`, `reads`, `state`), the
+`GeometryProbe` and `UnitGate` that score gates from a readback, and the
+compose functions (`compose.rs`, `melatonin.rs`, `reads.rs`; `values.rs`
+says how vectors, matrices and per-layer maps cross). Whitener and manifold
+handles stay in wasm memory and can be passed any number of times.
+`tests/fixtures/melatonin_wire.json` pins the two bindings to each other:
+`crates/drowse-core-wasm/tests/melatonin_wire.mjs` asserts the wasm build
+emits the wire bytes, frames, masks, gate scores and refusals the Python
+binding does, and `tests/steering/test_melatonin_wire_identity.py` that the
+Python binding still does (regenerate with `python -m
+tests.support.wire_identity` after a deliberate change). Fit
 math is bit-identical between the wheel and wasm: `fit::math` routes every
 transcendental through `libm`, `clippy.toml` bans the std ones and `mul_add`,
 and `crates/drowse-core/tests/fit_hash.txt` pins a fixture-set hash both
@@ -138,7 +151,7 @@ python scripts/regenerate_bundled.py [TARGETS...]         # bundled corpora + ne
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 scripts/build_core_wasm.sh                                # commit crates/drowse-core-wasm/dist
 scripts/check_core_wasm_dist.sh                           # CI: the committed wasm build is current
-node --test crates/drowse-core-wasm/tests/*.mjs   # the wasm build: recipe_chips, fit surface, fit hash
+node --test crates/drowse-core-wasm/tests/*.mjs   # the wasm build: recipe_chips, fit, runtime, wire identity
 maturin sdist -o dist && maturin build -r -o dist && python scripts/check_package.py dist
 ```
 

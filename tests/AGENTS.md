@@ -83,6 +83,14 @@ Helpers: `register_vectors(session, *names)`, `forward_logits(session, text)`,
 archive round trip. `tests/fixtures/loom_tree_v2.json` and `token_rows.json` are
 read by `webui/scripts/conversation-snapshot.test.mjs` (`npm run check`) and,
 for token rows, `tests/loom/test_loom.py`; change them with the format.
+`tests/fixtures/melatonin_wire.json` holds steering programs' inputs and what
+`drowse._core` builds from them (wire bytes by sha256, frames and masks over a
+trigger grid, gate scores, refusals); `crates/drowse-core-wasm/tests/melatonin_wire.mjs`
+rebuilds them through the wasm build and `tests/steering/test_melatonin_wire_identity.py`
+through the wheel. Its inputs are the source of truth (a curved fit need not
+repeat to the bit across platforms); regenerate the whole file with `python -m
+tests.support.wire_identity` only when the program or wire format changes, and
+rebuild the wasm dist with it.
 
 ## Writing tests
 
