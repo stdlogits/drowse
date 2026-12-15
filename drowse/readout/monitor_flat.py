@@ -471,7 +471,7 @@ class _FlatEngine:
         """Per (probe, axis) depth center of mass + spread, ``(Σnd,)`` each.
 
         Mass is ``share_weight_L · |coord_L[axis]|`` at depth ``L / (n_layers−1)``
-        — :func:`~drowse.readout.monitor._depth_stats` on device; a zero-mass
+        — drowse-core's ``depth_stats``, on device; a zero-mass
         axis reads ``(0, 0)``.
         """
         mass = coords_seg[:, :1].abs()

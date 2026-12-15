@@ -55,9 +55,12 @@ hooks; drowse.ai executes it on melatonin. It moves in from Python in stages,
 each a release with the suite green; `crates/drowse-core/DESIGN.md` is the plan
 and says which stages have landed (stage 1, the steering language; stage 2,
 the fit and metric math; stage 3, composition and lowering into one
-`Program` with per-forward control evaluation and an f64 reference executor:
-see `drowse/steering/AGENTS.md`, `drowse/geometry/AGENTS.md` and
-`drowse/fit/AGENTS.md`). The wasm build
+`Program` with per-forward control evaluation and an f64 reference executor;
+stage 4, the read side: the program's reads and typed gate sources, gate
+parsing, the geometry probe's attach algebra and f64 host read, unit reading
+scales and the lens family's depth weights and raise: see
+`drowse/steering/AGENTS.md`, `drowse/geometry/AGENTS.md`,
+`drowse/fit/AGENTS.md` and `drowse/readout/AGENTS.md`). The wasm build
 exports the `_core` surface in camelCase over plain JSON values and typed
 arrays (`crates/drowse-core-wasm/src/lib.rs`, `fit.rs` and the `.d.ts`). Fit
 math is bit-identical between the wheel and wasm: `fit::math` routes every
@@ -225,8 +228,8 @@ this repo as a submodule, runs `webui/src` with a WebGPU runtime (the
 `@runtime-*` aliases), reimplements the grammar, sampler, lowering and fit in
 the browser; drowse-core's wasm build exports the grammar (stage 1) and the
 fit surface (stage 2, keeping the two fitting-wasm kernel exports it still
-calls, `groupRowMeans` and `fitMahalanobisWhitener`), and later stages move the rest (composition and the `Program` are
-Rust-only until stage 5b gives them a wasm surface). Its pack builder and reference tests import drowse Python
+calls, `groupRowMeans` and `fitMahalanobisWhitener`), and later stages move the rest (composition, the `Program` and the
+read side are Rust-only until stage 5b gives them a wasm surface). Its pack builder and reference tests import drowse Python
 (lens and neutral-cache identities, `load_local_lens_sidecar`, the unit reads,
 fold and `load_manifold`, `tests/browser_drowse_archive_bridge.py`) and read
 these formats in TypeScript. There are no goldens here: a semantic or format

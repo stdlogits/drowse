@@ -17,13 +17,13 @@ step sinks, builds the gate callback and runs finalize reads;
 
 | Module | Owns |
 |---|---|
-| `types.py` | `InstrumentFamily`, gate channels + `GateRef`/`parse_gate_ref`, `ProbeReading`, `ScalarReading`, `DepthSummary`, `LiveState`, `ReadRequest`/`InstrumentPrep`/`LensPrep`/`InstrumentPlan`/`InstrumentBinding`, `AGG_TAIL_DEPTH`, `next_prep_token` |
+| `types.py` | `InstrumentFamily`, gate channels + `GateRef`/`parse_gate_ref`/`validate_gate_channels` (both drowse-core's), `ProbeReading`, `ScalarReading`, `DepthSummary`, `LiveState`, `ReadRequest`/`InstrumentPrep`/`LensPrep`/`InstrumentPlan`/`InstrumentBinding`, `AGG_TAIL_DEPTH`, `next_prep_token` |
 | `protocol.py` | `Instrument`, `InstrumentRun`, `LatestSlices` (runtime-checkable Protocols) |
 | `replay.py` | `TokenReplay` protocol, `ReplayedToken`, `ReplayLayers` |
 | `planner.py` | `GateDemand`, `ReadDemand`, `resolve_read_demand`, `CapturePlan`, `plan_capture`, `CaptureMode`, `CaptureState`: pure, no side effects |
 | `capture_buffer.py` | `HiddenCapture`, `install_persistent_capture_hooks` |
 | `monitor.py` | `Monitor`: every geometry read and gate scalar |
-| `monitor_attach.py` | attach-time algebra (`AttachedManifoldProbe`, `_LayerWhiten`, `_FactorStack`, `_CurvedStack`, bandwidths, `NEUTRAL_LABEL`) and the per-token `_curved_geometry` |
+| `monitor_attach.py` | the device form of an attached probe (`AttachedManifoldProbe`, `_LayerWhiten`, `_FactorStack`, `_CurvedStack`) built from drowse-core's `GeometryProbe`, and the per-token `_curved_geometry` |
 | `monitor_flat.py` | `_FlatEngine`: the batched read over every flat probe |
 | `geometry.py` | `GeometryInstrument`, `GeometryRun` |
 | `roster.py` | `ProbeRoster` and its `GeometryFamily`/`ReadoutFamily` protocols |
@@ -269,9 +269,19 @@ labels from the top-N lists only, and in `INCREMENTAL` mode the gate callback
 fills missing keys from the planned path. A key naming an unattached probe or
 an unknown label is dropped: the gate stays inactive, no error.
 
-**Attach.** `add_probe` validates runtime geometry (a raw-space curved fit
-needs its σ-field; SAE-space curved fits have none and read `membership` 1.0),
-requires finite positive shares and builds every factor up front.
+**Attach.** The attach algebra is drowse-core's (`_core.GeometryProbe`,
+`crates/drowse-core/src/reads/geometry.rs`): the per-layer whitened factors,
+Cholesky and affine coordinate map, the node and neutral candidates, τ, the
+log-volume bias, `label_scale` and the inspector payload, computed in f64 on
+the host. `GeometryProbe.read` is the same reading in f64 on the host, the
+reference the torch engines are held to
+(`tests/readout/test_core_conformance.py`); per-token reads stay on the
+device. `add_probe` validates runtime geometry (a raw-space curved fit needs
+its σ-field; SAE-space curved fits have none and read `membership` 1.0),
+requires finite positive shares and packs core's factors to the manifold's
+device. Attach builds no Woodbury factors: the `_FactorStack` grows at a
+probe's first read, so a whitener whose hidden width disagrees with the
+probe's raises there rather than at attach.
 `set_whitener` re-attaches the whole roster atomically (failure keeps the old
 whitener and roster; the same instance is a no-op), since bandwidths and
 `label_scale` derive from the metric.
@@ -290,11 +300,11 @@ names only. `is_live` (default on) is the all-or-nothing per-token switch.
 `probe_hash` is sha256 over fp32 bytes (the folded direction for a foldable
 fit, else per-layer mean/basis/read/node coords), recorded at attach or swap
 inside the exclusive section so the lock-free transcript export only looks it
-up. Attach likewise snapshots the listing's node coords and the inspector's
-geometry payload (`monitor_attach.py::probe_geometry_payload`) from the host
-copy before upload, because the probe listing and inspector run without the
-GPU lock and a copy off a resident MPS tensor beside another thread's model op
-aborts the process. `token_readout` captures the roster's layer union and
+up. The probe listing's node coords and the inspector's geometry payload come
+from the probe's drowse-core `GeometryProbe` (host memory, computed on
+request), because the listing and inspector run without the GPU lock and a
+copy off a resident MPS tensor beside another thread's model op aborts the
+process. `token_readout` captures the roster's layer union and
 scores with a cold foot.
 
 ## ProbeRoster

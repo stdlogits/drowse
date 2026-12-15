@@ -14,7 +14,7 @@ injection; `geometry.whitener` and `units.catalog` are type-only).
 |---|---|
 | `key.py` | `LensKey` (kind × site), `site_layers`, `lens_selectable`, `FAMILY_DIRECTION`, local names, `DEFAULT_FIT_DOCUMENTS` (64). Torch-free |
 | `jlens.py` | `JacobianLens`, readout math, token-atom resolution, errors, fit defaults (`SKIP_FIRST_POSITIONS` 16, seq_len 128, `dim_batch` 256, `CHECKPOINT_SECONDS` 600) |
-| `depth.py` | `LensBand`, `kind_weights`, `s_weights`. Torch-free |
+| `depth.py` | `LensBand`, `kind_weights`, `s_weights`: wrappers over drowse-core's `reads::lens`. Torch-free |
 | `read.py` | `plan_reads`/`PendingReads`, `read_vectors`, `output_transport`, `LensRead`/`FamilyRead`, `ReadOf` |
 | `footprint.py`, `token_counts.py` | the S read: `token_mask`, `TokenEmbeddings`, footprint z; the model's corpus token counts |
 | `decompose.py` | `TokensOut`, `TokensIn`, `NeuronWrites`, `sparse_decompose` |
@@ -327,7 +327,8 @@ surviving a decode round trip; else `MultiTokenWordError` with the pieces);
 
 - **`jlens/<word>` atom.** The token's read `u = W_U[v] J_l` (every fitted
   layer) is a covector; the profile is its raised vector `Σu`
-  (`LayerWhitener.apply`), the write that moves the reading furthest per unit
+  (drowse-core's `raise_reads`: the read rows go to core, never the lens
+  matrices), the write that moves the reading furthest per unit
   of Mahalanobis displacement. Folded it reads with `Σ⁻¹Σu = u`, so a push
   raises the reading and `!jlens/<word>` zeroes exactly it (LEACE). A whitener
   missing any layer is `WhitenerError`. On real models `Σu` is mostly `u`
@@ -349,8 +350,8 @@ surviving a decode round trip; else `MultiTokenWordError` with the pieces);
   (`slens-footprint-z-v3`) binds the S lens identity, a digest of those means
   and the mask's counts digest.
 - **Gates** (`@when:jlens/…`, `@when:slens/…`) need an attached probe and read
-  only its strength (`_GATE_CHANNELS = (Axis,)`; other channels are
-  `UnsupportedProbeChannelError` at preflight). Scalars are computed
+  only its strength (drowse-core's `ReadFamily::produces`; other channels
+  are `UnsupportedProbeChannelError` at preflight). Scalars are computed
   post-forward and stashed by `step_id`, reused by the display step only from
   the same forward. A lens gate forces per-step lens reads whatever the live
   toggle says; an `slens/`-only gate never resolves R. Both families' rows

@@ -71,7 +71,7 @@ def next_prep_token() -> int:
     return next(_PREP_TOKENS)
 
 DepthBasis = Literal[
-    # geometry: mass = share_weight_L * |coord_L[axis]| (monitor _depth_stats)
+    # geometry: mass = share_weight_L * |coord_L[axis]| (drowse-core depth_stats)
     "share_weighted_coord_mass",
     # lens: mass = the token's per-layer readout probability p_l
     "readout_probability_mass",

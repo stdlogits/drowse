@@ -155,9 +155,10 @@ Paths carry `{session_id}` but only `"default"` resolves; `S` below is
   a layer is 409 on `pairwise` (retryable) and `null` in `correlation`.
 - **Probes.** One collection over the Monitor and the lens/SAE readout registries; each row
   has a `family` and only that family's fields. The listing and `GET
-  S/probes/{name}/geometry` (whitened read frame) are lock-free and answer from host copies
-  taken at attach (`AttachedManifoldProbe.node_coords_host`, `.geometry`): copying resident MPS
-  tensors raced the model op holding the GPU and aborted the server. Readout probes have no
+  S/probes/{name}/geometry` (whitened read frame) are lock-free and answer from the probe's
+  drowse-core `GeometryProbe`, in host memory (`AttachedManifoldProbe.node_coords_host`,
+  `Monitor.probe_geometry`): copying resident MPS tensors raced the model op holding the GPU
+  and aborted the server. Readout probes have no
   subspace (404).
 - **Tree.** Conflicts come from the tree's reservation; navigate, star, note, branch and cast
   edits never conflict. `PUT S/tree` restores atomically and refuses another model's tree.

@@ -116,7 +116,8 @@ A reading (`activation_over_scale`) divides by one source's `act_top`
   12x the neutral one, 8.5x at L0 up to 22.9x at L35), so neutral readings are
   relative to the neutral text, and every view names the source.
 
-Either way the scale is soft: `stats.soft_scale` is `sqrt(s^2 + (c * m)^2)` with
+Either way the scale is soft (drowse-core's `reads::scales`, which
+`stats.soft_scale` and `reading_scales` call): `sqrt(s^2 + (c * m)^2)` with
 `c = SCALE_FLOOR_SHARE = 0.25` and `m` a typical scale (over the catalog, the
 median positive scale of the layer's neurons or heads; over neutral statistics,
 the larger of the layer's and the model's, so it cannot collapse with a quiet

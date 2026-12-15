@@ -316,6 +316,11 @@ probe, a fitted `Manifold`, in the whitened metric and reports a
 `ScalarReading`s with an explicit unit, the units family reading the model's
 parts through hooks present only while something consumes them. Live reads,
 aggregates and replays come from one scorer, so they compare directly.
+The host algebra behind them is drowse-core's `reads`: gate keys and which
+family produces which channel, the geometry probe's attach (whitened factors,
+bandwidths, `label_scale`) and its f64 host read, the conformance oracle for
+the torch engines that read on the device per token; the unit taps' reading
+scales; the lens family's depth weights and its read raise.
 
 The R readout is `softmax(W_U · norm(J_l h))` per layer; the S read pulls a
 residual back, `K_lᵀ(h − μ_l)`, and scores it against the input embedding. A

@@ -328,7 +328,8 @@ identical object (`_CachedPlan.deps`; a re-extract, eviction, whitener rebuild
 or neutral refresh misses). Plans memoize lowering per `(device, dtype)`.
 
 **Stack queries.** `gate_refs()` gives the read plane its `(scalar key,
-GateRef)` pairs; `steering_needs_probe_gating()` decides whether the engine
+GateRef)` pairs, from the installed `Program`'s typed gate sources
+(`Program.reads`/`gate_sources`, lowered by drowse-core); `steering_needs_probe_gating()` decides whether the engine
 wires the gate callback; `steering_active_in_prefill()` (a term steers prefill
 iff `trigger.prompt and trigger.gate is None`) gates prefix-cache reuse;
 `snapshot_steering_alphas()` feeds result receipts. `assert_unsteered()` raises
