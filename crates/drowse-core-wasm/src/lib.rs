@@ -118,7 +118,8 @@ export type LayerSelector = readonly number[] | string | null;
 export interface Constants {
   DEFAULT_COEFF: number; DEFAULT_ABLATION_COEFF: number; MANIFOLD_COMPOSE_MSG: string;
   UNIT_NAMESPACES: string[]; RESERVED_NAMESPACES: string[]; SAMPLE_COUNT: number; MAX_LAYER: number;
-  PROGRAM_FORMAT: number; HOOK_WIRE_FORMAT: number; SUBSPACE_GAIN: number; MANIFOLD_ALONG_GAIN: number;
+  PROGRAM_FORMAT: number; PROGRAM_JSON_VERSION: number; HOOK_WIRE_FORMAT: number;
+  SUBSPACE_GAIN: number; MANIFOLD_ALONG_GAIN: number;
   MANIFOLD_ONTO_GAIN: number; CURVED_ORTHO_TOL: number; NORM_CAP: number;
   DEFAULT_NEAREST_TOP_N: number; NEUTRAL_LABEL: string; SCALE_FLOOR_SHARE: number;
   UNIT_SCALE_FLOOR: number; DEFAULT_BAND_LO: number; DEFAULT_BAND_HI: number;
@@ -521,6 +522,7 @@ struct Constants {
     sample_count: usize,
     max_layer: u32,
     program_format: u32,
+    program_json_version: u32,
     hook_wire_format: u32,
     subspace_gain: f64,
     manifold_along_gain: f64,
@@ -550,6 +552,7 @@ pub fn constants() -> JsResult<JsValue> {
         sample_count: layers::SAMPLE_COUNT,
         max_layer: layers::MAX_LAYER,
         program_format: drowse_core::program::PROGRAM_FORMAT,
+        program_json_version: drowse_core::program_json::PROGRAM_JSON_VERSION,
         hook_wire_format: drowse_core::melatonin::HOOK_WIRE_FORMAT,
         subspace_gain: gains::SUBSPACE_GAIN,
         manifold_along_gain: gains::MANIFOLD_ALONG_GAIN,

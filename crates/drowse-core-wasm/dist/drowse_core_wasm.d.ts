@@ -46,7 +46,8 @@ export type LayerSelector = readonly number[] | string | null;
 export interface Constants {
     DEFAULT_COEFF: number; DEFAULT_ABLATION_COEFF: number; MANIFOLD_COMPOSE_MSG: string;
     UNIT_NAMESPACES: string[]; RESERVED_NAMESPACES: string[]; SAMPLE_COUNT: number; MAX_LAYER: number;
-    PROGRAM_FORMAT: number; HOOK_WIRE_FORMAT: number; SUBSPACE_GAIN: number; MANIFOLD_ALONG_GAIN: number;
+    PROGRAM_FORMAT: number; PROGRAM_JSON_VERSION: number; HOOK_WIRE_FORMAT: number;
+    SUBSPACE_GAIN: number; MANIFOLD_ALONG_GAIN: number;
     MANIFOLD_ONTO_GAIN: number; CURVED_ORTHO_TOL: number; NORM_CAP: number;
     DEFAULT_NEAREST_TOP_N: number; NEUTRAL_LABEL: string; SCALE_FLOOR_SHARE: number;
     UNIT_SCALE_FLOOR: number; DEFAULT_BAND_LO: number; DEFAULT_BAND_HI: number;
@@ -461,10 +462,17 @@ export class Program {
     [Symbol.dispose](): void;
     /**
      * Which controls fire in one forward (`1` fires), from the prefill
-     * flag, the thinking phase, the decode step and the last forward's gate
-     * scores (a missing one leaves its gate shut).
+     * flag, the thinking phase, `genStep` (the index of the generated token
+     * the forward produces: 0 for the prefill, 1 for the first decode step)
+     * and the last forward's gate scores (a missing one leaves its gate
+     * shut).
      */
     frame(prefill: boolean, thinking: boolean, genStep: number, scores?: GateScores | null): Uint8Array;
+    /**
+     * The program `toJson` wrote, checked so it executes as safely as a
+     * composed one (a `RequestError` otherwise).
+     */
+    static fromJson(text: string): Program;
     /**
      * Each gate key's source, in `gateKeys` order.
      */
@@ -488,6 +496,12 @@ export class Program {
      * order.
      */
     reads(): ReadOp[];
+    /**
+     * The program as versioned, byte-stable JSON
+     * (`constants().PROGRAM_JSON_VERSION`): the same text from every
+     * binding on every platform.
+     */
+    toJson(): string;
     /**
      * The program as melatonin hook-program wire v1 on the model `sites`
      * describes; `sparseDown` holds the columns `melatoninDownNeeded`
@@ -931,6 +945,7 @@ export interface InitOutput {
     readonly program_dModel: (a: number) => number;
     readonly program_format: (a: number) => number;
     readonly program_frame: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly program_fromJson: (a: number, b: number) => [number, number, number];
     readonly program_gateKeys: (a: number) => [number, number];
     readonly program_gateSources: (a: number) => [number, number, number];
     readonly program_isEmpty: (a: number) => number;
@@ -940,6 +955,7 @@ export interface InitOutput {
     readonly program_packCurved: (a: number, b: number, c: number) => [number, number, number];
     readonly program_reads: (a: number) => [number, number, number];
     readonly program_stateLens: (a: number) => [number, number];
+    readonly program_toJson: (a: number) => [number, number, number, number];
     readonly program_toMelatoninWire: (a: number, b: any, c: number) => [number, number, number];
     readonly raiseReads: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly referencedSelectors: (a: number, b: number) => [number, number, number];

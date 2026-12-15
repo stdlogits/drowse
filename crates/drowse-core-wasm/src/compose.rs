@@ -530,6 +530,23 @@ impl JsProgram {
         to_js(&needed)
     }
 
+    /// The program as versioned, byte-stable JSON
+    /// (`constants().PROGRAM_JSON_VERSION`): the same text from every
+    /// binding on every platform.
+    #[wasm_bindgen(js_name = toJson)]
+    pub fn to_json(&self) -> JsResult<String> {
+        core(self.inner.to_json())
+    }
+
+    /// The program `toJson` wrote, checked so it executes as safely as a
+    /// composed one (a `RequestError` otherwise).
+    #[wasm_bindgen(js_name = fromJson)]
+    pub fn from_json(text: &str) -> JsResult<JsProgram> {
+        Ok(JsProgram {
+            inner: core(Program::from_json(text))?,
+        })
+    }
+
     /// The program as melatonin hook-program wire v1 on the model `sites`
     /// describes; `sparseDown` holds the columns `melatoninDownNeeded`
     /// lists (`{layer: {neuron: D values}}`).

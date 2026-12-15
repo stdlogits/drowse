@@ -270,6 +270,7 @@ def fit_geometry(
 # storage dtype); a residual / unit write is a dict tagged by ``kind``.
 
 PROGRAM_FORMAT: int
+PROGRAM_JSON_VERSION: int
 SUBSPACE_GAIN: float
 MANIFOLD_ALONG_GAIN: float
 MANIFOLD_ONTO_GAIN: float
@@ -341,6 +342,9 @@ class Program:
         self, layer: int, index: int = 0,
     ) -> tuple[str, str, _F32, int, list[int]]: ...
     def melatonin_down_needed(self) -> dict[int, list[int]]: ...
+    def to_json(self) -> str: ...
+    @staticmethod
+    def from_json(text: str) -> Program: ...
     def to_melatonin_wire(
         self, d_model: int, layers: Sequence[tuple[int, bool, bool]],
         residual_probes: Mapping[str, Sequence[int]] | None = None,

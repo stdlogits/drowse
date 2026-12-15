@@ -35,7 +35,8 @@
 //! emits a program as melatonin's hook-program wire v1 (the actions, their
 //! buffers, each action's control and where each read lands) and
 //! [`curved_wgsl`] packs a curved write for the per-row WGSL kernel it
-//! lowers to. drowse-core never links melatonin.
+//! lowers to. drowse-core never links melatonin. [`program_json`] writes a
+//! program as versioned, byte-stable JSON and reads it back.
 //!
 //! The prompt renderer is [`prompt`]: a chat family's turn grammar as data
 //! (built in for the families drowse.ai runs, derived from a live chat
@@ -55,6 +56,7 @@ pub mod layers;
 pub mod melatonin;
 pub mod naming;
 pub mod program;
+pub mod program_json;
 pub mod prompt;
 pub mod pyfmt;
 mod pyfmt_printable;

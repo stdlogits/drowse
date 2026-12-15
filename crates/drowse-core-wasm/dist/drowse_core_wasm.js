@@ -890,8 +890,10 @@ export class Program {
     }
     /**
      * Which controls fire in one forward (`1` fires), from the prefill
-     * flag, the thinking phase, the decode step and the last forward's gate
-     * scores (a missing one leaves its gate shut).
+     * flag, the thinking phase, `genStep` (the index of the generated token
+     * the forward produces: 0 for the prefill, 1 for the first decode step)
+     * and the last forward's gate scores (a missing one leaves its gate
+     * shut).
      * @param {boolean} prefill
      * @param {boolean} thinking
      * @param {number} genStep
@@ -909,6 +911,21 @@ export class Program {
         var v4 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
         return v4;
+    }
+    /**
+     * The program `toJson` wrote, checked so it executes as safely as a
+     * composed one (a `RequestError` otherwise).
+     * @param {string} text
+     * @returns {Program}
+     */
+    static fromJson(text) {
+        const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.program_fromJson(ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return Program.__wrap(ret[0]);
     }
     /**
      * The probe keys the gated controls read, in first-use order.
@@ -1003,6 +1020,30 @@ export class Program {
         var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v1;
+    }
+    /**
+     * The program as versioned, byte-stable JSON
+     * (`constants().PROGRAM_JSON_VERSION`): the same text from every
+     * binding on every platform.
+     * @returns {string}
+     */
+    toJson() {
+        let deferred2_0;
+        let deferred2_1;
+        try {
+            const ret = wasm.program_toJson(this.__wbg_ptr);
+            var ptr1 = ret[0];
+            var len1 = ret[1];
+            if (ret[3]) {
+                ptr1 = 0; len1 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred2_0 = ptr1;
+            deferred2_1 = len1;
+            return getStringFromWasm0(ptr1, len1);
+        } finally {
+            wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+        }
     }
     /**
      * The program as melatonin hook-program wire v1 on the model `sites`

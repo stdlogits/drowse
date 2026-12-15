@@ -508,6 +508,21 @@ impl PyProgram {
         self.inner.sparse_down_needed()
     }
 
+    /// The program as versioned, byte-stable JSON (`PROGRAM_JSON_VERSION`):
+    /// the same text from every binding on every platform.
+    fn to_json(&self, py: Python<'_>) -> PyResult<String> {
+        core(py, self.inner.to_json())
+    }
+
+    /// The program `to_json` wrote, checked so it executes as safely as a
+    /// composed one (`RequestError` otherwise).
+    #[staticmethod]
+    fn from_json(py: Python<'_>, text: &str) -> PyResult<Self> {
+        Ok(Self {
+            inner: Arc::new(core(py, Program::from_json(text))?),
+        })
+    }
+
     /// The program as melatonin hook-program wire v1 on a model of width
     /// `d_model` whose `layers` hold one `(head_dim, attn_proj, mlp_proj)`
     /// each (from melatonin's `sites()`); `residual_probes` each residual-reading probe the
@@ -918,6 +933,10 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyComposer>()?;
     m.add_class::<PyProgram>()?;
     m.add("PROGRAM_FORMAT", drowse_core::program::PROGRAM_FORMAT)?;
+    m.add(
+        "PROGRAM_JSON_VERSION",
+        drowse_core::program_json::PROGRAM_JSON_VERSION,
+    )?;
     {
         use drowse_core::compose::lower as gains;
         m.add("SUBSPACE_GAIN", gains::SUBSPACE_GAIN)?;
