@@ -174,6 +174,26 @@ def test_projective_solver_frame_remains_full_rank_at_poles():
         torch.testing.assert_close(jac[..., axis], numerical, atol=1e-8, rtol=1e-8)
 
 
+@pytest.mark.parametrize("n", [1, 2, 3, 4])
+def test_sphere_solver_frame_is_orthonormal_and_full_rank_at_poles(n: int):
+    domain = SphereDomain(n)
+    north = [0.0] * n
+    south = [math.pi] * (n - 1) + [0.7]
+    mid = [0.6 + 0.3 * i for i in range(n)]
+    coords = torch.tensor([north, south, mid], dtype=torch.float64)
+    e = domain.embed(coords)
+    jac = domain.tangent_jacobian(coords)
+    assert jac.shape == (3, n + 1, n)
+    eye = torch.eye(n, dtype=torch.float64).expand(3, n, n)
+    torch.testing.assert_close(jac.transpose(-1, -2) @ jac, eye, atol=1e-12, rtol=1e-12)
+    torch.testing.assert_close((e.unsqueeze(-2) @ jac).squeeze(-2), torch.zeros(3, n, dtype=torch.float64), atol=1e-12, rtol=1e-12)
+    for axis in range(n):
+        delta = torch.zeros_like(coords)
+        delta[:, axis] = 1e-6
+        numerical = (domain.embed(domain.retract_position(coords, delta)) - domain.embed(domain.retract_position(coords, -delta))) / 2e-6
+        torch.testing.assert_close(jac[..., axis], numerical, atol=1e-8, rtol=1e-8)
+
+
 def test_probe_mean_respects_identified_coordinates(domain: ManifoldDomain):
     reference = torch.tensor([0.2, 0.7], dtype=torch.float64)
     points = torch.stack((reference, equivalent(domain, reference)))

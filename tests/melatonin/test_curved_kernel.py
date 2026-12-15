@@ -509,9 +509,9 @@ def test_large_d_gt_256_multi_stride_reduction() -> None:
     assert errs["max_rel_ref"] < 1e-4, errs
 
     # 2) Sphere 3D on Pythia-70m: row 0 is the massive attention sink (||h|| ~ 74.5),
-    # whose cold GN trajectory touches theta_0 = pi. Torch fp32 gets trapped at the
-    # pole by sin(f32::PI) ≈ -8.74e-8, whereas curved.wgsl's polar snap matches the
-    # f64 reference to ~1e-7 on every row (including row 0).
+    # whose cold GN trajectory passes near/through theta_0 = pi. With the
+    # intrinsic orthonormal tangent frame + exp-map retraction on S^n, all three
+    # executors (WGSL, torch fp32, f64 reference) agree to < 1e-4 on every row.
     s_domain, s_coords, _ = _DOMAIN_MAP["sphere_3d"]
     s_program, s_write = _build_curved_program(
         name="sphere3_d512",
@@ -532,9 +532,10 @@ def test_large_d_gt_256_multi_stride_reduction() -> None:
         prefill_ids=[10, 20, 30, 40],
         decode_steps=[[50], [60]],
     )
+    assert s_errs["max_rel_torch"] < 1e-4, s_errs
     assert s_errs["max_rel_ref"] < 1e-4, s_errs
-    assert s_errs["max_foot_ref"] < 1e-4, s_errs
     assert s_errs["max_foot_torch"] < 1e-4, s_errs
+    assert s_errs["max_foot_ref"] < 1e-4, s_errs
 
 
 def test_binding_soft_norm_cap(
@@ -757,31 +758,37 @@ def test_session_reset_and_zero_state_return_foot_to_cold(
     assert _rel_row_error(post_fresh, ref_fresh) < 1e-4
 
 
-def test_sphere_pole_near_and_at_south_pole(
+def test_sphere_pole_near_and_at_poles(
     qwen3_tiny: Any,
     qwen3_tiny_baseline: dict[int, np.ndarray],
 ) -> None:
-    """Near the south pole (`theta = pi - 0.02`, `pi - 1e-3`), WGSL matches both
-    torch and f64 reference; right AT the clamped south pole (`theta = pi`),
-    snapping polar `|sin(theta)| < 1e-6` keeps WGSL aligned with the f64
-    reference instead of amplifying `sin(f32::PI) ≈ -8.74e-8` into a spurious
-    azimuth jump."""
+    """Near and directly at both the north (`theta = 0`) and south (`theta = pi`)
+    poles of `S^2`, the intrinsic Householder tangent frame + exp-map retraction
+    has condition number 1, so WGSL, torch fp32, and the f64 reference all agree
+    on cold prefill, warm decode, and warm-from-pole steps."""
     layer = 1
     d_model = qwen3_tiny.info["hidden_size"]
     anchor = qwen3_tiny_baseline[layer].mean(axis=0)
     domain, coords, _ = _DOMAIN_MAP["sphere_2d"]
 
-    # 1) Near the south pole (well outside the 1e-6 snap window): all three agree.
-    for eps in (2e-2, 1e-3):
+    # 1) Near and directly at both poles (cold prefill + warm decodes): all three agree.
+    for label, theta in (
+        ("north_at", 0.0),
+        ("north_near_1e-5", 1e-5),
+        ("south_near_2e-2", math.pi - 2e-2),
+        ("south_near_1e-3", math.pi - 1e-3),
+        ("south_near_1e-5", math.pi - 1e-5),
+        ("south_at", math.pi),
+    ):
         program, write = _build_curved_program(
-            name=f"sphere_near_{eps}",
+            name=f"sphere_{label}",
             domain=domain,
             coords=coords,
             d_model=d_model,
             n_layers=qwen3_tiny.info["num_layers"],
             layer=layer,
             anchor=anchor,
-            origin_coord=[math.pi - eps, 0.7],
+            origin_coord=[theta, 0.7],
             along=0.3,
             onto=0.2,
         )
@@ -792,22 +799,17 @@ def test_sphere_pole_near_and_at_south_pole(
             domain,
             layer,
             prefill_ids=[1, 7, 19],
-            decode_steps=[[11]],
+            decode_steps=[[11], [23]],
         )
-        assert errs["max_rel_torch"] < 1e-4, (eps, errs)
-        assert errs["max_rel_ref"] < 1e-4, (eps, errs)
+        assert errs["max_rel_torch"] < 1e-4, (label, errs)
+        assert errs["max_rel_ref"] < 1e-4, (label, errs)
+        assert errs["max_foot_torch"] < 1e-4, (label, errs)
+        assert errs["max_foot_ref"] < 1e-4, (label, errs)
 
-    # 2) Seeded right AT the south pole (`theta = pi`, `phi = 0.7`):
-    # Because `origin` is stored in f32 (`f32(pi) = f64::PI + 8.74e-8`), even
-    # `reference.rs` sees `sin(f64::from(f32::PI)) = -8.74e-8` on cold iter 0
-    # before `sphere_clamp` clamps to `f64::PI`, whereas `curved.wgsl` snaps
-    # polar `|sin(theta)| < 1e-6` to 0.0 on every iteration. Check that when
-    # warm-starting from an exact clamped south pole (`[pi, 0.7]`, `warm_steps=1`)
-    # on a surface pulling toward the south pole, WGSL produces finite outputs
-    # and keeps `phi` cleanly anchored (no O(100) azimuth jump), matching the
-    # f64 reference's clamped-pole behavior (`sin(f64::PI) ≈ 1.2e-16 -> dphi ≈ 0`).
-    program_pole, _ = _build_curved_program(
-        name="sphere_at_pole",
+    # 2) Warm step seeded directly at the north or south pole in StateBank:
+    # all three executors leave the pole along the same geodesic step.
+    program_pole, write_pole = _build_curved_program(
+        name="sphere_warm_pole",
         domain=domain,
         coords=coords,
         d_model=d_model,
@@ -827,33 +829,40 @@ def test_sphere_pole_near_and_at_south_pole(
         state_slot="pole_foot", workgroups="per_row", uniforms=uniforms,
     )
     hooks.read(site, tag="post")
-    sess = qwen3_tiny.new_session(max_seq=32)
-    # A prefill first, so the step below continues a sequence (melatonin clears
-    # HOOK_FLAG_COLD) and may run warm.
-    sess.create_state_zeros("pole_foot", state_len)
-    qwen3_tiny.forward([1, 7, 19], session=sess, hooks=hooks, return_logits=False)
-    # Pre-seed the StateBank with a warm foot sitting directly at the south pole
-    # `(theta = pi, phi = 0.7)` (as happens after a previous step clamps to pi).
-    sess.set_state("pole_foot", np.array([math.pi, 0.7, 1.0], dtype=np.float32))
 
-    # Run a 1-token warm step from `(pi, 0.7)` and compare against f64 reference
-    # warm-started from exact `(f64::PI, 0.7)`.
-    out = qwen3_tiny.forward([11], session=sess, hooks=hooks, return_logits=False)
-    pre = np.asarray(out.reads["pre"][0], dtype=np.float32)
-    post_wgsl = np.asarray(out.reads["post"][0], dtype=np.float32)
-    foot_wgsl = np.asarray(sess.read_state("pole_foot")[:2], dtype=np.float32)
+    for pole_theta in (0.0, math.pi):
+        sess = qwen3_tiny.new_session(max_seq=32)
+        sess.create_state_zeros("pole_foot", state_len)
+        # Prefill first so the next forward clears HOOK_FLAG_COLD and runs warm.
+        qwen3_tiny.forward([1, 7, 19], session=sess, hooks=hooks, return_logits=False)
+        sess.set_state("pole_foot", np.array([pole_theta, 0.7, 1.0], dtype=np.float32))
 
-    ref_feet: list[Any] = [np.array([math.pi, 0.7], dtype=np.float64)]
-    post_ref, ref_feet = program_pole.reference_residual(
-        layer, pre.astype(np.float64), [True], ref_feet,
-    )
-    assert np.all(np.isfinite(post_wgsl))
-    assert np.all(np.isfinite(foot_wgsl))
-    assert _rel_row_error(post_wgsl, post_ref) < 1e-4
-    # On this warm step from exact (pi, 0.7), both WGSL and f64 keep phi = 0.7
-    # (zero azimuth jump), whereas raw fp32 torch jumps phi by O(100) radians!
-    assert abs(float(foot_wgsl[1]) - float(ref_feet[0][1])) < 1e-4
-    assert _foot_error(domain, foot_wgsl, np.asarray(ref_feet[0])) < 1e-4
+        out = qwen3_tiny.forward([11], session=sess, hooks=hooks, return_logits=False)
+        pre = np.asarray(out.reads["pre"][0], dtype=np.float32)
+        post_wgsl = np.asarray(out.reads["post"][0], dtype=np.float32)
+        foot_wgsl = np.asarray(sess.read_state("pole_foot")[:2], dtype=np.float32)
+
+        torch_op = CurvedOp(write_pole, device=_CPU)
+        t_feet: list[torch.Tensor | None] = [
+            torch.tensor([[[pole_theta, 0.7]]], dtype=torch.float32)
+        ]
+        post_torch_t = torch.from_numpy(pre[None].copy())
+        torch_op.apply(post_torch_t, t_feet)
+        post_torch = post_torch_t.numpy()[0]
+        foot_t = t_feet[0]
+        assert foot_t is not None
+        foot_torch = foot_t.reshape(-1).numpy()
+
+        ref_feet: list[Any] = [np.array([pole_theta, 0.7], dtype=np.float64)]
+        post_ref, ref_feet = program_pole.reference_residual(
+            layer, pre.astype(np.float64), [True], ref_feet,
+        )
+        assert np.all(np.isfinite(post_wgsl))
+        assert np.all(np.isfinite(foot_wgsl))
+        assert _rel_row_error(post_wgsl, post_torch) < 1e-4, pole_theta
+        assert _rel_row_error(post_wgsl, post_ref) < 1e-4, pole_theta
+        assert _foot_error(domain, foot_wgsl, foot_torch) < 1e-4, pole_theta
+        assert _foot_error(domain, foot_wgsl, np.asarray(ref_feet[0])) < 1e-4, pole_theta
 
 
 def test_multi_batch_and_high_rank_tiling(
