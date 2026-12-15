@@ -1,53 +1,76 @@
-"""Scene rendering — the cast-model turn stitcher.
+"""Scene rendering's Python half: template autopsy into a turn grammar.
 
-The cast model needs renders no
-chat template can produce: arbitrary seat sequences (a/a/u/a/u/u), per-turn
-cast labels, generation prompts on either seat.  Gemma and Mistral templates
-hard-raise on non-alternating roles, so ``apply_chat_template`` cannot be the
-renderer — and hand-maintaining a per-family turn grammar would drift against
-live templates (the failure mode ``RoleTemplateDriftError`` guards on the
-splice path).
+The cast model needs renders no chat template can produce: arbitrary seat
+sequences (a/a/u/a/u/u), per-turn cast labels, generation prompts on either
+seat.  Gemma and Mistral templates hard-raise on non-alternating roles, so
+``apply_chat_template`` cannot be the renderer, and hand-maintaining a
+per-family turn grammar would drift against live templates (the failure mode
+``RoleTemplateDriftError`` guards on the splice path).
 
 The resolution is **template autopsy**: render small sentinel-content probe
 conversations through the *real* chat template once per model, locate the
-sentinels, and mechanically slice out the segments — prelude, per-seat turn
-wrappers (open / label site / close), the system-block shape (real turn vs
-gemma-style fold into the first turn), and the generation-prompt appendix.
-A scene then renders as pure **stitching**: ``open(seat, label) + content +
-close(seat)`` per turn, plus a trailing generation header for whichever seat
-speaks next.  Labels are placed in headers we *construct*, so the stitcher
-never occurrence-matches a rendered string at all — the label→turn binding is
-positional by construction rather than recovered after the fact.
+sentinels, and mechanically slice out the segments (prelude, per-seat turn
+wrappers with their label site and close, the system-block shape, real turn
+or gemma-style fold into the first turn, and the generation-prompt
+appendix) into a :class:`TurnGrammar`.  The grammar and the stitcher that
+renders a scene through it live in drowse-core (``drowse._core``,
+``crates/drowse-core/src/prompt/``), so drowse.ai renders the same prompt
+from the same grammar: ``grammar.render(turns, ...)`` stitches
+``open(seat, label) + content + close(seat)`` per turn plus a trailing
+generation header for whichever seat speaks next, and returns the prompt as
+segments split at the family's special tokens.  Labels are placed in headers
+the stitcher *constructs*, so the label-to-turn binding is positional by
+construction rather than recovered after the fact.  This module keeps what
+needs the live Hugging Face template: the autopsy, the special-token list
+from the tokenizer, and the round-trip check.
 
 ``validate_turn_grammar`` is the load-bearing check: stitch canonical
 alternating conversations and byte-compare against the template's own render.
-A family that passes gets scene mode — and, because extraction renders
-exactly such alternating conversations, routing extraction through the
-stitcher is bit-identical to ``apply_chat_template`` (the baseline-match
-contract holds with no manifold re-fit).  A family that fails keeps the
-chat-template and per-turn splice renders (``build_chat_input``) with a
-one-time warning; ``render_scene_raw`` serves only template-less base models.
+A family that passes gets scene mode, and because extraction renders exactly
+such alternating conversations, routing extraction through the stitcher is
+bit-identical to ``apply_chat_template`` (the baseline-match contract holds
+with no manifold re-fit).  A family that fails keeps the chat-template and
+per-turn splice renders (``build_chat_input``) with a one-time warning;
+``render_markers`` serves only template-less base models.
 
-Thinking is a per-turn optional input on any seat (a9 convention, 2026-07-10):
-rendered through the family think delimiters when supplied.  History policy
-follows the family template's own convention — when the template strips
-thinking from prior turns (detected empirically by the autopsy), the stitcher
-renders a turn's thinking only while that turn is the *last* before the
-generation header ("lasts one turn"); non-strip families keep it everywhere.
+Thinking is a per-turn optional input on any seat (a9 convention,
+2026-07-10): rendered through the family think delimiters when supplied.
+History policy follows the family template's own convention: when the
+template strips thinking from prior turns (detected empirically by the
+autopsy), the stitcher renders a turn's thinking only while that turn is the
+*last* before the generation header ("lasts one turn"); non-strip families
+keep it everywhere.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any, Literal
 
+from drowse._core import (
+    Prompt,
+    SceneTurn,
+    SeatWrapper,
+    SystemShape,
+    TurnGrammar,
+    render_markers,
+)
 from drowse.errors import DrowseError
 from drowse.model.chat import takes_enable_thinking
-from drowse.model.role_templates import (
-    RoleHeader,
-    render_role_label,
-    resolve_seat_headers,
-    validate_role,
-)
+from drowse.model.role_templates import RoleHeader, resolve_seat_headers
+
+__all__ = [
+    "Prompt",
+    "SceneGrammarError",
+    "SceneRenderError",
+    "SceneThinkingUnsupportedError",
+    "SceneTurn",
+    "Seat",
+    "SeatWrapper",
+    "SystemShape",
+    "TurnGrammar",
+    "extract_turn_grammar",
+    "render_markers",
+    "validate_turn_grammar",
+]
 
 Seat = Literal["user", "assistant"]
 
@@ -70,7 +93,10 @@ _S_PAD_S = "  SKLSPADS  "
 
 
 class SceneRenderError(DrowseError, RuntimeError):
-    """A scene could not be rendered (bad seat, missing grammar support)."""
+    """A scene could not be rendered (bad seat, missing grammar support).
+
+    drowse-core raises it from ``TurnGrammar.render``.
+    """
 
     def user_message(self) -> tuple[int, str]:
         return (400, str(self) or self.__class__.__name__)
@@ -82,8 +108,8 @@ class SceneGrammarError(SceneRenderError):
     Raised when the chat template's rendered bytes cannot be sliced into a
     consistent turn grammar (unknown/label-free family, first-turn-special
     template, sentinel transformation) or when the stitched reconstruction
-    diverges from the template's own render.  Callers fall back to
-    :func:`render_scene_raw`.
+    diverges from the template's own render.  Callers fall back to the
+    chat-template renders.
     """
 
     def user_message(self) -> tuple[int, str]:
@@ -91,123 +117,13 @@ class SceneGrammarError(SceneRenderError):
 
 
 class SceneThinkingUnsupportedError(DrowseError, ValueError):
-    """A turn carries ``thinking`` but the grammar has no think delimiters."""
+    """A turn carries ``thinking`` but the grammar has no think delimiters.
+
+    drowse-core raises it from ``TurnGrammar.render``.
+    """
 
     def user_message(self) -> tuple[int, str]:
         return (400, str(self) or self.__class__.__name__)
-
-
-@dataclass(frozen=True)
-class SceneTurn:
-    """One line of a scene: ``(seat, label, text, thinking)``.
-
-    ``seat`` is the structural side rendered into the token stream (binary —
-    that is what the models' templates know).  ``label`` is the cast label
-    spliced into the constructed header (``None`` = the family's standard
-    label for that seat).  ``thinking`` is an optional verbatim reasoning
-    block rendered through the family think delimiters.
-    """
-
-    seat: Seat
-    text: str
-    label: str | None = None
-    thinking: str | None = None
-
-
-@dataclass(frozen=True)
-class SeatWrapper:
-    """The literal bytes a family wraps around one seat's turn.
-
-    ``open_before + <label> + open_after`` is the full turn header (the
-    ``open_after`` carries any post-header bytes beyond the registry's
-    ``RoleHeader.after``, e.g. llama's ``\\n\\n``); ``close`` is the
-    terminator.  ``label`` is the family's standard label for the seat.
-    """
-
-    open_before: str
-    open_after: str
-    close: str
-    label: str
-
-    def open(self, label: str | None = None) -> str:
-        rendered = (
-            self.label if label is None else render_role_label(self.label, label)
-        )
-        return f"{self.open_before}{rendered}{self.open_after}"
-
-
-@dataclass(frozen=True)
-class SystemShape:
-    """A real system turn: ``before + content + after``."""
-
-    before: str
-    after: str
-
-
-@dataclass(frozen=True)
-class TurnGrammar:
-    """Per-model turn segments extracted from the live chat template."""
-
-    model_type: str
-    # Bytes before the first turn when no system prompt is given (BOS, any
-    # template-default system block — captured verbatim).
-    prelude: str
-    user: SeatWrapper
-    assistant: SeatWrapper
-    # At most one of the two system shapes is set: a real system turn, or a
-    # gemma-style fold (system content + ``system_fold_sep`` prepended to the
-    # first turn's content, whatever its seat — convention 1).  Both ``None``
-    # = the family refuses the system role outright (gemma-2); rendering a
-    # scene with ``system=`` then raises, mirroring the template.
-    system: SystemShape | None
-    system_fold_sep: str | None
-
-    @property
-    def system_supported(self) -> bool:
-        return self.system is not None or self.system_fold_sep is not None
-    # Bytes ``add_generation_prompt`` appends beyond the assistant open
-    # (thinking scaffolds and the like), probed under ``enable_thinking=
-    # False`` when the template takes that kwarg (matching
-    # ``build_chat_input``'s default).  ``gen_extra_thinking`` is the
-    # ``enable_thinking=True`` variant — equal to ``gen_extra`` when the
-    # template ignores the kwarg, ``None`` when the thinking-mode render
-    # defeated the slicer (rendering with ``gen_thinking=True`` then
-    # raises and the caller falls back to the template).  User-seat
-    # generation prompts have no template analogue; they are the user
-    # open verbatim.
-    gen_extra: str
-    gen_extra_thinking: str | None = None
-    # Family think delimiters (caller-supplied; ``None`` = thinking input
-    # unsupported for this model) + the empirically-probed history policy.
-    think_open: str | None = None
-    think_close: str | None = None
-    strips_history_thinking: bool = False
-    # Whether the template trims turn content / system content (probed with
-    # whitespace-padded sentinels).  Trim applies to the turn *text* before
-    # thinking/fold composition — gemma-3's fold keeps the system content
-    # raw while trimming the user text, so trim-then-compose is the
-    # template-faithful order.
-    content_trim: bool = False
-    system_trim: bool = False
-    # Some templates transform the final assistant turn of a closed render
-    # (qwen3 inserts an empty think scaffold into it).  When set, a scene
-    # ending on an assistant seat with no generation prompt is not
-    # stitchable — callers fall back to the template (such renders are
-    # alternating-shaped in practice: capture triples, scoring).
-    last_assistant_special: bool = False
-
-    def seat(self, name: str) -> SeatWrapper:
-        # ``str``, not ``Seat`` — turns arrive from wire/loom surfaces, so
-        # the guard below is a real runtime check, not decoration.
-        if name == "user":
-            return self.user
-        if name == "assistant":
-            return self.assistant
-        raise SceneRenderError(
-            f"unknown seat {name!r}: a scene turn occupies 'user' or "
-            f"'assistant' (system content is the leading stage direction, "
-            f"not a seat)"
-        )
 
 
 def _find_once(rendered: str, needle: str, *, what: str) -> int:
@@ -279,6 +195,23 @@ def _wrapper_from_open(
     )
 
 
+def _grammar_specials(tokenizer: Any, *structural: str | None) -> list[str]:
+    """The tokenizer's added tokens that occur in the grammar's own text.
+
+    The stitcher splits the grammar's structural text (never content) at
+    these, so a runtime can resolve each by vocabulary lookup and encode the
+    text between them on its own.  Whitespace-only added tokens (Gemma's
+    newline runs) are left out: they can merge with a neighbouring newline
+    in content, so a split at one would change the ids.
+    """
+    added = getattr(tokenizer, "added_tokens_encoder", None) or {}
+    texts = [text for text in structural if text]
+    return sorted(
+        token for token in added
+        if token.strip() and any(token in text for text in texts)
+    )
+
+
 def extract_turn_grammar(
     tokenizer: Any,
     model_type: str,
@@ -292,8 +225,8 @@ def extract_turn_grammar(
     rendered strings into reusable segments.  Raises
     :class:`SceneGrammarError` when the family is label-free / unknown
     (mistral) or the template's shape defeats the slicer (first-turn-special
-    wrappers, content transforms); callers fall back to
-    :func:`render_scene_raw`.
+    wrappers, content transforms); callers fall back to the chat-template
+    renders.
 
     ``think_delimiters`` are **caller-supplied**: the family's ``(open,
     close)`` reasoning-block marker strings, or ``None`` for "this family
@@ -350,8 +283,8 @@ def extract_turn_grammar(
         )
     except SceneGrammarError:
         # A family whose template refuses the system role outright (gemma-2)
-        # keeps scene mode without system support — ``render_scene`` raises
-        # on a ``system=`` argument, mirroring the template's own behavior.
+        # keeps scene mode without system support — ``TurnGrammar.render``
+        # raises on a ``system=`` argument, mirroring the template's own behavior.
         rs = None
 
     i_u1 = _find_once(r0, _S_U1, what="user sentinel 1")
@@ -553,11 +486,13 @@ def extract_turn_grammar(
             # thinking *feature*, not scene mode.
             think_open = think_close = None
 
+    user = _wrapper_from_open(user_open, user_header, user_close)
+    assistant = _wrapper_from_open(asst_open, asst_header, asst_close)
     return TurnGrammar(
         model_type=model_type,
         prelude=prelude,
-        user=_wrapper_from_open(user_open, user_header, user_close),
-        assistant=_wrapper_from_open(asst_open, asst_header, asst_close),
+        user=user,
+        assistant=assistant,
         system=system,
         system_fold_sep=system_fold_sep,
         gen_extra=gen_extra,
@@ -568,138 +503,17 @@ def extract_turn_grammar(
         content_trim=content_trim,
         system_trim=system_trim,
         last_assistant_special=last_assistant_special,
+        specials=_grammar_specials(
+            tokenizer,
+            prelude,
+            user.open_before, user.open_after, user.close,
+            assistant.open_before, assistant.open_after, assistant.close,
+            system.before if system is not None else None,
+            system.after if system is not None else None,
+            system_fold_sep, gen_extra, gen_extra_thinking,
+            think_open, think_close,
+        ),
     )
-
-
-def render_scene(
-    grammar: TurnGrammar,
-    turns: list[SceneTurn],
-    *,
-    system: str | None = None,
-    gen_seat: Seat | None = None,
-    gen_label: str | None = None,
-    gen_thinking: bool = False,
-) -> str:
-    """Stitch a scene into the exact string the model should ingest.
-
-    ``turns`` may occupy seats in any order — alternation is not required,
-    which is the point.  ``gen_seat`` appends a trailing generation header
-    for the turn about to be generated (``gen_label`` is its cast label);
-    ``None`` renders a closed transcript (the extraction/capture shape).
-
-    Tokenize the result with ``add_special_tokens=False`` — the prelude
-    already carries whatever BOS the template emits (the same contract as
-    the splice path).
-    """
-    for turn in turns:
-        if turn.label is not None:
-            validate_role(turn.label)
-        if turn.thinking is not None and grammar.think_open is None:
-            raise SceneThinkingUnsupportedError(
-                f"model_type {grammar.model_type!r} has no thinking "
-                f"delimiters; a scene turn cannot carry a thinking block"
-            )
-    if gen_label is not None:
-        validate_role(gen_label)
-
-    parts: list[str] = []
-    fold: str | None = None
-    if system is not None and grammar.system is not None:
-        sys_content = system.strip() if grammar.system_trim else system
-        parts.append(
-            f"{grammar.system.before}{sys_content}{grammar.system.after}"
-        )
-    elif system is not None and grammar.system_fold_sep is not None:
-        # Fold family (convention 1): system content prepends into the first
-        # turn, whatever its seat.
-        parts.append(grammar.prelude)
-        fold = f"{system}{grammar.system_fold_sep}"
-    elif system is not None:
-        raise SceneRenderError(
-            f"model_type {grammar.model_type!r} does not support system "
-            f"prompts (the chat template refuses the system role)"
-        )
-    else:
-        parts.append(grammar.prelude)
-
-    last = len(turns) - 1
-    if (
-        turns
-        and gen_seat is None
-        and turns[-1].seat == "assistant"
-        and grammar.last_assistant_special
-    ):
-        raise SceneRenderError(
-            f"model_type {grammar.model_type!r} transforms the final "
-            f"assistant turn of a closed render (e.g. qwen3's empty-think "
-            f"insert); this shape must render through the chat template"
-        )
-    for i, turn in enumerate(turns):
-        wrapper = grammar.seat(turn.seat)
-        # Trim applies to the turn *text*, before thinking/fold composition
-        # (gemma-3 folds the raw system content around trimmed text).
-        content = turn.text.strip() if grammar.content_trim else turn.text
-        if turn.thinking is not None:
-            # History policy follows the family template (a9 convention 3):
-            # strip families keep a thinking block only while its turn is
-            # the last before the generation header — "lasts one turn".
-            if not grammar.strips_history_thinking or i == last:
-                content = (
-                    f"{grammar.think_open}{turn.thinking}"
-                    f"{grammar.think_close}{content}"
-                )
-        if i == 0 and fold is not None:
-            content = f"{fold}{content}"
-        parts.append(f"{wrapper.open(turn.label)}{content}{wrapper.close}")
-
-    if gen_seat is not None:
-        wrapper = grammar.seat(gen_seat)
-        parts.append(wrapper.open(gen_label))
-        if gen_seat == "assistant":
-            if gen_thinking:
-                if grammar.gen_extra_thinking is None:
-                    raise SceneRenderError(
-                        f"model_type {grammar.model_type!r}: the thinking-"
-                        f"mode generation appendix defeated the template "
-                        f"autopsy; render with gen_thinking=False or fall "
-                        f"back to the chat template"
-                    )
-                parts.append(grammar.gen_extra_thinking)
-            else:
-                parts.append(grammar.gen_extra)
-    return "".join(parts)
-
-
-def render_scene_raw(
-    turns: list[SceneTurn],
-    *,
-    system: str | None = None,
-    gen_seat: Seat | None = None,
-    gen_label: str | None = None,
-) -> str:
-    """Marker-mode fallback: the flat buffer generalized from one voice to N.
-
-    The base-model path and the escape hatch for families whose template
-    defeats the autopsy (mistral's positional markers).  ``label: text``
-    lines, blank-line separated; thinking blocks are not rendered (a raw
-    surface has no delimiters to strip by, so "lasts one turn" has no
-    referent).
-    """
-
-    def display(label: str | None, seat: Seat) -> str:
-        if label is not None:
-            validate_role(label)
-            return render_role_label(seat, label).capitalize()
-        return seat.capitalize()
-
-    parts = [] if system is None else [system]
-    parts.extend(
-        f"{display(t.label, t.seat)}: {t.text}" for t in turns
-    )
-    tail = ""
-    if gen_seat is not None:
-        tail = f"\n\n{display(gen_label, gen_seat)}:"
-    return "\n\n".join(parts) + tail
 
 
 def validate_turn_grammar(
@@ -725,8 +539,7 @@ def validate_turn_grammar(
         {"role": "user", "content": "epsilon"},
     ]
     turns = [
-        SceneTurn(seat=m["role"], text=m["content"])  # type: ignore[arg-type]
-        for m in messages
+        SceneTurn(seat=m["role"], text=m["content"]) for m in messages
     ]
     padded = [
         {"role": "user", "content": "  alpha beta  "},
@@ -734,8 +547,7 @@ def validate_turn_grammar(
         {"role": "user", "content": "epsilon"},
     ]
     padded_turns = [
-        SceneTurn(seat=m["role"], text=m["content"])  # type: ignore[arg-type]
-        for m in padded
+        SceneTurn(seat=m["role"], text=m["content"]) for m in padded
     ]
     cases: list[tuple[str, list[dict[str, str]], list[SceneTurn], str | None, Seat | None]] = [
         ("plain", messages, turns, None, None),
@@ -779,9 +591,9 @@ def validate_turn_grammar(
             tokenizer, msgs, add_generation_prompt=gen_seat is not None,
             **render_kwargs,
         )
-        got = render_scene(
-            grammar, scene_turns, system=sys_prompt, gen_seat=gen_seat
-        )
+        got = grammar.render(
+            scene_turns, system=sys_prompt, gen_seat=gen_seat
+        ).text
         if got != expected:
             div = next(
                 (k for k, (a, b) in enumerate(zip(expected, got)) if a != b),
@@ -799,9 +611,9 @@ def validate_turn_grammar(
             tokenizer, messages, add_generation_prompt=True,
             enable_thinking=True,
         )
-        got = render_scene(
-            grammar, turns, gen_seat="assistant", gen_thinking=True
-        )
+        got = grammar.render(
+            turns, gen_seat="assistant", gen_thinking=True
+        ).text
         if got != expected:
             raise SceneGrammarError(
                 f"round-trip validation failed (thinking generation prompt) "

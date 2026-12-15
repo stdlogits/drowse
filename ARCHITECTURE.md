@@ -130,7 +130,8 @@ both cancel in `node − neutral`.
 Rows pool at `model/tokens.py::last_content_index`, the last non-special token
 before the chat-template trailer, where generation's aggregate reads also
 pool. Fit capture renders through the chat template and generation through
-the scene stitcher (`model/scene.py`), whose round-trip validation against the
+the scene stitcher (drowse-core's prompt renderer over the grammar
+`model/scene.py` autopsies), whose round-trip validation against the
 template keeps the two renders identical; a family that fails it falls back to
 the template. Capture stops after the last requested block and goes through a
 content-addressed cache, so geometry-only refits skip the forwards.

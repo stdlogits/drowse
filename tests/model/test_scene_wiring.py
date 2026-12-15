@@ -22,7 +22,6 @@ from drowse.model.scene import (
     SceneTurn,
     TurnGrammar,
     extract_turn_grammar,
-    render_scene,
     validate_turn_grammar,
 )
 from tests.support.chat_templates import (
@@ -122,11 +121,10 @@ def test_build_chat_input_non_alternating_needs_scene():
     with pytest.raises(Exception):
         build_chat_input(tok, messages)  # template raises on a/a
     ids = build_chat_input(tok, messages, scene=grammar)
-    expected = render_scene(
-        grammar,
-        [SceneTurn(seat=m["role"], text=m["content"]) for m in messages],  # type: ignore[arg-type]
+    expected = grammar.render(
+        [SceneTurn(seat=m["role"], text=m["content"]) for m in messages],
         gen_seat="assistant",
-    )
+    ).text
     assert _ids(ids) == tok(expected, add_special_tokens=False).input_ids
 
 
@@ -138,12 +136,11 @@ def test_build_chat_input_gen_seat_user():
     ids = build_chat_input(
         tok, messages, scene=grammar, gen_seat="user", gen_role="deer",
     )
-    expected = render_scene(
-        grammar,
+    expected = grammar.render(
         [SceneTurn(seat="user", text="hi"),
          SceneTurn(seat="assistant", text="hello")],
         gen_seat="user", gen_label="deer",
-    )
+    ).text
     assert _ids(ids) == tok(expected, add_special_tokens=False).input_ids
     assert expected.endswith("<|im_start|>deer\n")
 
@@ -317,14 +314,13 @@ def test_message_thinking_flows_through_build_chat_input():
     think_ids = _ids(build_chat_input(tok, thought, scene=grammar))
     assert plain_ids != think_ids
     # The stitcher's own render of the same turns carries the block.
-    expected_text = render_scene(
-        grammar,
+    expected_text = grammar.render(
         [
             SceneTurn(seat="user", text="q"),
             SceneTurn(seat="user", text="hm", thinking="let me think"),
         ],
         gen_seat="assistant",
-    )
+    ).text
     assert "<think>let me think</think>" in expected_text
     # Second call with identical inputs hits the cache and stays stable.
     assert _ids(build_chat_input(tok, thought, scene=grammar)) == think_ids

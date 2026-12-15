@@ -128,7 +128,7 @@ live session default; `None` means none. On the assistant seat a role-augmented
 steering scope's role wins (steer baseline = extract baseline), with
 `RoleBaselineMismatchWarning` when the send's `assistant_role` differs. The scene
 grammar resolves lazily once (`None` = unavailable); routing among stitcher,
-`apply_chat_template`, per-turn splice and `render_scene_raw` is in
+`apply_chat_template`, per-turn splice and `render_markers` is in
 `drowse/model/AGENTS.md`. The render cache keys on messages, labels, thinking,
 seat, scene, model type, the live template, special tokens and added-token count.
 `seat_stop_strings` adds a seat's close as a stop string only when it differs

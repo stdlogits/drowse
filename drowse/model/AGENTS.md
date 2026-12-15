@@ -23,8 +23,8 @@ package supplies the mechanisms.
 | `layers.py` | the one layer-selector parser, formatter and resolvers, and `workspace_layer_indices` (drowse-core's `layers` module underneath) |
 | `tokens.py` | `special_token_ids`, `last_content_index` |
 | `chat.py` | `ChatTraits`: per-session chat facts and render cache |
-| `role_templates.py` | `SEAT_HEADERS`, `resolve_seat_headers`, `validate_role`, the splice renderers |
-| `scene.py` | template autopsy -> `TurnGrammar`; `render_scene`, `validate_turn_grammar` |
+| `role_templates.py` | `SEAT_HEADERS`, `resolve_seat_headers`, the splice renderers; re-exports drowse-core's `validate_role` and `render_role_label` |
+| `scene.py` | template autopsy -> drowse-core's `TurnGrammar`; `validate_turn_grammar`; re-exports the core renderer (`TurnGrammar.render`, `render_markers`) |
 | `compile.py` | `compile_with_probe`: `torch.compile` plus warmup probes, eager fallback |
 | `static_cache.py` | StaticCache support probes and the one factory |
 
@@ -338,9 +338,19 @@ with `enable_thinking=False` where available, plus its `True` variant), trim
 flags, `last_assistant_special` (qwen3's empty-think insert into a closing
 assistant turn), and the think pair with its history policy.
 
-`render_scene` is pure stitching, `open(label) + content + close` per
-`SceneTurn` plus a trailing open for `gen_seat`; the label-to-turn binding is
-positional. `validate_turn_grammar` stitches canonical alternating conversations
+The grammar type and the stitcher are drowse-core's
+(`crates/drowse-core/src/prompt/`, `drowse._core`), shared with drowse.ai:
+`TurnGrammar.render` is pure stitching, `open(label) + content + close` per
+`SceneTurn` plus a trailing open for `gen_seat`, and the label-to-turn binding is
+positional. It returns a `Prompt` whose `segments` split the text at the
+grammar's `specials` (the tokenizer's non-whitespace added tokens that occur in
+the grammar's own text, which the autopsy lists) and its think pair, each with
+the thinking state after it; Python tokenizes `prompt.text` whole, the browser
+segment by segment. `render_markers` is the template-less `Label: text` render.
+Python keeps what needs the live template: the autopsy, the specials, and
+validation. drowse-core also builds in the grammars of the families drowse.ai
+runs (`TurnGrammar.builtin`); `tests/generation/test_prompt_goldens.py` checks
+the autopsy derives each of them. `validate_turn_grammar` stitches canonical alternating conversations
 (plain, generation prompt, padded content, closed on assistant, system, thinking
 prompt, as applicable) and byte-compares each with `apply_chat_template`, so a
 passing family's alternating renders are bit-identical through the stitcher. That
@@ -368,10 +378,10 @@ serves an optional leading system turn plus user/assistant turns. A
 mid-conversation system turn, no grammar, or an assistant-seat shape the grammar
 declines goes to `apply_chat_template` or `apply_with_per_turn_roles`; a
 non-assistant `gen_seat` has no fallback and raises `SceneRenderError`. A
-template-less tokenizer uses `render_scene_raw` (`Label: text` blocks). The
+template-less tokenizer uses `render_markers` (`Label: text` blocks). The
 session resolves the grammar lazily once (`DrowseSession.scene_grammar`). Errors:
 `SceneRenderError` (400), `SceneGrammarError` (422), `SceneThinkingUnsupportedError`
-(400).
+(400); drowse-core raises the first and third.
 
 ## Compile and StaticCache
 

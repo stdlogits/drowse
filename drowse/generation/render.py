@@ -258,14 +258,9 @@ def seat_stop_strings(
     shared-close family) adds nothing and keeps its zero-cost no-stop-list
     fast path.  Only a non-assistant-seat gen on a family whose seat closes
     *differ* (gpt-oss: user ``<|end|>`` vs assistant ``<|return|>``) gains a
-    stop string.  Raw / flat mode has no seat closes.
+    stop string.  Raw / flat mode has no seat closes.  The rule is
+    drowse-core's (``TurnGrammar.seat_stop_strings``), shared with drowse.ai.
     """
     if raw or gen_seat == "assistant" or grammar is None:
         return stop_list
-    close = grammar.seat(gen_seat).close.strip()
-    if not close or close == grammar.assistant.close.strip():
-        return stop_list
-    out = list(stop_list) if stop_list else []
-    if close not in out:
-        out.append(close)
-    return out
+    return grammar.seat_stop_strings(stop_list, gen_seat)

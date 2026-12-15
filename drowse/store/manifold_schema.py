@@ -27,7 +27,7 @@ from typing import Any, Iterable, Mapping, Optional
 
 from drowse.base.integrity import LABEL_REGEX, NAME_REGEX
 from drowse.errors import DrowseError
-from drowse.model.role_templates import _ROLE_SLUG_RE
+from drowse.model.role_templates import InvalidRoleError, validate_role
 
 
 class ManifoldFormatError(ValueError, DrowseError):
@@ -257,11 +257,15 @@ def validate_node_role(name: str, label: str, role: Any) -> str | None:
     """
     if role is None:
         return None
-    if not isinstance(role, str) or not _ROLE_SLUG_RE.match(role):
+    try:
+        if not isinstance(role, str):
+            raise InvalidRoleError("role must be a string")
+        validate_role(role)
+    except InvalidRoleError:
         raise ManifoldFormatError(
             f"manifold {name!r} node {label!r} role {role!r} invalid; "
-            f"must match {_ROLE_SLUG_RE.pattern}"
-        )
+            f"must match ^[a-z0-9._-]+$"
+        ) from None
     return role
 
 

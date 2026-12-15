@@ -15,12 +15,11 @@ from drowse.generation.results import FinishReason, TokenAlt
 from drowse.generation.token_callback import StepTokenCallback
 from drowse.model.chat import ChatTraits, takes_enable_thinking
 from drowse.model.scene import (
+    Prompt,
     SceneRenderError,
     SceneTurn,
-    Seat,
     TurnGrammar,
-    render_scene,
-    render_scene_raw,
+    render_markers,
 )
 
 if TYPE_CHECKING:
@@ -356,6 +355,50 @@ def _chat_input_cache_key(
     )
 
 
+def scene_from_chat(
+    chat: list[dict[str, Any]],
+) -> tuple[str | None, list[SceneTurn]]:
+    """Split a chat message list into its leading system prompt and turns.
+
+    A message's ``role`` is its seat and its optional ``label`` and
+    ``thinking`` keys ride along; a system message after the first stays a
+    turn (with seat ``system``), which the scene render refuses and the
+    marker render labels.
+    """
+    system: str | None = None
+    turn_msgs = chat
+    if chat and chat[0].get("role") == "system":
+        system = str(chat[0].get("content", ""))
+        turn_msgs = chat[1:]
+    turns = [
+        SceneTurn(
+            seat=str(m.get("role", "user")),
+            text=str(m.get("content", "")),
+            label=m.get("label"),
+            thinking=m.get("thinking"),
+        )
+        for m in turn_msgs
+    ]
+    return system, turns
+
+
+def _encode_prompt(
+    tokenizer: PreTrainedTokenizerBase, prompt: Prompt,
+) -> torch.Tensor:
+    """Tokenize a drowse-core render whole.
+
+    A Hugging Face tokenizer splits out its added tokens before anything
+    else, so the whole text encodes to the ids of the prompt's segments
+    encoded one by one (what drowse.ai does); the prompt says whether the
+    tokenizer adds its own BOS.
+    """
+    encoded = tokenizer(
+        prompt.text, return_tensors="pt",
+        add_special_tokens=prompt.add_special_tokens,
+    )["input_ids"]
+    return cast(torch.Tensor, encoded)
+
+
 def _try_scene_render(
     tokenizer: PreTrainedTokenizerBase,
     chat: list[dict[str, Any]],
@@ -377,27 +420,14 @@ def _try_scene_render(
     """
     if scene is None:
         return None
-    system: str | None = None
-    turn_msgs = chat
-    if chat and chat[0].get("role") == "system":
-        system = str(chat[0].get("content", ""))
-        turn_msgs = chat[1:]
-    if any(m.get("role") not in ("user", "assistant") for m in turn_msgs):
+    system, turns = scene_from_chat(chat)
+    if any(turn.seat not in ("user", "assistant") for turn in turns):
         return None
-    turns = [
-        SceneTurn(
-            seat=cast("Seat", m["role"]),
-            text=str(m.get("content", "")),
-            label=m.get("label"),
-            thinking=m.get("thinking"),
-        )
-        for m in turn_msgs
-    ]
     try:
-        text = render_scene(
-            scene, turns,
+        prompt = scene.render(
+            turns,
             system=system,
-            gen_seat=cast("Seat", gen_seat) if add_generation_prompt else None,
+            gen_seat=gen_seat if add_generation_prompt else None,
             gen_label=gen_role if add_generation_prompt else None,
             gen_thinking=thinking,
         )
@@ -405,10 +435,7 @@ def _try_scene_render(
         if gen_seat == "assistant":
             return None
         raise
-    encoded = tokenizer(
-        text, return_tensors="pt", add_special_tokens=False,
-    )["input_ids"]
-    return cast(torch.Tensor, encoded)
+    return _encode_prompt(tokenizer, prompt)
 
 
 def build_chat_input(
@@ -510,31 +537,19 @@ def build_chat_input(
         if traits is not None and key is not None:
             traits.remember_render(key, tensor)
         return tensor
-    # Base model without chat template — the cast model's raw-marker
-    # fallback (``render_scene_raw``): ``Label: text`` lines, seats free,
-    # per-turn labels honored.  (The engine routes plain base-model
-    # traffic to the flat raw path before this branch fires; this serves
-    # message-list inputs and scene shapes.)
-    system_txt: str | None = None
-    turn_msgs = chat
-    if chat and chat[0].get("role") == "system":
-        system_txt = str(chat[0].get("content", ""))
-        turn_msgs = chat[1:]
-    raw_turns = [
-        SceneTurn(
-            seat=cast("Seat", m.get("role", "user")),
-            text=str(m.get("content", "")),
-            label=m.get("label"),
-        )
-        for m in turn_msgs
-    ]
-    text = render_scene_raw(
+    # Base model without chat template — the cast model's marker render
+    # (``render_markers``): ``Label: text`` lines, seats free, per-turn
+    # labels honored.  (The engine routes plain base-model traffic to the
+    # flat raw path before this branch fires; this serves message-list
+    # inputs and scene shapes.)
+    system_txt, raw_turns = scene_from_chat(chat)
+    prompt = render_markers(
         raw_turns,
         system=system_txt,
-        gen_seat=cast("Seat", gen_seat) if add_generation_prompt else None,
+        gen_seat=gen_seat if add_generation_prompt else None,
         gen_label=gen_role,
     )
-    return cast(torch.Tensor, tokenizer(text, return_tensors="pt")["input_ids"])  # transformers BatchEncoding str-key subscript
+    return _encode_prompt(tokenizer, prompt)
 
 
 def generate_steered(

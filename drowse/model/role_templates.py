@@ -23,10 +23,10 @@ in the rendered string).
 from __future__ import annotations
 
 import hashlib
-import re
 from dataclasses import dataclass
 from typing import Any
 
+from drowse._core import render_role_label, validate_role
 from drowse.errors import DrowseError, RequestError
 
 
@@ -205,15 +205,6 @@ def resolve_seat_headers(tokenizer: Any, model_type: str) -> SeatHeaders | None:
 # ---------------------------------------------------------------------------
 
 
-# ``[a-z0-9._-]`` — the slug alphabet shared with the SAE release /
-# transfer-source / role filename variants.  A custom role label is a
-# user-provided string we splice into a rendered template and into a
-# ``:role-<slug>`` selector suffix, so this alphabet rules out whitespace,
-# uppercase, and punctuation that would corrupt either surface.  At render
-# time the underscore de-slugs to a space (:func:`render_role_label`), so
-# ``someone_happy`` displays as ``someone happy``.
-_ROLE_SLUG_RE = re.compile(r"^[a-z0-9._-]+$")
-
 
 class RoleSubstitutionUnsupportedError(DrowseError, ValueError):
     """Raised when role substitution is requested for a family that doesn't
@@ -245,48 +236,25 @@ class RoleTemplateDriftError(DrowseError, RuntimeError):
 
 
 class InvalidRoleError(RequestError):
-    """Raised when the requested custom role label fails slug validation."""
+    """Raised when the requested custom role label fails slug validation.
 
-
-def validate_role(role: str) -> None:
-    """Reject a cast/role label that isn't a legal slug.
-
-    The module's public slug gate: every surface that accepts a user-authored
-    role label (extraction ``--role``, per-node manifold roles, loom cast
-    labels, scene turn labels) validates through this one function.
+    The rules are drowse-core's, shared with drowse.ai: ``validate_role``
+    (re-exported here) is the one slug gate every surface that accepts a
+    user-authored role label goes through (extraction ``--role``, per-node
+    manifold roles, loom cast labels, scene turn labels), and the slug
+    alphabet ``[a-z0-9._-]`` is the one SAE release, transfer-source and role
+    filename variants share.  A custom role label is spliced into a rendered
+    template and into a ``:role-<slug>`` selector suffix, so the alphabet
+    rules out whitespace, uppercase and punctuation that would corrupt
+    either.  ``render_role_label`` de-slugs ``_`` to a space for a header
+    (``someone_happy`` displays as ``someone happy``) and mirrors the case of
+    the label it stands in for.
     """
-    if not role:
-        raise InvalidRoleError("role must be a non-empty string")
-    if not _ROLE_SLUG_RE.match(role):
-        raise InvalidRoleError(
-            f"role {role!r} must match [a-z0-9._-]+ "
-            f"(lowercase alphanumeric, dot/underscore/dash only)"
-        )
 
 
 # ---------------------------------------------------------------------------
 # Splice helpers
 # ---------------------------------------------------------------------------
-
-
-def render_role_label(case_from: str, role: str) -> str:
-    """Turn a role *slug* into the display label a render places in a header.
-
-    De-slugs ``_`` → space (hyphens are kept verbatim), then mirrors the case
-    of ``case_from`` so the label matches the casing its context emits.
-    ``case_from`` is whatever lowercase-or-not reference string the caller
-    has: the family's standard header label on the splice path
-    (``assistant``/``model``/``user``), the seat name on the raw-marker path.
-    Every live reference is lowercase, so today this is de-slug + lowercase;
-    the case-mirror is forward-proofing for a family whose role header renders
-    in a different case.
-    """
-    label = role.replace("_", " ")
-    if case_from.isupper():
-        return label.upper()
-    if case_from.istitle():
-        return label.title()
-    return label
 
 
 def _require_header(

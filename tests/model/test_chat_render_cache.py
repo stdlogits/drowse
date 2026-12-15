@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -67,7 +66,7 @@ def test_chat_cache_uses_the_actual_scene_grammar() -> None:
     assert generation.build_chat_input(
         tok, messages, scene=scene, traits=traits,
     ).tolist() == [[1]]
-    changed = replace(scene, prelude="second ")
+    changed = scene.replace(prelude="second ")
     assert generation.build_chat_input(
         tok, messages, scene=changed, traits=traits,
     ).tolist() == [[2, 1]]

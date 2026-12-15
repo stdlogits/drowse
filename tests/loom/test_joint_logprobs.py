@@ -314,7 +314,10 @@ class _MockTokenizer:
             self._rev[tid] = tok
         return self._vocab[tok]
 
-    def __call__(self, text: str, return_tensors: str = "pt"):
+    def __call__(
+        self, text: str, return_tensors: str = "pt",
+        add_special_tokens: bool = True,
+    ):
         # Whitespace split — good enough for the assertion shape.  The
         # base-model branch of ``build_chat_input`` calls this; the
         # tensor shape it expects is ``{"input_ids": Tensor[1, T]}``.
@@ -354,7 +357,7 @@ class _MockTree:
 
         # parent (user node) and two assistant children with different
         # assistant text.  The base-model fallback in build_chat_input
-        # serializes via ``render_scene_raw`` ("Role: content" lines).
+        # serializes via ``render_markers`` ("Role: content" lines).
         # The shared "end" tail gives the byte-offset walker a genuinely
         # aligned position after the a/b divergence (the closed render
         # carries no trailing generation header to align on).
