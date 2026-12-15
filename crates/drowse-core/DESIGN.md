@@ -163,7 +163,7 @@ Sites: `blocks.{L}.resid_post`, `mlp.act`, `attn.z`, `mlp.{out,expert_norm}`, an
 | residual capture, geometry read | `Read`/`CacheToGpu` at `Last`; lens/SAE through melatonin; **[rec]** geometry on the host in core from the `[L, d]` readback (≤ ~0.8 MB/token), WGSL later if a profile asks |
 | controls | the per-forward active mask (`set_active(wire.mask(frame))`) |
 
-**curved.wgsl**, one workgroup per row: cooperative reductions for `q = h·Pᵀ − mp`, `‖h‖²`, `h·Bᵀ` over `ceil(R/4)` tiles (the action's uniform `u0`, so the barriers stay in uniform control flow); one thread solves the foot (GN/LM, cold 4 steps when `seq_len > 1`, the warm flag is clear or melatonin's `HOOK_FLAG_COLD` says the forward starts a sequence, else warm 1; domain translate; RBF jets; principal-angle transport, closed form for n ≤ 2, Jacobi SVD for n = 3–4; σ onto; the cap via a precomputed `B Bᵀ`); a cooperative write; the last row stores its foot. Klein and projective domains can be added here.
+**curved.wgsl**, one workgroup per row: cooperative reductions for `q = h·Pᵀ − mp`, `‖h‖²`, `h·Bᵀ` over `ceil(R/4)` tiles (the action's uniform `u0`, so the barriers stay in uniform control flow); one thread solves the foot (GN/LM, cold 4 steps when `seq_len > 1`, the warm flag is clear or melatonin's `HOOK_FLAG_COLD` says the forward starts a sequence, else warm 1; intrinsic Householder tangent frame and exp-map retraction on `Sⁿ`; domain translate; RBF jets; principal-angle transport, closed form for n ≤ 2, Jacobi SVD for n = 3–4; σ onto; the cap via a precomputed `B Bᵀ`); a cooperative write; the last row stores its foot. Klein and projective domains are handled in the same kernel.
 
 **[changed] Dispatch must be per row.** With `workgroups: None`, melatonin dispatches `dispatch_2d(numel, 256)` (hook_ops.rs:1367): fewer groups than rows whenever `d < 256` (d = 64, 16 rows: 4 groups), so rows drop silently, and the grid goes 2D past 65535. My draft said extra groups exit; that was wrong. Ask 4 fixes it; until then `curved.wgsl` grid-strides over rows from a flattened group id.
 
@@ -284,7 +284,7 @@ Stages 1–2 pay off in drowse.ai at once, on its current runtime. 5a is a drows
 10. **Prompt rendering lives in drowse-core**, shared by Python and wasm, not ported to TS.
 11. **Replay reductions** are drowse-owned WGSL run through melatonin's standalone kernel runner. **Sampling** is drowse's host sampler over a top-1024 readback.
 12. **Gates read a unit before the forward's writes, in every executor.** A gate describes the model's state, not our intervention's echo. Torch's dense tap changes to match its sparse tap, and the wire sets `before_writes` on unit taps.
-13. **The sphere moves to an intrinsic orthonormal tangent frame** (with a matching retraction) in all three executors, replacing the polar-angle Jacobian, which is ill-conditioned near the poles in fp32.
+13. **The sphere moves to an intrinsic orthonormal tangent frame** (with a matching retraction) in all three executors, replacing the polar-angle Jacobian, which is ill-conditioned near the poles in fp32. *Landed:* `SphereDomain` / `Domain::Sphere` / `curved.wgsl` build the orthonormal basis of `T_e Sⁿ = e^⊥` via the Householder reflector from `k = argmax |eᵢ|` (`u = e + sign(eₖ) bₖ`, dropping column `k`) and retract via `sphere_clamp(sphere_unembed(sphere_exp(e, F·step)))`, keeping the `[θ…, φ]` coordinate representation and retiring `curved.wgsl`'s `|sin θ| < 1e-6` pole snap.
 
 ## 9. Review
 

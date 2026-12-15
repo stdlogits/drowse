@@ -501,6 +501,7 @@ impl Domain {
     /// The embedding's derivative in the foot solver's local frame.
     pub fn tangent_jacobian(&self, p: &[f64]) -> Matrix {
         match self {
+            Domain::Sphere(n) => sphere_tangent_frame(&sphere_embed(p, *n), *n),
             Domain::Projective => {
                 let (vector, frame) = cover_frame(p);
                 veronese_jacobian(&vector).mul(&frame)
@@ -512,15 +513,14 @@ impl Domain {
     /// Apply a local-frame step and return authoring coordinates.
     pub fn retract(&self, p: &[f64], step: &[f64]) -> Vec<f64> {
         match self {
+            Domain::Sphere(n) => {
+                let vector = sphere_embed(p, *n);
+                let frame = sphere_tangent_frame(&vector, *n);
+                sphere_clamp(&sphere_retract_frame(&vector, &frame, step, *n), *n)
+            }
             Domain::Projective => {
                 let (vector, frame) = cover_frame(p);
-                let tangent = frame.mul(&Matrix {
-                    rows: 2,
-                    cols: 1,
-                    data: step.to_vec(),
-                });
-                let moved = sphere_exp(&vector, &tangent.data);
-                self.clamp(&sphere_unembed(&moved, 2))
+                self.clamp(&sphere_retract_frame(&vector, &frame, step, 2))
             }
             _ => {
                 let moved: Vec<f64> = p.iter().zip(step).map(|(a, b)| a + b).collect();
@@ -853,6 +853,49 @@ fn sphere_exp(ea: &[f64], v: &[f64]) -> Vec<f64> {
         .collect()
 }
 
+/// Orthonormal basis (`(n + 1) × n`, columns) of `T_e Sⁿ = e^⊥`, built via the
+/// Householder reflector `H = I − β u uᵀ` with `k = argmax |eᵢ|` and
+/// `u = e + sign(eₖ) bₖ` (dropping column `k`). Singularity-free everywhere on
+/// `Sⁿ`, including the polar chart's north and south poles.
+fn sphere_tangent_frame(e: &[f64], n: usize) -> Matrix {
+    let m = n + 1;
+    let mut k = 0;
+    let mut best = e[0].abs();
+    for (i, &val) in e.iter().enumerate().take(m).skip(1) {
+        let a = val.abs();
+        if a > best {
+            best = a;
+            k = i;
+        }
+    }
+    let sign = if e[k] < 0.0 { -1.0 } else { 1.0 };
+    let mut u = e[..m].to_vec();
+    u[k] += sign;
+    let beta = 2.0 / dot(&u, &u);
+    let mut frame = Matrix::zeros(m, n);
+    for col in 0..n {
+        let j = if col >= k { col + 1 } else { col };
+        let uj = u[j];
+        for i in 0..m {
+            let delta = if i == j { 1.0 } else { 0.0 };
+            frame.data[i * n + col] = delta - beta * u[i] * uj;
+        }
+    }
+    frame
+}
+
+/// Move along a tangent step in `frame` (`(n + 1) × n`) via `sphere_exp` and
+/// return unclamped hyperspherical coordinates.
+fn sphere_retract_frame(vector: &[f64], frame: &Matrix, step: &[f64], n: usize) -> Vec<f64> {
+    let m = n + 1;
+    let mut tangent = vec![0.0; m];
+    for (i, slot) in tangent.iter_mut().enumerate() {
+        *slot = dot(frame.row(i), step);
+    }
+    let moved = sphere_exp(vector, &tangent);
+    sphere_unembed(&moved, n)
+}
+
 fn canonical(v: &[f64]) -> Vec<f64> {
     let mut pivot = 0;
     for (i, value) in v.iter().enumerate() {
@@ -970,6 +1013,60 @@ mod tests {
             let numeric = numeric_jacobian(&domain, &p);
             for (a, b) in analytic.data.iter().zip(&numeric.data) {
                 assert!((a - b).abs() < 1e-6, "{domain:?}: {a} vs {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn sphere_tangent_frame_is_orthonormal_and_matches_retract_at_poles() {
+        let points: [(usize, Vec<f64>); 7] = [
+            (1, vec![0.0]),
+            (1, vec![2.3]),
+            (2, vec![0.0, 0.7]),
+            (2, vec![PI, 0.7]),
+            (2, vec![1.1, 2.4]),
+            (3, vec![PI, 0.0, 1.3]),
+            (4, vec![PI, 0.8, 0.0, 2.1]),
+        ];
+        for (n, p) in points {
+            let domain = Domain::Sphere(n);
+            let e = domain.embed(&p);
+            let frame = domain.tangent_jacobian(&p);
+            assert_eq!(frame.rows, n + 1);
+            assert_eq!(frame.cols, n);
+            // Fᵀ F = Iₙ and eᵀ F = 0.
+            let ft_f = frame.transpose().mul(&frame);
+            for i in 0..n {
+                let col: Vec<f64> = (0..n + 1).map(|r| frame.at(r, i)).collect();
+                assert!(
+                    dot(&e, &col).abs() < 1e-12,
+                    "S^{n} col {i} not orthogonal to e"
+                );
+                for j in 0..n {
+                    let want = if i == j { 1.0 } else { 0.0 };
+                    assert!(
+                        (ft_f.at(i, j) - want).abs() < 1e-12,
+                        "S^{n} FᵀF[{i},{j}] = {}",
+                        ft_f.at(i, j)
+                    );
+                }
+            }
+            // Directional derivative of embed(retract(p, step)) matches frame columns.
+            for axis in 0..n {
+                let mut pos_step = vec![0.0; n];
+                let mut neg_step = vec![0.0; n];
+                pos_step[axis] = 1e-6;
+                neg_step[axis] = -1e-6;
+                let hi = domain.embed(&domain.retract(&p, &pos_step));
+                let lo = domain.embed(&domain.retract(&p, &neg_step));
+                for row in 0..n + 1 {
+                    let num = (hi[row] - lo[row]) / 2e-6;
+                    assert!(
+                        (frame.at(row, axis) - num).abs() < 1e-7,
+                        "S^{n} pole/retract mismatch at ({row},{axis}): {} vs {num}",
+                        frame.at(row, axis)
+                    );
+                }
             }
         }
     }

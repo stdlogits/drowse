@@ -109,7 +109,9 @@ A domain embeds n authoring coordinates into R^m (`embed`, `embed_jacobian`,
 transported to the foot). `BoxDomain` is intervals × circles (periodic axes
 embed as `(cos, sin)` and translate along the short arc; open axes clamp to
 `[lo, hi]`, default `[0, 1]`); `SphereDomain` uses hyperspherical angles with a
-chordal metric (keeps r³ conditionally positive definite); `KleinBottleDomain`
+chordal metric (keeps r³ conditionally positive definite) and an intrinsic
+Householder orthonormal tangent frame + `exp_e` retraction for the foot solve
+and transport (singularity-free at the poles); `KleinBottleDomain`
 (`(u + 2π, v) ~ (u, −v)` in R⁴) and `ProjectivePlaneDomain` (Veronese embedding
 in R⁵) are quotient-aware; `CustomDomain` is the identity carrier for discover
 coordinates and synthesized affine subspaces. Sphere, Klein and projective are

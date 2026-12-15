@@ -305,6 +305,47 @@ class SphereDomain(ManifoldDomain):
                     J[..., k, l] = term
         return J
 
+    def _tangent_frame(self, coords: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Unit embedding ``e (.., n+1)`` and orthonormal basis ``F (.., n+1, n)``
+        of ``T_e S^n = e^⊥``.
+
+        Built from the Householder reflector ``H = I − β u uᵀ`` with
+        ``k = argmax |e_i|`` and ``u = e + sign(e_k) b_k`` (dropping column
+        ``k``). Full-rank and condition-number 1 everywhere on ``S^n``,
+        including the north and south poles where the polar chart degenerates.
+        """
+        e = self.embed(coords)                                  # (.., m)
+        m = e.shape[-1]
+        k = e.abs().argmax(dim=-1, keepdim=True)                # (.., 1)
+        ek = e.gather(-1, k)                                    # (.., 1)
+        s = torch.where(ek < 0.0, -torch.ones_like(ek), torch.ones_like(ek))
+        bk = torch.nn.functional.one_hot(k.squeeze(-1), m).to(e)  # (.., m)
+        u = e + s * bk                                          # (.., m)
+        beta = 2.0 / (u * u).sum(dim=-1, keepdim=True)          # (.., 1)
+        eye = torch.eye(m, dtype=e.dtype, device=e.device)
+        h = eye - (beta.unsqueeze(-1) * u.unsqueeze(-1)) * u.unsqueeze(-2)
+        idx = torch.arange(m - 1, device=e.device)
+        cols = idx + (idx >= k).to(idx.dtype)                   # (.., n)
+        cols_exp = cols.unsqueeze(-2).expand(*e.shape[:-1], m, m - 1)
+        return e, h.gather(-1, cols_exp)                        # (.., m), (.., m, n)
+
+    def _sphere_step(
+        self, vector: torch.Tensor, frame: torch.Tensor, step: torch.Tensor,
+    ) -> torch.Tensor:
+        """Exponentiate ``frame @ step`` from ``vector`` and unembed (unclamped)."""
+        tangent = (frame @ step.unsqueeze(-1)).squeeze(-1)
+        return self._unembed(self._sphere_exp(vector, tangent))
+
+    def tangent_jacobian(self, coords: torch.Tensor) -> torch.Tensor:
+        """Intrinsic orthonormal tangent basis of ``T_e S^n`` (singularity-free)."""
+        _, frame = self._tangent_frame(coords)
+        return frame
+
+    def retract_position(self, coords: torch.Tensor, step: torch.Tensor) -> torch.Tensor:
+        """Move along ``step`` in the intrinsic tangent frame via ``exp_e``."""
+        vector, frame = self._tangent_frame(coords)
+        return self.clamp_position(self._sphere_step(vector, frame, step))
+
     def clamp_position(self, coords: torch.Tensor) -> torch.Tensor:
         out = coords.clone()
         for i in range(self._dim - 1):
@@ -509,8 +550,7 @@ class ProjectivePlaneDomain(ManifoldDomain):
 
     def retract_position(self, coords: torch.Tensor, step: torch.Tensor) -> torch.Tensor:
         vector, frame = self._cover_frame(coords)
-        tangent = (frame @ step.unsqueeze(-1)).squeeze(-1)
-        return self.clamp_position(self._sphere._unembed(self._sphere._sphere_exp(vector, tangent)))
+        return self.clamp_position(self._sphere._sphere_step(vector, frame, step))
 
     @staticmethod
     def _canonical(vector: torch.Tensor) -> torch.Tensor:

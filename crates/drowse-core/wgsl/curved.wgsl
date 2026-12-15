@@ -26,7 +26,6 @@ const SQRT6: f32 = 2.44948974278317809820;
 
 const DIAG_FLOOR: f32 = 1e-9;
 const ROTATE_EPS: f32 = 1e-6;
-const SPHERE_POLE_EPS: f32 = 1e-6;
 
 // Domain tags matching `curved_wgsl.rs`.
 const DOMAIN_CUSTOM: u32 = 0u;
@@ -211,56 +210,38 @@ fn sphere_exp(ea: array<f32, 8>, v: array<f32, 8>, dim: u32) -> array<f32, 8> {
     return out;
 }
 
-fn sphere_jacobian(p: vec4<f32>, n: u32) -> array<f32, 32> {
-    var jac: array<f32, 32>;
+// Intrinsic orthonormal basis `F` (`(n + 1) x n`, row-major in 32 floats) of
+// `T_e S^n = e^perp` via the Householder reflector `H = I - beta * u * u^T`
+// with `k = argmax |e_i|` and `u = e + sign(e_k) * b_k`, dropping column `k`.
+// Full-rank everywhere on `S^n` (no polar coordinate singularity).
+fn sphere_tangent_frame(e: array<f32, 8>, n: u32) -> array<f32, 32> {
+    var frame: array<f32, 32>;
     for (var idx: u32 = 0u; idx < 32u; idx = idx + 1u) {
-        jac[idx] = 0.0;
+        frame[idx] = 0.0;
     }
-    var sins = vec4<f32>(0.0);
-    var coss = vec4<f32>(0.0);
-    for (var i: u32 = 0u; i < n; i = i + 1u) {
-        var si = sin(p[i]);
-        // At the clamped south pole (theta_k = pi), sin(f32::PI) is ~-8.74e-8
-        // in fp32 vs ~1.22e-16 in f64; the 1e-9 LM diagonal floor then amplifies
-        // that representation residual into an O(100) spurious azimuth step.
-        // Snapping polar |sin(theta_k)| < 1e-6 to 0 matches the f64 reference.
-        if (i + 1u < n && abs(si) < SPHERE_POLE_EPS) {
-            si = 0.0;
-        }
-        sins[i] = si;
-        coss[i] = cos(p[i]);
-    }
-    for (var k: u32 = 0u; k <= n; k = k + 1u) {
-        for (var l: u32 = 0u; l < n; l = l + 1u) {
-            var val: f32 = 0.0;
-            if (k < n) {
-                if (l > k) {
-                    continue;
-                }
-                if (l == k) {
-                    var prefix: f32 = 1.0;
-                    for (var i: u32 = 0u; i < k; i = i + 1u) {
-                        prefix = prefix * sins[i];
-                    }
-                    val = -prefix * sins[k];
-                } else {
-                    var term: f32 = 1.0;
-                    for (var i: u32 = 0u; i < k; i = i + 1u) {
-                        term = term * select(sins[i], coss[l], i == l);
-                    }
-                    val = term * coss[k];
-                }
-            } else {
-                var term: f32 = 1.0;
-                for (var i: u32 = 0u; i < n; i = i + 1u) {
-                    term = term * select(sins[i], coss[l], i == l);
-                }
-                val = term;
-            }
-            jac[k * n + l] = val;
+    let m = n + 1u;
+    var k: u32 = 0u;
+    var best: f32 = abs(e[0]);
+    for (var i: u32 = 1u; i < m; i = i + 1u) {
+        let a = abs(e[i]);
+        if (a > best) {
+            best = a;
+            k = i;
         }
     }
-    return jac;
+    let sign = select(1.0, -1.0, e[k] < 0.0);
+    var u = e;
+    u[k] = u[k] + sign;
+    let beta = 2.0 / dot_arr8(u, u, m);
+    for (var col: u32 = 0u; col < n; col = col + 1u) {
+        let j = select(col, col + 1u, col >= k);
+        let uj = u[j];
+        for (var i: u32 = 0u; i < m; i = i + 1u) {
+            let delta = select(0.0, 1.0, i == j);
+            frame[i * n + col] = delta - beta * u[i] * uj;
+        }
+    }
+    return frame;
 }
 
 // ------------------------------------------------------------ klein math ---
@@ -435,7 +416,7 @@ fn domain_scaled_tangent_jac(domain_kind: u32, n: u32, m: u32, p: vec4<f32>) -> 
             }
         }
     } else if (domain_kind == DOMAIN_SPHERE) {
-        jac = sphere_jacobian(p, n);
+        jac = sphere_tangent_frame(sphere_embed(p, n), n);
     } else if (domain_kind == DOMAIN_KLEIN) {
         let u = p.x;
         let v = p.y;
@@ -515,6 +496,21 @@ fn domain_clamp(domain_kind: u32, n: u32, p: vec4<f32>) -> vec4<f32> {
 }
 
 fn domain_retract(domain_kind: u32, n: u32, p: vec4<f32>, step: vec4<f32>) -> vec4<f32> {
+    if (domain_kind == DOMAIN_SPHERE) {
+        let m = n + 1u;
+        let e = sphere_embed(p, n);
+        let frame = sphere_tangent_frame(e, n);
+        var tangent = array<f32, 8>(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        for (var i: u32 = 0u; i < m; i = i + 1u) {
+            var acc: f32 = 0.0;
+            for (var col: u32 = 0u; col < n; col = col + 1u) {
+                acc = acc + frame[i * n + col] * step[col];
+            }
+            tangent[i] = acc;
+        }
+        let moved = sphere_exp(e, tangent, m);
+        return sphere_clamp(sphere_unembed(moved, n), n);
+    }
     if (domain_kind == DOMAIN_PROJECTIVE) {
         let cf = projective_cover_frame(p);
         let tangent = step.x * cf.f0 + step.y * cf.f1;
