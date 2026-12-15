@@ -35,16 +35,12 @@ class _StubMonitor:
         self.probe_names = probe_names
         self._layers = set(layers)
         self.scored: list[dict[int, torch.Tensor]] = []
-        self.warm_calls: list[bool] = []
         self.emitting = False
         #: Whether each score emitted the per-layer whitened coordinates.
         self.emitted: list[bool] = []
 
     def probe_layers(self) -> set[int]:
         return set(self._layers)
-
-    def enable_curved_warm(self, flag: bool) -> None:
-        self.warm_calls.append(bool(flag))
 
     @contextmanager
     def subspace_coords_emitted(self) -> Iterator[None]:
@@ -95,11 +91,8 @@ def test_geometry_replay_reads_the_roster_at_the_producing_position() -> None:
     assert rig.captures == [(rig.prompt_len + 3, rig.prompt_len + 2, (0, 1))]
     assert block["binding"] == {"source": None, "steering": None}
     assert block["readings"]["formal.casual"]["coords"] == [0.7]
-    # The Monitor scored exactly the captured layer union, and the replay
-    # forced the cold foot solve (a stale warm foot from a prior generation
-    # must not seed a one-shot read).
+    # The Monitor scored exactly the captured layer union.
     assert set(session._monitor.scored[0]) == {0, 1}
-    assert session._monitor.warm_calls == [False]
     # Each reading carries its per-layer whitened coordinates (the probe
     # plot places the replayed token with them).
     assert session._monitor.emitted == [True]

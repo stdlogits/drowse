@@ -233,7 +233,6 @@ fn a_curved_probe_reads_each_node_back() {
                 &fixture.whitener,
                 &on_node(&fixture.stacks, k),
                 ReadRequest::full(Some(N_LAYERS)),
-                None,
             )
             .unwrap();
         assert_eq!(reading.layers.len(), LAYERS.len());
@@ -295,34 +294,6 @@ fn a_curved_probe_reads_each_node_back() {
 }
 
 #[test]
-fn a_warm_read_follows_the_cold_one() {
-    let fixture = fixture();
-    let manifold = curved(&fixture);
-    let probe = GeometryProbe::attach("loop", &manifold, Some(&fixture.whitener), 3).unwrap();
-    let hidden = on_node(&fixture.stacks, 3);
-    let cold = probe
-        .read(
-            &manifold,
-            &fixture.whitener,
-            &hidden,
-            ReadRequest::full(None),
-            None,
-        )
-        .unwrap();
-    let warm = probe
-        .read(
-            &manifold,
-            &fixture.whitener,
-            &hidden,
-            ReadRequest::full(None),
-            Some(&cold.feet),
-        )
-        .unwrap();
-    let (a, b) = (cold.coords.unwrap(), warm.coords.unwrap());
-    assert!(circular_gap(a[0], b[0]) < 1e-6);
-}
-
-#[test]
 fn a_flat_probe_reads_each_node_back() {
     let fixture = fixture();
     let (manifold, stacks) = flat(&fixture);
@@ -335,7 +306,6 @@ fn a_flat_probe_reads_each_node_back() {
                 &fixture.whitener,
                 &on_node(&stacks, k),
                 ReadRequest::full(Some(N_LAYERS)),
-                None,
             )
             .unwrap();
         let nearest = reading.nearest(&probe);
@@ -367,7 +337,6 @@ fn a_read_sees_only_the_probe_layers_it_is_handed() {
             &fixture.whitener,
             &hidden,
             ReadRequest::full(None),
-            None,
         )
         .unwrap();
     let seen: Vec<usize> = reading.layers.iter().map(|l| l.layer).collect();
@@ -375,13 +344,7 @@ fn a_read_sees_only_the_probe_layers_it_is_handed() {
     assert_eq!(reading.nearest(&probe)[0].0, 4);
     let none = BTreeMap::from([(0, vec![1.0; D])]);
     let empty = probe
-        .read(
-            &manifold,
-            &fixture.whitener,
-            &none,
-            ReadRequest::full(None),
-            None,
-        )
+        .read(&manifold, &fixture.whitener, &none, ReadRequest::full(None))
         .unwrap();
     assert!(empty.is_empty());
     assert_eq!(empty.value(&probe, &Channel::Fraction), None);

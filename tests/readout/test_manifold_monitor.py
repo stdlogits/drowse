@@ -14,16 +14,12 @@ from typing import Any
 import pytest
 import torch
 
-from drowse.geometry.domains import BoxAxis, BoxDomain, CustomDomain, SphereDomain
+from drowse.geometry.domains import BoxAxis, BoxDomain, CustomDomain
 from drowse.geometry.subspace import LayerSubspace
 from drowse.geometry.manifold import Manifold
 from drowse.geometry.rbf import RbfFitPlan
 from drowse.geometry.subspace import fit_curved_subspace
-from drowse.readout.monitor import (
-    Monitor,
-    _mean_coordinate_space,
-    _mean_domain_coordinates,
-)
+from drowse.readout.monitor import Monitor
 from drowse.readout.monitor_attach import (
     DEFAULT_NEAREST_TOP_N,
     NEUTRAL_LABEL,
@@ -142,20 +138,6 @@ def _toy_manifold(
 
 # ============================================ attach / cache + accessors ===
 
-def test_spherical_mean_uses_points_not_independent_angles():
-    domain = SphereDomain(2)
-    coords = torch.tensor([[0.1, 0.0], [0.1, torch.pi]])
-    embedded = torch.stack([_mean_coordinate_space(domain, coord) for coord in coords])
-    mean = _mean_domain_coordinates(domain, embedded.mean(0), coords[0])
-    torch.testing.assert_close(domain.embed(mean), torch.tensor([1.0, 0.0, 0.0]), atol=1e-6, rtol=0)
-
-
-def test_opposing_periodic_readings_keep_a_real_layer_not_an_invented_midpoint():
-    domain = BoxDomain([BoxAxis("phase", periodic=True, period=1.0)])
-    coords = torch.tensor([[0.0], [0.5]])
-    mean = _mean_domain_coordinates(domain, domain.embed(coords).mean(0), coords[0])
-    torch.testing.assert_close(mean, coords[0])
-
 @pytest.mark.parametrize("offset", [0.0, 0.2, 0.6])
 def test_periodic_aggregate_and_gate_follow_the_short_arc(offset: float):
     domain = BoxDomain([BoxAxis("phase", periodic=True, period=1.0)])
@@ -190,12 +172,12 @@ def test_add_probe_registers_and_precaches():
     assert "toy" in probes
     p = probes["toy"]
     assert isinstance(p, AttachedManifoldProbe)
-    # Per-layer reduced node-value cache present for every fitted layer,
-    # with shape (K, R).  (The former world-space cache was dead code and
-    # has been removed — only the reduced cache feeds scoring.)
+    # A curved probe reads through drowse-core on the host: every fitted
+    # layer is attached there, and no device factors are built for it.
+    assert p.core.layers == sorted(m.layers)
     for layer_idx in m.layers:
-        assert layer_idx in p.node_values_reduced
-        assert p.node_values_reduced[layer_idx].shape[0] == len(m.node_labels)
+        assert len(p.core.layer(layer_idx)["node_reduced"]) == len(m.node_labels)
+    assert p.whitened == {} and p.node_values_reduced == {}
     # Share weights normalized to sum ≈ 1.
     assert sum(p.share_weights.values()) == pytest.approx(1.0, abs=1e-5)
 
@@ -640,10 +622,21 @@ def test_gate_scalar_fraction_label_assignment_skip_curved_foot(
     hidden = {L: _node_world(m, L)[2] for L in m.layers}
     full = mon.flat_scalars(mon.score_single_token(hidden))
 
-    def _fail_foot(*args: Any, **kwargs: Any) -> Any:
-        raise AssertionError("gate scalar path should not solve a curved foot")
+    class _NoFoot:
+        """The probe's core, refusing a read that runs the foot solve."""
 
-    monkeypatch.setattr("drowse.readout.monitor_attach.invert_stacked", _fail_foot)
+        def __init__(self, core: Any) -> None:
+            self._core = core
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._core, name)
+
+        def read(self, hidden: Any, **kwargs: Any) -> Any:
+            assert kwargs.get("foot") is False, "gate scalar path should not solve a curved foot"
+            return self._core.read(hidden, **kwargs)
+
+    probe = mon.attached_probes()["curve"]
+    monkeypatch.setattr(probe, "core", _NoFoot(probe.core))
     keys = {"curve:fraction", "curve@c", "curve~c"}
     scalars = _gate_scalars(mon, hidden, keys)
     assert scalars["curve:fraction"] == pytest.approx(full["curve:fraction"])
@@ -672,8 +665,6 @@ def test_planned_gate_scalars_match_the_full_reading():
     full = mon.flat_scalars(mon.score_single_token(hidden))
 
     assert len(plan.items) == 1
-    assert plan.items[0].dist_index is not None
-    assert plan.items[0].assign_index is not None
     assert "curve@missing" not in planned
     assert "curve~missing" not in planned
     for key in keys - {"curve@missing", "curve~missing"}:
@@ -1125,59 +1116,30 @@ def test_affine_fraction_outside_subspace_is_zero():
     assert r.fraction == pytest.approx(0.0, abs=2e-2)
 
 
-# ================================================ curved-probe warm-start ===
+# ============================================ curved reads are stateless ===
 
-def test_curved_warm_start_matches_cold_path():
-    """Warm-started curved-probe foot reads track the cold solve.
-
-    A curved probe's per-token nearest-point foot is warm-started from the
-    previous token's foot when the session enables it for the (sequential)
-    incremental live-scoring pass.  For a smoothly drifting activation the
-    warm path (``warm_iter`` steps from the carried foot + one nearest-node
-    safety restart) must land at the same nearest point the cold solve
-    (``max_iter`` steps from the nearest nodes) finds.
-    """
+def test_a_curved_reading_depends_on_its_state_alone():
+    """A curved probe's foot is solved cold at every read: reading a state
+    after a run of other states, in either order, reads what reading it
+    alone does (no foot carries from one read to the next)."""
     m = _toy_manifold(dim=8)
     mon = _iso_monitor(m)
     mon.add_probe("toy", m)
-
-    # A smoothly drifting sequence: slide the foot from node a → c along the
-    # domain, plus a small off-surface nudge so the residual channel is
-    # exercised too.
     dim = next(iter(m.layers.values())).mean.shape[0]
     off = torch.zeros(dim)
     off[-1] = 1.0
     seq = []
     for t in range(8):
-        frac = t / 7.0  # 0 → 1
-        coord = torch.tensor([2.0 * frac - 1.0])  # slide -1 → 1, on-domain
+        coord = torch.tensor([2.0 * t / 7.0 - 1.0])
         embedded = m.domain.embed(m.domain.clamp_position(coord))
-        hidden = {
-            # World activation at the drifting foot + a small off-surface nudge.
-            L: sub.eval_at(embedded) + 0.05 * off
-            for L, sub in m.layers.items()
-        }
-        seq.append(hidden)
-
-    # Cold pass (warm disabled, the default).
-    mon.enable_curved_warm(False)
-    cold = [mon.score_single_token(h)["toy"] for h in seq]
-
-    # Warm pass: cold-start the feet, enable warm, score the same sequence
-    # in order.
-    mon.reset_curved_feet()
-    mon.enable_curved_warm(True)
-    warm = [mon.score_single_token(h)["toy"] for h in seq]
-
-    # The warm path must have populated foot state (it actually ran).
-    assert mon._curved_feet, "warm path did not stash any foot"
-
-    for t, (c, w) in enumerate(zip(cold, warm, strict=True)):
-        assert w.coords[0] == pytest.approx(c.coords[0], abs=2e-2), (
-            f"token {t}: warm coord {w.coords[0]} vs cold {c.coords[0]}"
-        )
-        assert w.fraction == pytest.approx(c.fraction, abs=2e-2)
-        assert w.nearest[0][0] == c.nearest[0][0]
+        seq.append({
+            L: sub.eval_at(embedded) + 0.05 * off for L, sub in m.layers.items()
+        })
+    alone = [mon.score_single_token(h)["toy"] for h in seq]
+    forward = [mon.score_single_token(h)["toy"] for h in seq]
+    backward = [mon.score_single_token(h)["toy"] for h in reversed(seq)][::-1]
+    assert forward == alone
+    assert backward == alone
 
 
 # ========================================== aggregate-only tail capture ===
@@ -1390,20 +1352,20 @@ def test_subspace_coords_stamped_when_enabled():
 
 
 def _assert_lean_matches_full(mon: Monitor, hidden: dict[int, torch.Tensor]) -> None:
-    mon.reset_curved_feet()
     full = mon.score_single_token(hidden)
-    mon.reset_curved_feet()
     lean = mon.score_single_token(hidden, coords_only=True)
     assert set(full) == set(lean)
     for name in full:
         f, l = full[name], lean[name]
         assert l.coords == pytest.approx(f.coords, abs=1e-4), name
         assert l.fraction == pytest.approx(f.fraction, abs=1e-4), name
-        # Lean drops the richer fields the live axis-0 consumers don't read.
+        # Lean drops the richer fields the live axis-0 consumers don't read;
+        # a curved probe's foot gives its residual and membership with the
+        # coords (a flat probe's are 0 and 1).
         assert l.nearest == []
         assert l.assignment == []
-        assert l.membership == 1.0
-        assert l.residual == 0.0
+        assert l.membership == pytest.approx(f.membership, abs=1e-6), name
+        assert l.residual == pytest.approx(f.residual, abs=1e-6), name
 
 
 def test_coords_only_matches_full_flat_on_node():

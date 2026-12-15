@@ -41,15 +41,17 @@ export interface GeometryReadOptions {
     foot?: boolean; distances?: boolean; traces?: boolean; subspace?: boolean; nLayers?: number | null;
 }
 /** A geometry probe's host reading of one state, with the Python binding's keys
- *  (`GeometryProbe.read`): layer-keyed maps are objects keyed by layer, distances are in label
- *  spacings in `nearest`, and `feet` carries a curved read's feet to warm-start the next one. */
+ *  (`GeometryProbe.read`): layer-keyed maps are objects keyed by layer, and distances are in label
+ *  spacings in `nearest`. `residual` is the off-surface distance over the in-subspace norm,
+ *  share-weighted (0 for a flat probe): how far the state is from the surface point a curved
+ *  probe's coordinates name. */
 export interface GeometryReading {
     empty: boolean; fraction: number; coords: number[] | null; residual: number; membership: number;
     distances: number[] | null; probabilities: number[] | null;
     nearest: [string, number][]; assignment: [string, number][];
     fraction_per_layer: Record<number, number>; coords_per_layer: Record<number, number[]>;
     residual_per_layer: Record<number, number>; subspace_coords_per_layer?: Record<number, number[]>;
-    depth_com: number[]; depth_spread: number[]; feet: number[][];
+    depth_com: number[]; depth_spread: number[];
 }
 "#;
 
@@ -178,16 +180,6 @@ fn reading_out(probe: &GeometryProbe, reading: &Reading, subspace: bool) -> JsVa
     }
     put(&out, "depth_com", &numbers(&reading.depth_com));
     put(&out, "depth_spread", &numbers(&reading.depth_spread));
-    put(
-        &out,
-        "feet",
-        &reading
-            .feet
-            .iter()
-            .map(|f| numbers(f))
-            .collect::<Array>()
-            .into(),
-    );
     out.into()
 }
 
@@ -310,48 +302,30 @@ impl JsGeometryProbe {
             subspace: false,
             n_layers: None,
         };
-        let reading =
-            core(
-                self.inner
-                    .read(&self.manifold, &self.whitener, &hidden, request, None),
-            )?;
+        let reading = core(
+            self.inner
+                .read(&self.manifold, &self.whitener, &hidden, request),
+        )?;
         Ok(reading.value(&self.inner, &gate.channel))
     }
 
     /// The probe's host reading of one state (`hidden`: `{layer: D values}`;
     /// the read sees the probe layers among them), as the Python binding's
-    /// `read` returns it. `warm` carries a curved probe's feet from the
-    /// previous sequential read (its `feet`, aligned with the layers this
-    /// read sees); without it the foot solve starts cold.
+    /// `read` returns it. A curved probe's foot solve starts cold at every
+    /// read, so a reading depends on its state alone.
     #[wasm_bindgen(unchecked_return_type = "GeometryReading")]
     pub fn read(
         &self,
         #[wasm_bindgen(unchecked_param_type = "LayerVectors")] hidden: JsValue,
         #[wasm_bindgen(unchecked_optional_param_type = "GeometryReadOptions | null")]
         options: Option<JsValue>,
-        #[wasm_bindgen(unchecked_optional_param_type = "ArrayLike<number>[] | null")] warm: Option<
-            JsValue,
-        >,
     ) -> JsResult<JsValue> {
         let hidden = layer_vectors(&hidden, "hidden")?;
         let request = read_request(options)?;
-        let warm = match warm.filter(|w| !is_absent(w)) {
-            None => None,
-            Some(w) if Array::is_array(&w) => Some(
-                Array::from(&w)
-                    .iter()
-                    .map(|foot| vector(&foot, "warm"))
-                    .collect::<JsResult<Vec<_>>>()?,
-            ),
-            Some(_) => return Err(type_error("warm must be an array of feet")),
-        };
-        let reading = core(self.inner.read(
-            &self.manifold,
-            &self.whitener,
-            &hidden,
-            request,
-            warm.as_deref(),
-        ))?;
+        let reading = core(
+            self.inner
+                .read(&self.manifold, &self.whitener, &hidden, request),
+        )?;
         Ok(reading_out(&self.inner, &reading, request.subspace))
     }
 }

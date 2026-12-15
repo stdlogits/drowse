@@ -3,8 +3,8 @@
   // First the linear probes and vectors (one-axis flat fits): each one's value at the token and its
   // trace over the whole conversation, the token marked (a click on the trace moves the cursor
   // there). Then the manifolds (fits of more axes, flat fans or curved): where the token sits (its share of the subspace, its nearest node, one
-  // signed meter per coordinate) and the fitted geometry it sits in (ProbeGeometryPlot, the probe
-  // inspector's plot, the token placed in it). Then the SAE features the rack pins. Whole, the
+  // signed meter per coordinate, faded as far as a curved reading sits off its surface) and the
+  // fitted geometry it sits in (ProbeGeometryPlot, the probe inspector's plot, the token placed in it). Then the SAE features the rack pins. Whole, the
   // reply's aggregate and the live trail. A token's row keeps each probe's value; the rest (a
   // manifold's nearest node and whitened place, a probe attached since) replays the token, steered
   // as it was generated.
@@ -14,6 +14,7 @@
   import Bar from "../../lib/charts/Bar.svelte";
   import Trace from "../../lib/charts/Trace.svelte";
   import { depthTint, readingText } from "../../lib/charts/depth";
+  import { coordOpacity, offSurface, offSurfaceNote } from "../../lib/charts/geometryTrust";
   import { cachedTokenReadout } from "../../lib/runtime/tokenReadoutCache";
   import { userFacingError } from "../../lib/runtime/userFacingError";
   import { chatLog, effectiveRawMode, genStatus } from "../../lib/stores/chat.svelte";
@@ -186,12 +187,13 @@
                   <div class="coord"><span class="cl">in subspace</span><Bar value={shownReading.fraction} max={1} width={200} height={4} percentage /><span class="cv">{shownReading.fraction.toFixed(2)}</span></div>
                 {/if}
                 {#each shownAxes as ax (ax.i)}
-                  <div class="coord">
+                  <div class="coord" style:opacity={coordOpacity(shownReading.residual)}>
                     <span class="cl">{axisName(shownGeom?.node_labels ?? undefined, ax.i, shownAxes.length)}</span>
                     <Bar value={ax.value} max={ax.scale} width={200} height={4} bipolar />
                     <span class="cv">{readingText(ax.value, { signed: true })}</span>
                   </div>
                 {/each}
+                {#if offSurface(shownReading.residual)}<p class="meta">{offSurfaceNote(shownReading.residual)}</p>{/if}
               </div>
               {@const trace = traceOf(shown.name, shown.info)}
               <button type="button" class="trace wide" tabindex="-1" aria-label="Its share over the conversation; choose a place to move there" onclick={jump}>

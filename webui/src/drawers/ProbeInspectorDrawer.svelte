@@ -27,6 +27,7 @@
   import Trace from "../lib/charts/Trace.svelte";
   import TraceDetail from "../lib/charts/TraceDetail.svelte";
   import { depthTint, layerDepth, peakLayer, readingText } from "../lib/charts/depth";
+  import { coordOpacity, offSurface, offSurfaceNote } from "../lib/charts/geometryTrust";
   import { nodeCoordExtent, parseProbeTarget } from "../lib/tokens";
   import { polesOf } from "../lib/concepts";
   import { axisName } from "./token/readings";
@@ -157,6 +158,8 @@
   const showPoles = $derived(affine && nDim === 1 && (geo?.node_count ?? 0) <= 2);
   const nearest = $derived(entry?.nearest?.[0] ?? null);
   const residual = $derived(replySettled?.residual ?? null);
+  /** The residual of the reading the coordinates come from (the live one, else the settled one). */
+  const coordResidual = $derived(geoReading?.residual ?? residual);
   const showMiniMap = $derived.by(() => {
     if (!geo || geo.intrinsic_dim !== 2) return false;
     const d = geo.domain as { type?: string };
@@ -266,16 +269,17 @@
             </div>
           {/if}
           {#each axes as ax (ax.i)}
-            <div class="coord">
+            <div class="coord" style:opacity={coordOpacity(coordResidual)}>
               <span class="cl">{showPoles ? (poles.negative ?? "") : axisName(geo.node_labels, ax.i, nDim)}</span>
               <Bar value={ax.value} max={ax.scale} width={200} height={4} bipolar />
               <span class="cv">{readingText(ax.value, { signed: true })}</span>
               {#if showPoles}<span class="pole">{poles.positive}</span>{/if}
             </div>
           {/each}
+          {#if offSurface(coordResidual)}<p class="meta">{offSurfaceNote(coordResidual)}</p>{/if}
         </div>
         {#if showMiniMap}
-          <div class="map"><ManifoldMiniMap info={geo} trajectory={entry.trajectory ?? []} settled={replySettled?.coords ?? null} /></div>
+          <div class="map"><ManifoldMiniMap info={geo} trajectory={entry.trajectory ?? []} settled={replySettled?.coords ?? null} settledResidual={residual} /></div>
         {/if}
       </section>
 

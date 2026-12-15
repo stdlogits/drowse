@@ -484,15 +484,6 @@ class KleinBottleDomain(ManifoldDomain):
     def to_spec(self) -> dict[str, Any]:
         return {"type": "klein"}
 
-    def project_mean(self, mean: torch.Tensor, reference: torch.Tensor) -> torch.Tensor:
-        radius = torch.hypot(mean[..., 0], mean[..., 1])
-        u = torch.atan2(mean[..., 1], mean[..., 0]).remainder(2 * math.pi)
-        sine = mean[..., 2] * (u / 2).cos() + mean[..., 3] * (u / 2).sin()
-        v = torch.atan2(sine, radius - 2)
-        position = self.clamp_position(torch.stack((u, v), -1))
-        ambiguous = (radius < 1e-6) | (torch.hypot(sine, radius - 2) < 1e-6)
-        return torch.where(ambiguous[..., None], reference, position)
-
 
 class ProjectivePlaneDomain(ManifoldDomain):
     """RP² as antipodal unit vectors, with a nonsingular Veronese embedding in R⁵.
@@ -579,20 +570,6 @@ class ProjectivePlaneDomain(ManifoldDomain):
 
     def to_spec(self) -> dict[str, Any]:
         return {"type": "projective", "dim": 2}
-
-    def project_mean(self, mean: torch.Tensor, reference: torch.Tensor) -> torch.Tensor:
-        a, b, c, d, e = mean.unbind(-1)
-        r2, r6 = math.sqrt(2), math.sqrt(6)
-        matrix = torch.stack((
-            torch.stack((a/r2 + b/r6, c/r2, d/r2), -1),
-            torch.stack((c/r2, -a/r2 + b/r6, e/r2), -1),
-            torch.stack((d/r2, e/r2, -2*b/r6), -1),
-        ), -2)
-        values, vectors = torch.linalg.eigh(matrix.cpu() if matrix.device.type == "mps" else matrix)
-        values, vectors = values.to(mean.device), vectors.to(mean.device)
-        position = self.clamp_position(self._sphere._unembed(vectors[..., -1]))
-        ambiguous = values[..., -1] - values[..., -2] < 1e-6
-        return torch.where(ambiguous[..., None], reference, position)
 
 
 class CustomDomain(ManifoldDomain):

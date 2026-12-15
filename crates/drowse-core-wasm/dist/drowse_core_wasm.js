@@ -505,16 +505,14 @@ export class GeometryProbe {
     /**
      * The probe's host reading of one state (`hidden`: `{layer: D values}`;
      * the read sees the probe layers among them), as the Python binding's
-     * `read` returns it. `warm` carries a curved probe's feet from the
-     * previous sequential read (its `feet`, aligned with the layers this
-     * read sees); without it the foot solve starts cold.
+     * `read` returns it. A curved probe's foot solve starts cold at every
+     * read, so a reading depends on its state alone.
      * @param {LayerVectors} hidden
      * @param {GeometryReadOptions | null} [options]
-     * @param {ArrayLike<number>[] | null} [warm]
      * @returns {GeometryReading}
      */
-    read(hidden, options, warm) {
-        const ret = wasm.geometryprobe_read(this.__wbg_ptr, hidden, isLikeNone(options) ? 0 : addToExternrefTable0(options), isLikeNone(warm) ? 0 : addToExternrefTable0(warm));
+    read(hidden, options) {
+        const ret = wasm.geometryprobe_read(this.__wbg_ptr, hidden, isLikeNone(options) ? 0 : addToExternrefTable0(options));
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }

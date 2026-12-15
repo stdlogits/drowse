@@ -1,10 +1,12 @@
 //! The foot solve: the domain coordinates whose surface point is nearest a
 //! reduced-space query, by damped Gauss-Newton from the nearest nodes.
 //!
-//! Cold, a query starts from its `n_restarts` nearest node values (by
-//! distance in reduced space) and runs `max_iter` steps from each; warm, it
-//! runs `warm_iter` steps from the carried foot and from its nearest node.
-//! The restart whose final residual is smallest wins (the first on ties).
+//! A query starts from its `n_restarts` nearest node values (by distance in
+//! reduced space) and runs `max_iter` steps from each; the restart whose
+//! final residual is smallest wins (the first on ties). The solve is always
+//! cold: a foot depends on its query alone, never on an earlier read's foot
+//! (a carried foot landed in a worse basin more often than not when drowse.ai
+//! and drowse compared the two on a curved probe off its surface).
 
 use super::domain::Domain;
 use super::linalg::solve;
@@ -13,7 +15,6 @@ use crate::error::{CoreError, ErrorKind};
 
 pub const DEFAULT_INVERSION_MAX_ITER: usize = 12;
 pub const DEFAULT_INVERSION_RESTARTS: usize = 3;
-pub const DEFAULT_INVERSION_WARM_ITER: usize = 4;
 pub const DEFAULT_INVERSION_DAMPING: f64 = 1e-3;
 const INVERSION_DIAG_FLOOR: f64 = 1e-9;
 
@@ -22,7 +23,6 @@ const INVERSION_DIAG_FLOOR: f64 = 1e-9;
 pub struct InvertOptions {
     pub max_iter: usize,
     pub n_restarts: usize,
-    pub warm_iter: usize,
     pub damping: f64,
 }
 
@@ -31,7 +31,6 @@ impl Default for InvertOptions {
         Self {
             max_iter: DEFAULT_INVERSION_MAX_ITER,
             n_restarts: DEFAULT_INVERSION_RESTARTS,
-            warm_iter: DEFAULT_INVERSION_WARM_ITER,
             damping: DEFAULT_INVERSION_DAMPING,
         }
     }
@@ -152,13 +151,12 @@ impl<'a> SurfaceView<'a> {
 }
 
 /// Feet for `queries` (`N × R` reduced coordinates): `(positions N × n,
-/// residual distances N)`. `warm` carries one prior foot per query.
+/// residual distances N)`.
 pub fn invert(
     view: &SurfaceView<'_>,
     domain: &Domain,
     queries: &Matrix,
     node_coords: &Matrix,
-    warm: Option<&Matrix>,
     options: InvertOptions,
 ) -> crate::Result<(Matrix, Vec<f64>)> {
     let n = domain.intrinsic_dim();
@@ -189,29 +187,15 @@ pub fn invert(
             .collect();
         let mut order: Vec<usize> = (0..k).collect();
         order.sort_by(|a, b| seed_dist[*a].total_cmp(&seed_dist[*b]).then(a.cmp(b)));
-        let (starts, iters): (Vec<Vec<f64>>, usize) = match warm {
-            Some(carried) => (
-                vec![
-                    domain.clamp(carried.row(row)),
-                    domain.clamp(node_coords.row(order[0])),
-                ],
-                options.warm_iter,
-            ),
-            None => {
-                let restarts = options.n_restarts.min(k).max(1);
-                (
-                    order[..restarts]
-                        .iter()
-                        .map(|node| domain.clamp(node_coords.row(*node)))
-                        .collect(),
-                    options.max_iter,
-                )
-            }
-        };
+        let restarts = options.n_restarts.min(k).max(1);
+        let starts: Vec<Vec<f64>> = order[..restarts]
+            .iter()
+            .map(|node| domain.clamp(node_coords.row(*node)))
+            .collect();
         let mut best: Option<(Vec<f64>, f64)> = None;
         for start in starts {
             let mut p = start;
-            for _ in 0..iters {
+            for _ in 0..options.max_iter {
                 p = view.step(domain, &p, q, options.damping)?;
             }
             let value = view.value(domain, &p);
@@ -268,13 +252,6 @@ pub fn neutral_origin(
         data: project(&shifted, &sub.read),
     };
     let view = SurfaceView::of(sub)?;
-    let (positions, _) = invert(
-        &view,
-        domain,
-        &query,
-        node_coords,
-        None,
-        InvertOptions::default(),
-    )?;
+    let (positions, _) = invert(&view, domain, &query, node_coords, InvertOptions::default())?;
     Ok(positions.data)
 }

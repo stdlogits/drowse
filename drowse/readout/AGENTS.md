@@ -193,18 +193,18 @@ exist only on transient hooks. `attach_batch_tail` is the `generate_batch`
 ## The Monitor
 
 Every probe is a `Manifold`; every read (live token, aggregate, replay) is one
-full `ProbeReading` from the same scorer (an aggregate is a live read at the
-pooled token, differing only in a curved probe's cold foot start). The wired
-whitener must cover every probed layer or attach raises `WhitenerError`.
+full `ProbeReading` from the same scorer, and a reading depends on its state
+alone (an aggregate is a live read at the pooled token). The wired whitener
+must cover every probed layer or attach raises `WhitenerError`.
 
 Reading fields (cross-layer means are share-weighted by the fit's
 `mahalanobis_share`, normalized to sum 1):
 
 | Field | Flat (affine) probe | Curved probe |
 |---|---|---|
-| `coords` | affine map of `M_R⁻¹ B Σ⁻¹(h − mean)` to the domain frame | `invert_parameterization` foot |
+| `coords` | affine map of `M_R⁻¹ B Σ⁻¹(h − mean)` to the domain frame | drowse-core's foot solve (cold) |
 | `fraction` | `‖P_M x‖_M / ‖x‖_M` in `[0, 1]` | same |
-| `residual` | `0.0` | normalized off-surface distance |
+| `residual` | `0.0` | off-surface distance ÷ in-subspace norm |
 | `membership` | `1.0` | `exp(−res²/2σ(z)²)` at the foot |
 | `nearest` | top-`top_n` by raw whitened distance, reported ÷ `label_scale` | same |
 | `assignment` | `softmax(−d²/2τ² − R·log τ)`, top-`top_n` | same |
@@ -234,6 +234,16 @@ Reading fields (cross-layer means are share-weighted by the fit's
   read → chol` for curved). It rides `node_white_aug` as the last candidate,
   is never a stored node and is suppressed when the manifold has a real node
   named `neutral`.
+- `residual` is how far the state sits from the surface point its curved
+  coordinates name, relative to the state's own in-subspace norm: 0.5 is half
+  as far from the surface as from neutral, about 1 as far as neutral is. It is
+  the reading's honesty signal for coordinates, since a foot is the nearest
+  surface point whether or not the state is near the surface, and off it the
+  nearest point turns on small differences. On gemma-3-1b-it's months ring the
+  fit's own corpus reads at 0.42–0.63 and off-topic text at 0.82–1.2, where a
+  live decode's rounding against a teacher-forced pass moved coordinates up to
+  2.4 months. The dashboard fades coordinates from residual 0.25 to 1 and names
+  a reading off its surface at 0.75 (`webui/src/lib/charts/geometryTrust.ts`).
 - `depth_com`/`depth_spread` need `n_layers` at construction; mass is
   `share_L · |coord_L[axis]|` at depth `L/(n_layers−1)`.
 - `subspace_coords_per_layer` (the inspector trail) is emitted only while
@@ -247,20 +257,19 @@ before one upload. A probe on a device manifold attaches on the host too and
 uploads packed (`geometry/packing.py`), keeping the roster at a few device
 buffers. A read is one stacked `Σ⁻¹h` apply over every layer; the flat roster
 is then one `_FlatEngine` pass (segments bucketed by rank, dim and candidate
-count; rank-1 is elementwise) and one host transfer. A curved probe's
-per-layer factors and surfaces are stacked at attach (`_CurvedStack`,
-`StackedRbf`), and a read runs every layer at once: elementwise work over the
-stack, reductions (basis projections, norms) on each layer's own rows at its
-own rank, one batched foot solve (`invert_stacked`) per rank, and the
-share-weighted means as a left fold in layer order. A reduction batched across
-layers moves values by an ulp and an off-surface foot to another basin, so
-reductions stay per layer; a reading then does not depend on how many layers
-ran together (`tests/readout/test_monitor_curved_stack.py`). A read seeing only
-some of a probe's layers uses a cached `_CurvedStack.subset`. Curved feet
-warm-start per `(probe, layers)` only while `enable_curved_warm(True)`
-(sequential per-token scoring); aggregates, replays and `FULL` stacks read cold
-so one-shot reads are reproducible. Curved probes remain the expensive reads: a
-SmolLM2 `months` probe costs about 6 ms a token.
+count; rank-1 is elementwise) and one host transfer. A curved probe reads on
+the host through drowse-core (`probe.core.read`, the same call drowse.ai's
+wasm build makes): the probe's layer rows go to the host in one fp32 transfer
+and core runs the whole read in f64, foot solve, residual, membership,
+distances and depth statistics, with the channels the caller asked for (a lean
+token row asks for the foot alone; `:fraction`, `@label` and `~label` gates
+skip it). Every foot solve is cold, damped Gauss-Newton from the nearest node
+with restarts, so a reading depends on its state alone, and the native and
+browser editions run one solver and differ only where their hidden states do;
+drowse-core's `fit/invert.rs` says why a warm start from the previous token
+was dropped. Curved probes remain the
+expensive reads: gemma-3-1b-it's 26-layer `months` probe costs about 2.9 ms a
+token on an M5 Max, foot or full, and 2.3 ms for a gate that skips the foot.
 
 **Gates.** `plan_gate_scalars` parses keys once per generation;
 `score_planned_gate_scalars` computes only the requested channels (curved

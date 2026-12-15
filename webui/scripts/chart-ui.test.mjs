@@ -20,6 +20,24 @@ try {
   assert.equal(barTooltip(1, 0), "1 · scale unavailable");
   assert.equal(chartValue(0.000001, true), "<0.01%");
 
+  // A curved reading's coordinates fade with its residual and are named off the surface past the
+  // documented level; a flat reading (residual 0) and a missing residual draw in full ink.
+  {
+    const { coordOpacity, offSurface, offSurfaceNote, RESIDUAL_FADE, RESIDUAL_OFF_SURFACE, RESIDUAL_FLOOR } =
+      await server.ssrLoadModule("/src/lib/charts/geometryTrust.ts");
+    assert.equal(coordOpacity(0), 1);
+    assert.equal(coordOpacity(null), 1);
+    assert.equal(coordOpacity(NaN), 1);
+    assert.equal(coordOpacity(RESIDUAL_FADE), 1);
+    assert.ok(coordOpacity(0.5) < 1 && coordOpacity(0.5) > coordOpacity(0.9), "fades in proportion");
+    assert.equal(coordOpacity(RESIDUAL_FLOOR), coordOpacity(5), "the floor holds past it");
+    assert.ok(coordOpacity(5) > 0.3, "still legible at the floor");
+    assert.equal(offSurface(RESIDUAL_OFF_SURFACE), true);
+    assert.equal(offSurface(RESIDUAL_OFF_SURFACE - 0.01), false);
+    assert.equal(offSurface(undefined), false);
+    assert.match(offSurfaceNote(0.96), /off its surface \(residual 0\.96\)/);
+  }
+
   // The depth ramp and the trace mark's arithmetic.
   const { depthTint, layerDepth, peakLayer, traceBars, readingText, bucketed, aggregateReadingText } = await server.ssrLoadModule("/src/lib/charts/depth.ts");
   // Regression: the Readings list printed raw values ("0" for a jlens/ probability of 2e-6).

@@ -173,9 +173,9 @@ on the K/V tensors). `take_offset_hooks()` hands the offset buffers to
 `gate_refs`); the instrument transaction, gate-channel validation and capture-mode
 table are in `drowse/readout/AGENTS.md`.
 
-- `begin` binds runs, plans, attaches capture, arms the ring and step sink, and
-  resets or disables curved warm-start. Sinks append one row per forward (empty
-  rows included), so row `k` is forward `k`.
+- `begin` binds runs, plans, attaches capture, and arms the ring and step sink.
+  Sinks append one row per forward (empty rows included), so row `k` is
+  forward `k`.
 - `gate_score_callback` scores only gate keys naming attached probes (subset row,
   incremental row with backfill, or latest slices; lens/SAE through their bound
   runs). An empty capture scores nothing, so gates read inactive, never stale.
@@ -185,8 +185,8 @@ table are in `drowse/readout/AGENTS.md`.
 - `aggregate_index` / `pooled_slice` is the one finalize pooling for all three
   families: the loop's visible endpoint when set, `None` for a stop-sequence
   finish without one, else `last_content_index` over `generated_ids` (thinking
-  tokens count). The geometry aggregate uses a cold curved foot solve, since the
-  pooled position need not be the last forward a warm foot followed.
+  tokens count). A geometry read depends on its state alone, so the aggregate is
+  the live reading at the pooled position.
 - `begin_batch` / `batch_row_reads` serve the HF fast batch from a `[B, D]` ring;
   `score_hidden` is the offline read.
 

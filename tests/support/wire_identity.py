@@ -7,7 +7,7 @@ binding builds from them: the program's controls, gate keys and reads, the
 wire's JSON (by sha256) and buffers (by length and sha256 of their
 little-endian f32 bytes), the curved kernels, and the frame and active mask
 at every point of the grid. It also pins geometry-probe and unit-gate scores,
-geometry-probe host readings (cold, warm-started and bare) and the compose
+geometry-probe host readings (whole and bare) and the compose
 functions the term editor uses.
 
 ``crates/drowse-core-wasm/tests/melatonin_wire.mjs`` rebuilds every case
@@ -680,21 +680,15 @@ def _reading_json(value: Any) -> Any:
 def probe_read_outputs(probe: dict[str, Any], whitener: _core.Whitener,
                        manifolds: dict[str, _core.Manifold]) -> list[dict[str, Any]]:
     """Each hidden state's host reading, in order: whole (with the depth axis and the
-    per-layer whitened queries), warm-started from the previous state's feet, and bare
-    (no foot, distances or traces)."""
+    per-layer whitened queries) and bare (no foot, distances or traces)."""
     attached = _core.GeometryProbe(probe["manifold"], manifolds[probe["manifold"]], whitener,
                                    probe["top_n"])
     out = []
-    feet = None
     for hidden in probe["hidden"]:
         state = _int_keys(hidden, _arr)
         whole = attached.read(state, n_layers=N_LAYERS, subspace=True)
-        warm = None if feet is None else attached.read(
-            state, n_layers=N_LAYERS, warm=[np.asarray(foot) for foot in feet])
         bare = attached.read(state, foot=False, distances=False, traces=False)
-        feet = whole["feet"]
-        out.append({"whole": _reading_json(whole), "warm": _reading_json(warm),
-                    "bare": _reading_json(bare)})
+        out.append({"whole": _reading_json(whole), "bare": _reading_json(bare)})
     return out
 
 

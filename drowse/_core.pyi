@@ -232,8 +232,7 @@ def neutral_origin(
 ) -> _F64: ...
 def invert(
     subspace: _Subspace, domain: dict[str, Any], queries: _Arr, node_coords: _Arr,
-    warm: _Arr | None = None, max_iter: int = 12, n_restarts: int = 3,
-    warm_iter: int = 4, damping: float = 1e-3,
+    max_iter: int = 12, n_restarts: int = 3, damping: float = 1e-3,
 ) -> tuple[_F64, _F64]: ...
 def normalize_domain(spec: Any) -> dict[str, Any]: ...
 def fold_directions_to_subspace(
@@ -462,7 +461,6 @@ class GeometryProbe:
     def read(
         self, hidden: Mapping[int, _Arr], foot: bool = True, distances: bool = True,
         traces: bool = True, subspace: bool = False, n_layers: int | None = None,
-        warm: Sequence[_Arr] | None = None,
     ) -> dict[str, Any]: ...
     def gate_value(self, hidden: Mapping[int, _Arr], key: str) -> float | None: ...
 

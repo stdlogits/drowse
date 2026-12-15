@@ -381,12 +381,7 @@ class AuthoredPromptCapture:
                     ordered.append((token_position, match_index, token_index, column))
 
         populated_matches: set[int] = set()
-        # Each prompt token is a one-off read: a curved probe's foot solves
-        # cold, as the token's replay solves it, rather than from the token
-        # before (the decode loop's warm start), and the decode's own feet
-        # stay as they were.
-        with self.monitor.cold_reads():
-            self._score(prompt_rows, ordered, output_rows, populated_matches, sources)
+        self._score(prompt_rows, ordered, output_rows, populated_matches, sources)
         self._attach(output_rows, populated_matches)
 
     def _score(

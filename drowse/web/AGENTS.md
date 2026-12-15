@@ -106,7 +106,11 @@ read (`token_row_measurements`: `scores` plus each geometry reading's `fraction`
 readings, chips, features) is replayed through `runtime/tokenReadoutCache.ts` (keyed,
 deduplicated) so it survives refresh and save/load. The reply's settled reading rides the node
 (`aggregate_measurements`). A geometry replay carries `subspace_coords_per_layer`, which the
-Probes room uses to place a token in a manifold plot.
+Probes room uses to place a token in a manifold plot. Wherever a full geometry reading shows
+coordinates (the Probes room, the probe inspector and its mini-map, the token drawer), they fade
+with the reading's `residual` from 0.25 to 1 and carry an "off its surface" note from 0.75
+(`lib/charts/geometryTrust.ts`, where the levels' evidence is); a token row has no residual, so
+its coordinates draw in full ink until the replay arrives.
 
 A captured prompt (authored) row is the same projection replayed through the node's
 `prompt_capture`: `TokenScore.promptIndex` (thinking rows first, `lib/tokenRows.ts::

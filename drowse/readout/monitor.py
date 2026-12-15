@@ -3,31 +3,24 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import torch
 
-from drowse import _core
 from drowse.readout.types import Axis, Distance, Fraction, Membership, parse_gate_ref
-from drowse.geometry.domains import (
-    BoxDomain,
-    SphereDomain,
-    KleinBottleDomain,
-    ProjectivePlaneDomain,
-)
 from drowse.readout.monitor_attach import (
     DEFAULT_NEAREST_TOP_N,
-    _FRACTION_EPSILON,
     AttachedManifoldProbe,
-    _CurvedStack,
     _FactorStack,
     _attach_manifold_probe,
-    _curved_geometry,
 )
-from drowse.readout.monitor_flat import _FlatEngine, stack_hidden
+from drowse.readout.monitor_flat import _FlatEngine, _last_row, stack_hidden
 from drowse.readout.types import ProbeReading
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from drowse.geometry.manifold import Manifold
 
 #: Tokens per batched chunk of the FULL-mode coordinate stream — bounds the
@@ -39,36 +32,47 @@ def _empty_reading() -> ProbeReading:
     return ProbeReading(fraction=0.0, nearest=[], coords=())
 
 
-def _mean_coordinate_space(domain: Any, coords: torch.Tensor) -> torch.Tensor:
-    if isinstance(domain, (SphereDomain, KleinBottleDomain, ProjectivePlaneDomain)) or (
-        isinstance(domain, BoxDomain) and any(axis.periodic for axis in domain.axes)
-    ):
-        return domain.embed(coords)
-    return coords
+def _host_rows(
+    probe: AttachedManifoldProbe, hidden: "Mapping[int, torch.Tensor]",
+) -> dict[int, np.ndarray]:
+    """The probe's layers among ``hidden`` as fp32 host rows, one transfer.
+
+    A ``[T, D]`` stack reads its last row.  The rows go to drowse-core as
+    fp32, as the browser hands it a melatonin readback, so both editions'
+    curved reads see the same bytes.
+    """
+    layers = [layer for layer in probe.core.layers if layer in hidden]
+    if not layers:
+        return {}
+    block = torch.stack(
+        [_last_row(hidden[layer]).to(torch.float32) for layer in layers],
+    ).cpu().numpy()
+    return {layer: block[i] for i, layer in enumerate(layers)}
 
 
-def _mean_domain_coordinates(
-    domain: Any, mean: torch.Tensor, reference: torch.Tensor,
-) -> torch.Tensor:
-    if isinstance(domain, (KleinBottleDomain, ProjectivePlaneDomain)):
-        return domain.project_mean(mean, reference)
-    if isinstance(domain, SphereDomain):
-        position = domain.clamp_position(domain._unembed(mean))
-        return torch.where(torch.linalg.vector_norm(mean) < 1e-6, reference, position)
-    if not isinstance(domain, BoxDomain) or not any(axis.periodic for axis in domain.axes):
-        return mean
-    parts = []
-    offset = 0
-    for axis, spec in enumerate(domain.axes):
-        if spec.periodic:
-            cosine, sine = mean[offset], mean[offset + 1]
-            position = torch.remainder(torch.atan2(sine, cosine) * spec.period / (2 * torch.pi), spec.period)
-            parts.append(torch.where(torch.hypot(sine, cosine) < 1e-6, reference[axis], position))
-            offset += 2
-        else:
-            parts.append(mean[offset])
-            offset += 1
-    return torch.stack(parts)
+def _core_reading(read: dict[str, Any], *, subspace: bool) -> ProbeReading:
+    """drowse-core's reading (``GeometryProbe.read``) as a :class:`ProbeReading`."""
+    reading = ProbeReading(
+        fraction=float(read["fraction"]),
+        nearest=[(str(label), float(d)) for label, d in read["nearest"]],
+        coords=tuple(float(c) for c in read["coords"] or ()),
+        residual=float(read["residual"]),
+        fraction_per_layer={int(k): float(v) for k, v in read["fraction_per_layer"].items()},
+        coords_per_layer={
+            int(k): tuple(float(c) for c in v) for k, v in read["coords_per_layer"].items()
+        },
+        residual_per_layer={int(k): float(v) for k, v in read["residual_per_layer"].items()},
+        assignment=[(str(label), float(p)) for label, p in read["assignment"]],
+        membership=float(read["membership"]),
+        depth_com=tuple(float(v) for v in read["depth_com"]),
+        depth_spread=tuple(float(v) for v in read["depth_spread"]),
+    )
+    if subspace:
+        reading.subspace_coords_per_layer = {
+            int(k): tuple(float(c) for c in v)
+            for k, v in read["subspace_coords_per_layer"].items()
+        }
+    return reading
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,8 +85,6 @@ class _ProbeGateScalarPlan:
     membership_key: str | None = None
     dist_requests: tuple[tuple[str, int], ...] = ()
     assign_requests: tuple[tuple[str, int], ...] = ()
-    dist_index: torch.Tensor | None = None
-    assign_index: torch.Tensor | None = None
 
 
 @dataclass(eq=False)
@@ -105,41 +107,6 @@ class _GatePlan:
         return bool(self.items)
 
 
-@dataclass
-class _CurvedTerms:
-    """Device-side pieces of one curved probe's read (see ``_curved_terms``).
-
-    The per-layer traces are ``(L, ..)`` tensors in ``shared`` order; ``ranks``
-    are the layers' true ranks inside the padded ``cq_layers`` columns.
-    """
-
-    shared: list[int]
-    w_shared: dict[int, float]
-    ranks: tuple[int, ...]
-    frac_mean: torch.Tensor
-    coords_mean: torch.Tensor | None = None
-    mem_mean: torch.Tensor | None = None
-    resid_mean: torch.Tensor | None = None
-    dist_acc: torch.Tensor | None = None
-    frac_layers: torch.Tensor | None = None     # (L,)
-    resid_layers: torch.Tensor | None = None    # (L,)
-    coord_layers: torch.Tensor | None = None    # (L, n)
-    cq_layers: torch.Tensor | None = None       # (L, R)
-
-
-def _fold_layers(t: torch.Tensor) -> torch.Tensor:
-    """``t[0] + t[1] + … + t[L-1]`` over dim 0, accumulated left to right.
-
-    A curved probe's cross-layer means accumulate in layer order, one add per
-    layer, so a reading does not depend on how the per-layer terms were
-    batched.
-    """
-    acc = t[0]
-    for i in range(1, int(t.shape[0])):
-        acc = acc + t[i]
-    return acc
-
-
 class Monitor:
     """Reads probes as whitened subspace coordinates — flat and curved alike.
 
@@ -149,15 +116,16 @@ class Monitor:
     ``nearest`` + ``residual`` + assignment / membership, their per-layer
     traces and depth statistics).  A flat (affine) probe recovers ``coords``
     through its affine reduced→domain map (``residual`` 0); a curved probe
-    through the :func:`invert_parameterization` foot solve.
+    through the foot solve.
 
-    Execution: one stacked ``Σ⁻¹h`` apply per read covers every layer
-    (:class:`_FactorStack`, the single device copy of the whitener's
-    factors); the whole flat roster is then one batched pass
+    Execution: the flat roster reads on the device — one stacked ``Σ⁻¹h``
+    apply per read covers every flat layer (:class:`_FactorStack`, the single
+    device copy of the whitener's factors), then one batched pass
     (:class:`~drowse.readout.monitor_flat._FlatEngine`) and one host
-    transfer.  Curved probes keep the per-probe foot solve, warm-started
-    across decode tokens on the sequential live path
-    (:meth:`enable_curved_warm`).
+    transfer.  A curved probe reads on the host through drowse-core
+    (:meth:`drowse._core.GeometryProbe.read`), the read drowse.ai runs on a
+    melatonin readback: its rows go over as fp32 and every foot is solved
+    cold, from the nearest nodes, so a reading depends only on its state.
 
     Coordinates are **domain-frame**: each layer's reduced coordinate is
     mapped into the shared domain *before* share-averaging, because raw
@@ -182,6 +150,7 @@ class Monitor:
         """
         self._probes: dict[str, AttachedManifoldProbe] = {}
         self._whitener: Any = whitener
+        self._n_layers: int | None = n_layers
         self._depth_denom: float = (
             float(n_layers - 1) if n_layers is not None and n_layers > 1 else 0.0
         )
@@ -195,18 +164,6 @@ class Monitor:
             tuple[torch.device, frozenset[str] | None], _FlatEngine | None
         ] = {}
 
-        # Curved-probe per-token foot-follow, keyed ``(probe, layers)``.  Only
-        # the sequential live-scoring path enables it (``enable_curved_warm``);
-        # one-off reads stay on the cold, reproducible solve.
-        self._curved_feet: dict[tuple[str, tuple[int, ...]], torch.Tensor] = {}
-        self._curved_warm: bool = False
-        # Curved read views per (probe, device, layers the read saw): the
-        # probe's stack (restricted when the read saw only some layers) and
-        # its rows in the read stack.  Dropped with the read stacks.
-        self._curved_views: dict[
-            tuple[str, torch.device, tuple[int, ...]],
-            tuple[_CurvedStack, slice | torch.Tensor],
-        ] = {}
         # Probe-inspector trail: stamp each reading's per-layer whitened query
         # coords (``subspace_coords_per_layer``) — on only while a client asks.
         self._emit_subspace_coords: bool = False
@@ -268,24 +225,10 @@ class Monitor:
             self._whitener, self._stacks, self._probes = old
             self._invalidate()
             raise
-        self._curved_feet.clear()
-
-    def enable_curved_warm(self, flag: bool) -> None:
-        """Enable/disable curved-probe per-token foot warm-starting.
-
-        On only for the sequential live-scoring path (one read per decode
-        step, in order); one-off reads stay on the cold, bit-reproducible
-        ``invert_parameterization`` solve.
-        """
-        self._curved_warm = bool(flag)
 
     def set_subspace_coords(self, flag: bool) -> None:
         """Enable/disable the probe-inspector per-layer whitened-coords trail."""
         self._emit_subspace_coords = bool(flag)
-
-    def reset_curved_feet(self) -> None:
-        """Cold-start every curved probe's per-token foot (call per generation)."""
-        self._curved_feet.clear()
 
     @contextmanager
     def subspace_coords_emitted(self) -> Iterator[None]:
@@ -299,19 +242,6 @@ class Monitor:
             yield
         finally:
             self._emit_subspace_coords = emit
-
-    @contextmanager
-    def cold_reads(self) -> Iterator[None]:
-        """Curved feet solved cold inside, the live path's warm state restored
-        after: reads that are not that path's next decode step (an authored
-        prompt's tokens, which a replay's cold one-off read must reproduce)
-        neither start from nor move its feet."""
-        warm = self._curved_warm
-        self._curved_warm = False
-        try:
-            yield
-        finally:
-            self._curved_warm = warm
 
     # ------------------------------------------------------------ factors
 
@@ -335,12 +265,14 @@ class Monitor:
         """Drop the per-device read state (rebuilt lazily on the next read)."""
         self._read_stacks = {}
         self._engines = {}
-        self._curved_views = {}
 
     def _read_stack(self, device: torch.device) -> _FactorStack:
+        """The factor stack the flat roster reads (curved probes read on the
+        host and need no device factors)."""
         stack = self._read_stacks.get(device)
         if stack is None:
-            stack = self._stack_for(device, self.probe_layers())
+            flat = {n for n, p in self._probes.items() if p.is_affine}
+            stack = self._stack_for(device, self.probe_layers(flat))
             self._read_stacks[device] = stack
         return stack
 
@@ -351,13 +283,12 @@ class Monitor:
         key = (device, names)
         if key in self._engines:
             return self._engines[key]
-        stack = self._read_stack(device)
         probes = [
             p for n, p in self._probes.items()
             if p.is_affine and (names is None or n in names)
         ]
         engine = (
-            _FlatEngine(probes, stack, depth_denom=self._depth_denom)
+            _FlatEngine(probes, self._read_stack(device), depth_denom=self._depth_denom)
             if probes else None
         )
         self._engines[key] = engine
@@ -378,17 +309,16 @@ class Monitor:
         if not hidden_per_layer or not self._probes:
             return {}
         device = next(iter(hidden_per_layer.values())).device
-        stack = self._read_stack(device)
-        H, present = stack_hidden(stack, hidden_per_layer)
-        sih = stack.apply_stack(H)
         out: dict[str, ProbeReading] = {}
         engine = self._engine(device)
         if engine is not None:
+            H, present = stack_hidden(engine.stack, hidden_per_layer)
+            sih = engine.stack.apply_stack(H)
             out.update(self._flat_readings(engine, H, present, sih, coords_only))
         for name, probe in self._probes.items():
             if name not in out:
                 out[name] = self._curved_reading(
-                    probe, H, sih, stack, present, 0, coords_only=coords_only,
+                    probe, hidden_per_layer, coords_only=coords_only,
                 )
         return {name: out[name] for name in self._probes}
 
@@ -523,266 +453,58 @@ class Monitor:
             out[name] = reading
         return out
 
-    def _curved_view(
-        self, probe: AttachedManifoldProbe, stack: _FactorStack,
-        present: frozenset[int],
-    ) -> "tuple[_CurvedStack, slice | torch.Tensor] | None":
-        """The probe's stack over the layers this read saw, and their stack rows.
-
-        Both are cached per read stack: the rows are a slice when the layers
-        sit contiguously in the read stack (the usual case), else a device
-        index; a read that saw only some of the probe's layers gets a stack
-        restricted to them.
-        """
-        cs = probe.curved
-        assert cs is not None, f"curved probe {probe.name!r} has no stacked read state"
-        shared = tuple(L for L in cs.layers if L in present)
-        if not shared:
-            return None
-        key = (probe.name, stack.device, shared)
-        hit = self._curved_views.get(key)
-        if hit is not None:
-            return hit
-        view = cs if shared == cs.layers else cs.subset(shared, probe.share_weights)
-        rows_list = [stack.index[L] for L in shared]
-        first = rows_list[0]
-        rows: slice | torch.Tensor
-        if rows_list == list(range(first, first + len(rows_list))):
-            rows = slice(first, first + len(rows_list))
-        else:
-            rows = torch.tensor(rows_list, device=stack.device, dtype=torch.long)
-        self._curved_views[key] = (view, rows)
-        return view, rows
-
-    def _curved_terms(
+    def _curved_read(
         self,
         probe: AttachedManifoldProbe,
-        H: torch.Tensor,
-        sih: torch.Tensor,
-        stack: _FactorStack,
-        present: frozenset[int],
-        col: int,
+        hidden: "Mapping[int, torch.Tensor]",
         *,
-        foot: bool,
-        dist: bool = False,
-        membership: bool = False,
+        foot: bool = True,
+        distances: bool = False,
         traces: bool = False,
         subspace: bool = False,
-    ) -> _CurvedTerms | None:
-        """One curved probe's share-weighted per-layer read, on device.
-
-        Every layer at once over the probe's :class:`_CurvedStack`: a fixed
-        sequence of batched kernels whatever the layer count.  The need flags
-        gate the work: ``foot`` runs the nearest-point solve (coords; required
-        for ``membership`` / ``traces``), ``dist`` the per-candidate whitened
-        distances, ``traces`` the per-layer fraction / coord / residual terms,
-        ``subspace`` the inspector's whitened queries.  ``H``/``sih`` are the
-        read's ``(n, T, D)`` stacks; ``col`` picks the token.
-        """
-        found = self._curved_view(probe, stack, present)
-        if found is None:
+    ) -> dict[str, Any] | None:
+        """drowse-core's read of a curved probe at one state (a ``[T, D]``
+        stack reads its last row), or ``None`` when it saw none of the probe's
+        layers.  The need flags gate the work as
+        :meth:`~drowse._core.GeometryProbe.read` documents: ``foot`` runs the
+        solve (coords, residual, membership), ``distances`` the per-candidate
+        distances, ``traces`` the per-layer terms and depth statistics.  The
+        solve is cold: no foot carries from an earlier read."""
+        rows = _host_rows(probe, hidden)
+        if not rows:
             return None
-        cs, rows = found
-        manifold = probe.manifold
-        if isinstance(rows, slice):
-            h, s_h = H[rows, col], sih[rows, col]
-        else:
-            h, s_h = H[:, col].index_select(0, rows), sih[:, col].index_select(0, rows)
-        frac, cq, c, node_dist = _curved_geometry(cs, h, s_h)
-        # The share-weighted cross-layer means sum ``w_L · term_L`` as a left
-        # fold in layer order (:func:`_fold_layers`), every summed term side by
-        # side in one ``(L, F)`` block: the per-layer reads and the solve are
-        # batched, the accumulation order is the per-layer one.
-        summed: list[torch.Tensor] = [frac.unsqueeze(-1)]
-        terms = _CurvedTerms(
-            shared=list(cs.layers), w_shared=cs.w_shared, ranks=cs.ranks,
-            frac_mean=frac.new_zeros(1),
+        read = probe.core.read(
+            rows, foot=foot, distances=distances, traces=traces,
+            subspace=subspace, n_layers=self._n_layers,
         )
-        if traces:
-            terms.frac_layers = frac
-        if subspace:
-            terms.cq_layers = cq
-        n_cand = 0
-        if dist:
-            # Neutral rides ``node_white_aug`` as the K-th candidate.
-            summed.append(node_dist)
-            n_cand = int(node_dist.shape[-1])
-        pos = res = None
-        n_space = 0
-        if foot:
-            foot_key = (probe.name, cs.layers)
-            warm = self._curved_feet.get(foot_key) if self._curved_warm else None
-            pos, res = cs.solve(manifold.domain, c, warm)        # (L, n), (L,)
-            if self._curved_warm:
-                self._curved_feet[foot_key] = pos.detach()
-            space = _mean_coordinate_space(manifold.domain, pos)
-            summed.append(space)
-            n_space = int(space.shape[-1])
-            if membership:
-                # Tube-fit membership ``exp(−res²/2σ²)`` at the foot (both raw
-                # reduced-space distances); no σ-field ⇒ full membership.
-                if cs.has_sigma:
-                    sig_foot = cs.sigma_at(manifold.domain.embed(pos))
-                    mem = torch.exp(
-                        -(res ** 2)
-                        / (2.0 * (sig_foot ** 2).clamp(min=_FRACTION_EPSILON))
-                    )
-                else:
-                    mem = torch.ones_like(res)
-                summed.append(mem.unsqueeze(-1))
-            if traces:
-                par_norm = torch.stack([
-                    torch.linalg.vector_norm(c[i, :r]) for i, r in enumerate(cs.ranks)
-                ])
-                resid = torch.where(
-                    par_norm < _FRACTION_EPSILON,
-                    torch.zeros_like(res),
-                    res / par_norm.clamp(min=_FRACTION_EPSILON),
-                )
-                terms.resid_layers = resid
-                terms.coord_layers = pos
-                summed.append(resid.unsqueeze(-1))
-        means = _fold_layers(torch.cat(summed, dim=-1) * cs.weights.unsqueeze(-1))
-        o = 1
-        terms.frac_mean = means[:1]
-        if dist:
-            terms.dist_acc = means[o:o + n_cand]
-            o += n_cand
-        if pos is not None:
-            terms.coords_mean = _mean_domain_coordinates(
-                manifold.domain, means[o:o + n_space], pos[cs.reference],
-            )
-            o += n_space
-            if membership:
-                terms.mem_mean = means[o:o + 1]
-                o += 1
-            if traces:
-                terms.resid_mean = means[o:o + 1]
-        return terms
+        return None if read["empty"] else read
 
     def _curved_reading(
         self,
         probe: AttachedManifoldProbe,
-        H: torch.Tensor,
-        sih: torch.Tensor,
-        stack: _FactorStack,
-        present: frozenset[int],
-        col: int,
+        hidden: "Mapping[int, torch.Tensor]",
         *,
         coords_only: bool = False,
     ) -> ProbeReading:
-        """One curved probe's :class:`ProbeReading` (one host transfer)."""
+        """One curved probe's :class:`ProbeReading`.  The lean form
+        (``coords_only``) skips the distances and the per-layer traces; the
+        foot it runs gives ``residual`` and ``membership`` with the coords."""
         subspace = self._emit_subspace_coords and not coords_only
-        terms = self._curved_terms(
-            probe, H, sih, stack, present, col,
-            foot=True, dist=not coords_only, membership=not coords_only,
-            traces=not coords_only, subspace=subspace,
+        read = self._curved_read(
+            probe, hidden, distances=not coords_only, traces=not coords_only,
+            subspace=subspace,
         )
-        if terms is None:
+        if read is None:
             return _empty_reading()
-        n_dim = probe.manifold.domain.intrinsic_dim
-        assert terms.coords_mean is not None
         if coords_only:
-            lean = torch.cat(
-                [terms.frac_mean.reshape(-1), terms.coords_mean.reshape(-1)],
-            ).detach().cpu().tolist()
             return ProbeReading(
-                fraction=lean[0], nearest=[], coords=tuple(lean[1:1 + n_dim]),
-                residual=0.0, assignment=[], membership=1.0,
+                fraction=float(read["fraction"]),
+                nearest=[],
+                coords=tuple(float(c) for c in read["coords"] or ()),
+                residual=float(read["residual"]),
+                membership=float(read["membership"]),
             )
-        assert terms.mem_mean is not None and terms.resid_mean is not None
-        assert terms.dist_acc is not None
-        Kc = int(terms.dist_acc.numel())
-        req = int(probe.top_n)
-        top_n = min(max(req if req >= 0 else Kc + req, 0), Kc)
-        assert terms.frac_layers is not None and terms.resid_layers is not None
-        assert terms.coord_layers is not None
-        parts: list[torch.Tensor] = [
-            terms.frac_mean, terms.resid_mean, terms.coords_mean, terms.mem_mean,
-            terms.frac_layers, terms.resid_layers, terms.coord_layers.reshape(-1),
-        ]
-        has_assign = False
-        if top_n:
-            # Rank by raw whitened distance; report in label spacings.
-            nd_t, ni_t = torch.topk(terms.dist_acc, k=top_n, largest=False, sorted=True)
-            parts += [nd_t / float(probe.label_scale), ni_t.to(torch.float32)]
-            tau, lvb = probe.assign_bandwidth, probe.assign_logvol_bias
-            if tau is not None and lvb is not None and tau.numel() == Kc == lvb.numel():
-                # softmax(−d²/(2τ²) − R·log τ): the isotropic Gaussian-mixture
-                # posterior with a uniform node prior.
-                logits = -(terms.dist_acc ** 2) / (
-                    2.0 * (tau ** 2).clamp(min=_FRACTION_EPSILON)
-                ) + lvb
-                ap_t, ai_t = torch.topk(
-                    torch.softmax(logits, dim=0), k=top_n, largest=True, sorted=True,
-                )
-                parts += [ap_t, ai_t.to(torch.float32)]
-                has_assign = True
-        if subspace:
-            assert terms.cq_layers is not None
-            parts.append(terms.cq_layers)
-        flat = torch.cat([p.reshape(-1) for p in parts]).detach().cpu().tolist()
-
-        shared = terms.shared
-        L = len(shared)
-        o = 0
-        frac_mean, residual_mean = flat[0], flat[1]
-        coords_mean = tuple(flat[2:2 + n_dim])
-        membership = flat[2 + n_dim]
-        o = 3 + n_dim
-        frac_layer = flat[o:o + L]
-        o += L
-        resid_layer = flat[o:o + L]
-        o += L
-        coord_layer = flat[o:o + L * n_dim]
-        o += L * n_dim
-        labels = probe.candidate_labels
-        nearest: list[tuple[str, float]] = []
-        assignment: list[tuple[str, float]] = []
-        if top_n:
-            nearest = [
-                (labels[int(round(flat[o + top_n + j]))], flat[o + j])
-                for j in range(top_n)
-            ]
-            o += 2 * top_n
-            if has_assign:
-                assignment = [
-                    (labels[int(round(flat[o + top_n + j]))], flat[o + j])
-                    for j in range(top_n)
-                ]
-                o += 2 * top_n
-        coords_per_layer = {
-            layer: tuple(coord_layer[i * n_dim:(i + 1) * n_dim])
-            for i, layer in enumerate(shared)
-        }
-        depth_com, depth_spread = (
-            _core.depth_stats(
-                [(layer, terms.w_shared[layer], list(c)) for layer, c in coords_per_layer.items()],
-                self._depth_denom,
-            )
-            if self._depth_denom > 0.0 else ((), ())
-        )
-        reading = ProbeReading(
-            fraction=frac_mean,
-            nearest=nearest,
-            coords=coords_mean,
-            residual=residual_mean,
-            fraction_per_layer=dict(zip(shared, frac_layer, strict=True)),
-            coords_per_layer=coords_per_layer,
-            residual_per_layer=dict(zip(shared, resid_layer, strict=True)),
-            assignment=assignment,
-            membership=membership,
-            depth_com=tuple(depth_com),
-            depth_spread=tuple(depth_spread),
-        )
-        if subspace:
-            assert terms.cq_layers is not None
-            width = int(terms.cq_layers.shape[-1])
-            reading.subspace_coords_per_layer = {
-                layer: tuple(flat[o + i * width:o + i * width + rank])
-                for i, (layer, rank) in enumerate(zip(shared, terms.ranks, strict=True))
-            }
-        return reading
+        return _core_reading(read, subspace=subspace)
 
     # -------------------------------------------------------------- gates
 
@@ -823,10 +545,6 @@ class Monitor:
             (key, label_to_idx[label])
             for label, key in assign_labels.items() if label in label_to_idx
         )
-        plan_device = (
-            next(iter(probe.whitened.values())).node_white_aug.device
-            if probe.whitened else torch.device("cpu")
-        )
         return _ProbeGateScalarPlan(
             probe_name=name,
             coord_axes=tuple(sorted(coord_axes.items())),
@@ -834,14 +552,6 @@ class Monitor:
             membership_key=membership_key,
             dist_requests=dist_requests,
             assign_requests=assign_requests,
-            dist_index=(
-                torch.tensor([i for _k, i in dist_requests], device=plan_device, dtype=torch.long)
-                if dist_requests else None
-            ),
-            assign_index=(
-                torch.tensor([i for _k, i in assign_requests], device=plan_device, dtype=torch.long)
-                if assign_requests else None
-            ),
         )
 
     def plan_gate_scalars(
@@ -923,65 +633,41 @@ class Monitor:
     def _curved_gate_scalars(
         self,
         probe: AttachedManifoldProbe,
-        H: torch.Tensor,
-        sih: torch.Tensor,
-        stack: _FactorStack,
-        present: frozenset[int],
+        hidden: "Mapping[int, torch.Tensor]",
         plan: _ProbeGateScalarPlan,
     ) -> dict[str, float]:
         """A curved probe's planned gate scalars — only the geometry they need.
 
         ``:fraction`` and ``@label`` / ``~label`` gates skip the foot solve;
-        coord and membership gates run it.
+        coord and membership gates run it.  A key the read does not carry (an
+        axis past the domain, an assignment without bandwidths) is absent.
         """
-        need_coords = bool(plan.coord_axes)
         need_membership = plan.membership_key is not None
-        need_dist = bool(plan.dist_requests or plan.assign_requests)
-        terms = self._curved_terms(
-            probe, H, sih, stack, present, 0,
-            foot=need_coords or need_membership,
-            dist=need_dist, membership=need_membership,
+        read = self._curved_read(
+            probe, hidden,
+            foot=bool(plan.coord_axes) or need_membership,
+            distances=bool(plan.dist_requests or plan.assign_requests),
         )
-        if terms is None:
+        if read is None:
             return {}
-        parts: list[torch.Tensor] = []
-        keys: list[tuple[str, bool]] = []      # (key, negate)
+        out: dict[str, float] = {}
         if plan.fraction_key is not None:
-            parts.append(terms.frac_mean.reshape(1))
-            keys.append((plan.fraction_key, False))
-        if need_coords and terms.coords_mean is not None:
-            for axis, key in plan.coord_axes:
-                if axis < int(terms.coords_mean.numel()):
-                    parts.append(terms.coords_mean[axis].reshape(1))
-                    keys.append((key, False))
-        if need_membership and terms.mem_mean is not None:
-            parts.append(terms.mem_mean.reshape(1))
-            keys.append((cast(str, plan.membership_key), False))
-        dist_acc = terms.dist_acc
-        if plan.dist_requests and dist_acc is not None and plan.dist_index is not None:
-            idx = plan.dist_index.to(dist_acc.device)
-            parts.append(dist_acc.index_select(0, idx) / probe.label_scale)
-            keys += [(key, True) for key, _i in plan.dist_requests]
-        tau, lvb = probe.assign_bandwidth, probe.assign_logvol_bias
-        if (
-            plan.assign_requests and dist_acc is not None
-            and plan.assign_index is not None
-            and tau is not None and lvb is not None
-            and tau.numel() == dist_acc.numel() == lvb.numel()
-        ):
-            logits = -(dist_acc ** 2) / (
-                2.0 * (tau ** 2).clamp(min=_FRACTION_EPSILON)
-            ) + lvb
-            probs = torch.softmax(logits, dim=0)
-            parts.append(probs.index_select(0, plan.assign_index.to(probs.device)))
-            keys += [(key, False) for key, _i in plan.assign_requests]
-        if not parts:
-            return {}
-        flat = torch.cat([p.reshape(-1) for p in parts]).detach().cpu().tolist()
-        return {
-            key: (-float(v) if negate else float(v))
-            for (key, negate), v in zip(keys, flat, strict=True)
-        }
+            out[plan.fraction_key] = float(read["fraction"])
+        coords = read["coords"] or ()
+        for axis, key in plan.coord_axes:
+            if axis < len(coords):
+                out[key] = float(coords[axis])
+        if plan.membership_key is not None:
+            out[plan.membership_key] = float(read["membership"])
+        distances = read["distances"]
+        if distances is not None:
+            for key, cand in plan.dist_requests:
+                out[key] = -float(distances[cand]) / probe.label_scale
+        probabilities = read["probabilities"]
+        if probabilities is not None:
+            for key, cand in plan.assign_requests:
+                out[key] = float(probabilities[cand])
+        return out
 
     def score_planned_gate_scalars(
         self,
@@ -992,18 +678,18 @@ class Monitor:
 
         :meth:`plan_gate_scalars` parses the key space once per generation;
         this runs every token — the gated flat probes as one batched pass and
-        one transfer, each gated curved probe through its need-masked read.
+        one transfer, each gated curved probe through its need-masked host
+        read.
         """
         if not hidden_per_layer or not self._probes or not plan.items:
             return {}
-        device = next(iter(hidden_per_layer.values())).device
-        stack = self._read_stack(device)
-        H, present = stack_hidden(stack, hidden_per_layer)
-        sih = stack.apply_stack(H)
         out: dict[str, float] = {}
         if plan.flat_names:
+            device = next(iter(hidden_per_layer.values())).device
             engine = self._engine(device, plan.flat_names)
             if engine is not None:
+                H, present = stack_hidden(engine.stack, hidden_per_layer)
+                sih = engine.stack.apply_stack(H)
                 out.update(self._flat_gate_scalars(engine, plan, H, present, sih))
         for item in plan.items:
             if item.probe_name in plan.flat_names:
@@ -1011,7 +697,7 @@ class Monitor:
             probe = self._probes.get(item.probe_name)
             if probe is None:
                 continue
-            out.update(self._curved_gate_scalars(probe, H, sih, stack, present, item))
+            out.update(self._curved_gate_scalars(probe, hidden_per_layer, item))
         return out
 
     def _flat_gate_scalars(
@@ -1099,27 +785,37 @@ class Monitor:
         """Axis-0 domain-coordinate stream per probe over ``n`` tokens.
 
         The flat roster reads every token of a chunk in one batched pass and
-        one transfer; curved probes keep a per-token foot solve.  Row ``i``
-        reads ``captured[L][i]`` where it exists — a layer shorter than ``n``
-        (EOS overshoot raggedness) simply drops out of that token's
-        share-weighted mean, and a token no layer covers reads ``0.0``.
+        one transfer; a curved probe reads each token on the host, the chunk
+        moved over once.  Row ``i`` reads ``captured[L][i]`` where it exists —
+        a layer shorter than ``n`` (EOS overshoot raggedness) simply drops out
+        of that token's share-weighted mean, and a token no layer covers reads
+        ``0.0``.
         """
         per_token: dict[str, list[float]] = {name: [0.0] * n for name in self._probes}
         if not self._probes or not captured or n <= 0:
             return per_token
         device = next(iter(captured.values())).device
-        stack = self._read_stack(device)
         engine = self._engine(device)
-        curved = [
-            p for name, p in self._probes.items()
-            if engine is None or name not in engine.names
-        ]
+        if engine is not None:
+            self._flat_coord_stream(engine, captured, n, per_token)
+        curved = [p for p in self._probes.values() if not p.is_affine]
+        if curved:
+            self._curved_coord_stream(curved, captured, n, per_token)
+        return per_token
+
+    def _flat_coord_stream(
+        self,
+        engine: _FlatEngine,
+        captured: dict[int, torch.Tensor],
+        n: int,
+        per_token: dict[str, list[float]],
+    ) -> None:
+        """The flat roster's axis-0 stream into ``per_token``, chunk by chunk."""
+        stack = engine.stack
+        device = stack.device
         lengths = {L: int(h.shape[0]) for L, h in captured.items()}
-        needed = self.probe_layers()
-        axis0 = (
-            torch.tensor(engine.nd_off, device=device, dtype=torch.long)
-            if engine is not None else None
-        )
+        needed = self.probe_layers(set(engine.names))
+        axis0 = torch.tensor(engine.nd_off, device=device, dtype=torch.long)
         D = int(stack.X.shape[-1])
         for t0 in range(0, n, _STREAM_CHUNK):
             tc = min(_STREAM_CHUNK, n - t0)
@@ -1132,7 +828,7 @@ class Monitor:
                 if h is None or avail == 0:
                     rows.append(torch.zeros((tc, D), device=device, dtype=torch.float32))
                     continue
-                block = h[t0:t0 + avail].to(torch.float32)
+                block = h[t0:t0 + avail].to(device=device, dtype=torch.float32)
                 if avail < tc:
                     block = torch.cat([block, block.new_zeros((tc - avail, D))])
                 rows.append(block)
@@ -1148,23 +844,41 @@ class Monitor:
                     ],
                     device=device, dtype=torch.float32,
                 )
-            if engine is not None and axis0 is not None:
-                r = engine.read(H, present, pres_t=pres_t, sih=sih)
-                vals = r.coords.index_select(0, axis0).detach().cpu().tolist()
-                for pi, name in enumerate(engine.names):
-                    per_token[name][t0:t0 + tc] = vals[pi]
-            for probe in curved:
-                for t in range(tc):
-                    present_t = frozenset(
-                        L for L in present if lengths[L] > t0 + t
+            r = engine.read(H, present, pres_t=pres_t, sih=sih)
+            vals = r.coords.index_select(0, axis0).detach().cpu().tolist()
+            for pi, name in enumerate(engine.names):
+                per_token[name][t0:t0 + tc] = vals[pi]
+
+    def _curved_coord_stream(
+        self,
+        curved: list[AttachedManifoldProbe],
+        captured: dict[int, torch.Tensor],
+        n: int,
+        per_token: dict[str, list[float]],
+    ) -> None:
+        """The curved probes' axis-0 stream into ``per_token``: one host
+        transfer per chunk, then one drowse-core read per probe per token."""
+        layers = sorted({L for p in curved for L in p.core.layers if L in captured})
+        if not layers:
+            return
+        for t0 in range(0, n, _STREAM_CHUNK):
+            tc = min(_STREAM_CHUNK, n - t0)
+            host = {
+                L: captured[L][t0:t0 + tc].to(torch.float32).cpu().numpy()
+                for L in layers if int(captured[L].shape[0]) > t0
+            }
+            for t in range(tc):
+                rows = {L: h[t] for L, h in host.items() if h.shape[0] > t}
+                for probe in curved:
+                    mine = {L: rows[L] for L in probe.core.layers if L in rows}
+                    if not mine:
+                        continue
+                    read = probe.core.read(
+                        mine, foot=True, distances=False, traces=False,
+                        subspace=False, n_layers=None,
                     )
-                    reading = self._curved_reading(
-                        probe, H, sih, stack, present_t, t, coords_only=True,
-                    )
-                    per_token[probe.name][t0 + t] = (
-                        reading.coords[0] if reading.coords else 0.0
-                    )
-        return per_token
+                    coords = read["coords"]
+                    per_token[probe.name][t0 + t] = float(coords[0]) if coords else 0.0
 
     def score_per_token(
         self,
@@ -1260,9 +974,6 @@ class Monitor:
         device copy rather than re-uploading it."""
         self._probes.pop(name, None)
         self._invalidate()
-        self._curved_feet = {
-            key: foot for key, foot in self._curved_feet.items() if key[0] != name
-        }
 
     def attached_probes(self) -> dict[str, "AttachedManifoldProbe"]:
         """Live attached-probe map (read-only view) — name → probe."""
