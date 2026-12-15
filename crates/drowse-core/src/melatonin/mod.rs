@@ -19,7 +19,7 @@
 //! | affine ablation | `project_out{read = diag(s)·P, write = B}`, then `add{c + (s⊙μP)·B}`: the projection reads the residual before the push |
 //! | dense unit write | `scale_shift_units` on `mlp.act` / `attn.z` (`keep`, `shift` per coordinate), from absolute position 1 |
 //! | sparse unit write | `scale_shift_units` on `mlp.act` (neurons) and `mlp.expert_norm` (experts) by `keep`, then `add{Σ biasₙ·downₙ + Σ biasₑ}` on `mlp.out`, all from position 1 |
-//! | curved write | the curved kernel ([`crate::curved_wgsl`]) as `custom_wgsl` with one workgroup per row, its foot and warm flag in a state slot the host creates zeroed at generation start |
+//! | curved write | the curved kernel ([`crate::curved_wgsl`]) as `custom_wgsl` with one workgroup per row, its foot and warm flag in a state slot the wire declares (`state_slots`; melatonin zeroes it on `Session::reset`), its tile count a uniform |
 //! | unit tap | `read_units` at the last position (a head behind a normed mixer also reads `attn.proj`) |
 //! | residual probe | `read` of `resid_post` at the last position, one per layer, shared |
 //!
