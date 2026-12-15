@@ -86,6 +86,29 @@ export interface WireState { slot: string; len: number }
 
 
 
+/** The text a family wraps around one seat's turn: `open_before + label + open_after`, content, `close`. */
+export interface SeatWrapper { open_before: string; open_after: string; close: string; label: string }
+/** One chat family's turn segments, with Python's field names (`TurnGrammar.to_json()`). */
+export interface TurnGrammar {
+    model_type: string; prelude: string; user: SeatWrapper; assistant: SeatWrapper;
+    system: { before: string; after: string } | null; system_fold_sep: string | null;
+    gen_extra: string; gen_extra_thinking: string | null; think_open: string | null; think_close: string | null;
+    strips_history_thinking: boolean; content_trim: boolean; system_trim: boolean;
+    last_assistant_special: boolean; specials?: string[];
+}
+/** One turn: `seat` is "user" or "assistant" (a marker render takes any role), `label` a role slug. */
+export interface SceneTurn { seat: string; text: string; label?: string | null; thinking?: string | null }
+/** A conversation to render; no `genSeat` renders a closed transcript. */
+export interface Scene {
+    turns: SceneTurn[]; system?: string | null; genSeat?: string | null; genLabel?: string | null;
+    genThinking?: boolean;
+}
+/** A run of the prompt: one special token, or text; `thinking` is the state after it. */
+export interface PromptSegment { text: string; special: boolean; thinking: boolean }
+export interface Prompt { segments: PromptSegment[]; addSpecialTokens: boolean }
+
+
+
 /** `addPush` / `addAblate` / `addUnit` options: the control the term fires under (default `@both`). */
 export interface ControlOptions { control?: Control | null }
 /** `addVector` / `addAblation` options: the control and the term's `{…}` layer scope. */
@@ -593,6 +616,17 @@ export class WhitenerFit {
  */
 export function affineManifoldPush(manifold: Manifold, position: Position): { basis: Record<number, Float64Array[]>; coords: Record<number, Float64Array> };
 
+/**
+ * The built-in grammar called `name` (`gemma2`, `gemma3`, `qwen3`,
+ * `qwen3_5`, `smollm2`), or `null`.
+ */
+export function builtinGrammar(name: string): TurnGrammar | null;
+
+/**
+ * The built-in grammars' names, sorted.
+ */
+export function builtinGrammarNames(): string[];
+
 export function canonicalConceptName(concept: string, baseline?: string | null): string;
 
 /**
@@ -696,6 +730,24 @@ export function raiseReads(name: string, whitener: Whitener, reads: LayerVectors
 export function referencedSelectors(text: string): [string | null, string, string][];
 
 /**
+ * A template-less base model's `Label: text` render (`genThinking` is
+ * ignored: a marker render has no thinking section).
+ */
+export function renderMarkers(scene: Scene): Prompt;
+
+/**
+ * Stitch `scene` through `grammar`. Throws `SceneRenderError`,
+ * `SceneThinkingUnsupportedError` or `InvalidRoleError` as Python raises
+ * them.
+ */
+export function renderPrompt(grammar: TurnGrammar, scene: Scene): Prompt;
+
+/**
+ * The header text for a role slug: `_` as a space, cased like `caseFrom`.
+ */
+export function renderRoleLabel(case_from: string, role: string): string;
+
+/**
  * The bare-atom ladder: `{kind: "label", namespace, manifold_name, label}`,
  * `{kind: "name", namespace, manifold_name, pole_label}` or
  * `{kind: "pole", canonical, variant}`. The resolution may also carry
@@ -711,6 +763,12 @@ export function resolveModelLayers(selector: LayerSelector, n_layers: number): n
  * The assistant role a scope's entries imply, and the notes to warn with.
  */
 export function resolveScopeRole(entries: ScopeEntry[]): { role: string | null; notes: string[] };
+
+/**
+ * What generating into `genSeat` stops on: `stop` plus that seat's close
+ * when it differs from the assistant's.
+ */
+export function seatStopStrings(grammar: TurnGrammar, stop: string[] | null | undefined, gen_seat: string): string[] | null;
 
 /**
  * The layers a term's `{…}` clause selects, or `null` for all it is
@@ -764,6 +822,11 @@ export function unitReadingScales(tables: Float32Array[], neutral: boolean): Flo
  */
 export function validateGateChannel(key: string, family: string): void;
 
+/**
+ * Throw `InvalidRoleError` unless `role` is a role slug, `[a-z0-9._-]+`.
+ */
+export function validateRole(role: string): void;
+
 export function workspaceLayerIndices(candidates: Float64Array | number[], n_layers: number): number[];
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
@@ -783,6 +846,8 @@ export interface InitOutput {
     readonly __wbg_whitenerfactors_free: (a: number, b: number) => void;
     readonly __wbg_whitenerfit_free: (a: number, b: number) => void;
     readonly affineManifoldPush: (a: number, b: any) => [number, number, number];
+    readonly builtinGrammar: (a: number, b: number) => [number, number, number];
+    readonly builtinGrammarNames: () => [number, number, number];
     readonly canonicalConceptName: (a: number, b: number, c: number, d: number) => [number, number];
     readonly canonicalizeAtom: (a: number, b: number) => [number, number, number];
     readonly composer_addAblate: (a: number, b: any, c: number, d: number) => [number, number];
@@ -876,10 +941,14 @@ export interface InitOutput {
     readonly program_toMelatoninWire: (a: number, b: any, c: number) => [number, number, number];
     readonly raiseReads: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly referencedSelectors: (a: number, b: number) => [number, number, number];
+    readonly renderMarkers: (a: any) => [number, number, number];
+    readonly renderPrompt: (a: any, b: any) => [number, number, number];
+    readonly renderRoleLabel: (a: number, b: number, c: number, d: number) => [number, number];
     readonly resolveBareAtom: (a: number, b: number, c: number) => [number, number, number];
     readonly resolveLayerSelector: (a: any, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly resolveModelLayers: (a: any, b: number) => [number, number, number];
     readonly resolveScopeRole: (a: any) => [number, number, number];
+    readonly seatStopStrings: (a: any, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly selectTermLayers: (a: number, b: number, c: any, d: any, e: number) => [number, number, number];
     readonly slug: (a: number, b: number) => [number, number];
     readonly softScale: (a: number, b: number, c: number) => [number, number];
@@ -894,6 +963,7 @@ export interface InitOutput {
     readonly unitgate_scale: (a: number) => [number, number];
     readonly unitgate_value: (a: number, b: any, c: number) => [number, number, number];
     readonly validateGateChannel: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly validateRole: (a: number, b: number) => [number, number];
     readonly whitener___share: (a: number) => number;
     readonly whitener_apply: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly whitener_applyInv: (a: number, b: number, c: number, d: number) => [number, number, number, number];

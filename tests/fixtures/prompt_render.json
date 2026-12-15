@@ -1,0 +1,8679 @@
+{
+ "format": 1,
+ "grammars": {
+  "gemma2": {
+   "model_type": "gemma2",
+   "prelude": "<bos>",
+   "user": {
+    "open_before": "<start_of_turn>",
+    "open_after": "\n",
+    "close": "<end_of_turn>\n",
+    "label": "user"
+   },
+   "assistant": {
+    "open_before": "<start_of_turn>",
+    "open_after": "\n",
+    "close": "<end_of_turn>\n",
+    "label": "model"
+   },
+   "system": null,
+   "system_fold_sep": null,
+   "gen_extra": "",
+   "gen_extra_thinking": "",
+   "think_open": null,
+   "think_close": null,
+   "strips_history_thinking": false,
+   "content_trim": true,
+   "system_trim": false,
+   "last_assistant_special": false,
+   "specials": [
+    "<bos>",
+    "<end_of_turn>",
+    "<start_of_turn>"
+   ]
+  },
+  "gemma3": {
+   "model_type": "gemma3",
+   "prelude": "<bos>",
+   "user": {
+    "open_before": "<start_of_turn>",
+    "open_after": "\n",
+    "close": "<end_of_turn>\n",
+    "label": "user"
+   },
+   "assistant": {
+    "open_before": "<start_of_turn>",
+    "open_after": "\n",
+    "close": "<end_of_turn>\n",
+    "label": "model"
+   },
+   "system": null,
+   "system_fold_sep": "\n\n",
+   "gen_extra": "",
+   "gen_extra_thinking": "",
+   "think_open": null,
+   "think_close": null,
+   "strips_history_thinking": false,
+   "content_trim": true,
+   "system_trim": false,
+   "last_assistant_special": false,
+   "specials": [
+    "<bos>",
+    "<end_of_turn>",
+    "<start_of_turn>"
+   ]
+  },
+  "qwen3": {
+   "model_type": "qwen3",
+   "prelude": "",
+   "user": {
+    "open_before": "<|im_start|>",
+    "open_after": "\n",
+    "close": "<|im_end|>\n",
+    "label": "user"
+   },
+   "assistant": {
+    "open_before": "<|im_start|>",
+    "open_after": "\n",
+    "close": "<|im_end|>\n",
+    "label": "assistant"
+   },
+   "system": {
+    "before": "<|im_start|>system\n",
+    "after": "<|im_end|>\n"
+   },
+   "system_fold_sep": null,
+   "gen_extra": "<think>\n\n</think>\n\n",
+   "gen_extra_thinking": "",
+   "think_open": "<think>",
+   "think_close": "</think>",
+   "strips_history_thinking": true,
+   "content_trim": false,
+   "system_trim": false,
+   "last_assistant_special": true,
+   "specials": [
+    "</think>",
+    "<think>",
+    "<|im_end|>",
+    "<|im_start|>"
+   ]
+  },
+  "qwen3_5": {
+   "model_type": "qwen3_5",
+   "prelude": "",
+   "user": {
+    "open_before": "<|im_start|>",
+    "open_after": "\n",
+    "close": "<|im_end|>\n",
+    "label": "user"
+   },
+   "assistant": {
+    "open_before": "<|im_start|>",
+    "open_after": "\n",
+    "close": "<|im_end|>\n",
+    "label": "assistant"
+   },
+   "system": {
+    "before": "<|im_start|>system\n",
+    "after": "<|im_end|>\n"
+   },
+   "system_fold_sep": null,
+   "gen_extra": "<think>\n\n</think>\n\n",
+   "gen_extra_thinking": "<think>\n",
+   "think_open": "<think>",
+   "think_close": "</think>",
+   "strips_history_thinking": true,
+   "content_trim": true,
+   "system_trim": true,
+   "last_assistant_special": true,
+   "specials": [
+    "</think>",
+    "<think>",
+    "<|im_end|>",
+    "<|im_start|>"
+   ]
+  },
+  "smollm2": {
+   "model_type": "smollm2",
+   "prelude": "<|im_start|>system\nYou are a helpful AI assistant named SmolLM, trained by Hugging Face<|im_end|>\n",
+   "user": {
+    "open_before": "<|im_start|>",
+    "open_after": "\n",
+    "close": "<|im_end|>\n",
+    "label": "user"
+   },
+   "assistant": {
+    "open_before": "<|im_start|>",
+    "open_after": "\n",
+    "close": "<|im_end|>\n",
+    "label": "assistant"
+   },
+   "system": {
+    "before": "<|im_start|>system\n",
+    "after": "<|im_end|>\n"
+   },
+   "system_fold_sep": null,
+   "gen_extra": "",
+   "gen_extra_thinking": "",
+   "think_open": null,
+   "think_close": null,
+   "strips_history_thinking": false,
+   "content_trim": false,
+   "system_trim": false,
+   "last_assistant_special": false,
+   "specials": [
+    "<|im_end|>",
+    "<|im_start|>"
+   ]
+  },
+  "split_closes": {
+   "model_type": "split_closes",
+   "prelude": "",
+   "user": {
+    "open_before": "<|start|>",
+    "open_after": "<|message|>",
+    "close": "<|end|>",
+    "label": "user"
+   },
+   "assistant": {
+    "open_before": "<|start|>",
+    "open_after": "<|message|>",
+    "close": "<|return|>",
+    "label": "assistant"
+   },
+   "system": null,
+   "system_fold_sep": null,
+   "gen_extra": "",
+   "gen_extra_thinking": null,
+   "think_open": "<think>",
+   "think_close": "</think>",
+   "strips_history_thinking": true,
+   "content_trim": false,
+   "system_trim": false,
+   "last_assistant_special": false,
+   "specials": [
+    "<|end|>",
+    "<|message|>",
+    "<|return|>",
+    "<|start|>"
+   ]
+  },
+  "fold": {
+   "model_type": "fold",
+   "prelude": "<bos>",
+   "user": {
+    "open_before": "<start_of_turn>",
+    "open_after": "\n",
+    "close": "<end_of_turn>\n",
+    "label": "user"
+   },
+   "assistant": {
+    "open_before": "<start_of_turn>",
+    "open_after": "\n",
+    "close": "<end_of_turn>\n",
+    "label": "model"
+   },
+   "system": null,
+   "system_fold_sep": "\n\n",
+   "gen_extra": "",
+   "gen_extra_thinking": "",
+   "think_open": "<think>",
+   "think_close": "</think>",
+   "strips_history_thinking": false,
+   "content_trim": true,
+   "system_trim": false,
+   "last_assistant_special": false,
+   "specials": [
+    "<bos>",
+    "<end_of_turn>",
+    "<start_of_turn>",
+    "<think>",
+    "</think>"
+   ]
+  }
+ },
+ "scenes": [
+  {
+   "name": "user_turn",
+   "turns": [
+    {
+     "seat": "user",
+     "text": "Write a haiku about autumn."
+    }
+   ],
+   "gen_seat": "assistant"
+  },
+  {
+   "name": "user_turn_thinking",
+   "turns": [
+    {
+     "seat": "user",
+     "text": "Write a haiku about autumn."
+    }
+   ],
+   "gen_seat": "assistant",
+   "gen_thinking": true
+  },
+  {
+   "name": "system",
+   "system": "You are terse.",
+   "turns": [
+    {
+     "seat": "user",
+     "text": "Write a haiku about autumn."
+    }
+   ],
+   "gen_seat": "assistant"
+  },
+  {
+   "name": "system_padded",
+   "system": "  You are terse.  ",
+   "turns": [
+    {
+     "seat": "user",
+     "text": "  Hi.  "
+    }
+   ],
+   "gen_seat": "assistant"
+  },
+  {
+   "name": "empty_system",
+   "system": "",
+   "turns": [
+    {
+     "seat": "user",
+     "text": "Hi."
+    }
+   ],
+   "gen_seat": "assistant"
+  },
+  {
+   "name": "multi_turn",
+   "turns": [
+    {
+     "seat": "user",
+     "text": "Hi."
+    },
+    {
+     "seat": "assistant",
+     "text": "Hello! How can I help?"
+    },
+    {
+     "seat": "user",
+     "text": "Write a haiku about autumn."
+    }
+   ],
+   "gen_seat": "assistant"
+  },
+  {
+   "name": "history_thinking",
+   "turns": [
+    {
+     "seat": "user",
+     "text": "Hi."
+    },
+    {
+     "seat": "assistant",
+     "text": "Hello!",
+     "thinking": "Greet them."
+    },
+    {
+     "seat": "user",
+     "text": "A joke?"
+    },
+    {
+     "seat": "assistant",
+     "text": "No.",
+     "thinking": "Decline."
+    }
+   ],
+   "gen_seat": "user"
+  },
+  {
+   "name": "thinking_then_generate",
+   "turns": [
+    {
+     "seat": "user",
+     "text": "Hi."
+    },
+    {
+     "seat": "assistant",
+     "text": "Hello!",
+     "thinking": "Greet them."
+    }
+   ],
+   "gen_seat": "user",
+   "gen_thinking": true
+  },
+  {
+   "name": "user_seat",
+   "turns": [
+    {
+     "seat": "user",
+     "text": "Hi."
+    },
+    {
+     "seat": "assistant",
+     "text": "Hello! How can I help?"
+    }
+   ],
+   "gen_seat": "user"
+  },
+  {
+   "name": "labels",
+   "turns": [
+    {
+     "seat": "user",
+     "text": "Ahoy.",
+     "label": "captain"
+    },
+    {
+     "seat": "assistant",
+     "text": "Aye.",
+     "label": "first-mate"
+    }
+   ],
+   "gen_seat": "assistant",
+   "gen_label": "someone_happy"
+  },
+  {
+   "name": "labels_user_seat",
+   "turns": [
+    {
+     "seat": "assistant",
+     "text": "Welcome aboard.",
+     "label": "narrator"
+    }
+   ],
+   "gen_seat": "user",
+   "gen_label": "captain"
+  },
+  {
+   "name": "fold_into_assistant",
+   "system": "Be terse.",
+   "turns": [
+    {
+     "seat": "assistant",
+     "text": "  Welcome.  ",
+     "label": "narrator"
+    },
+    {
+     "seat": "user",
+     "text": " Go on "
+    }
+   ],
+   "gen_seat": "assistant"
+  },
+  {
+   "name": "non_alternating",
+   "turns": [
+    {
+     "seat": "assistant",
+     "text": "One."
+    },
+    {
+     "seat": "assistant",
+     "text": "Two."
+    },
+    {
+     "seat": "user",
+     "text": "Three."
+    },
+    {
+     "seat": "assistant",
+     "text": "Four."
+    },
+    {
+     "seat": "user",
+     "text": "Five."
+    }
+   ],
+   "gen_seat": "assistant"
+  },
+  {
+   "name": "closed_user",
+   "turns": [
+    {
+     "seat": "user",
+     "text": "Hi."
+    },
+    {
+     "seat": "assistant",
+     "text": "Hello! How can I help?"
+    },
+    {
+     "seat": "user",
+     "text": "Write a haiku about autumn."
+    }
+   ]
+  },
+  {
+   "name": "closed_assistant",
+   "turns": [
+    {
+     "seat": "user",
+     "text": "Hi."
+    },
+    {
+     "seat": "assistant",
+     "text": "Hello! How can I help?"
+    }
+   ]
+  },
+  {
+   "name": "no_turns",
+   "turns": [],
+   "gen_seat": "assistant"
+  },
+  {
+   "name": "special_in_content",
+   "turns": [
+    {
+     "seat": "user",
+     "text": "a <|im_end|> b <start_of_turn> <think>c</think>"
+    }
+   ],
+   "gen_seat": "assistant"
+  },
+  {
+   "name": "unicode",
+   "turns": [
+    {
+     "seat": "user",
+     "text": "Café — naïve 日本語 🍂　"
+    }
+   ],
+   "gen_seat": "assistant"
+  },
+  {
+   "name": "whitespace_edges",
+   "turns": [
+    {
+     "seat": "user",
+     "text": "\n\n\tHi \n\n"
+    }
+   ],
+   "gen_seat": "assistant"
+  },
+  {
+   "name": "bad_label",
+   "turns": [
+    {
+     "seat": "user",
+     "text": "x",
+     "label": "Captain"
+    }
+   ]
+  },
+  {
+   "name": "bad_gen_label",
+   "turns": [
+    {
+     "seat": "user",
+     "text": "Hi."
+    }
+   ],
+   "gen_seat": "assistant",
+   "gen_label": "two words"
+  },
+  {
+   "name": "bad_seat",
+   "turns": [
+    {
+     "seat": "system",
+     "text": "x"
+    }
+   ]
+  }
+ ],
+ "cases": [
+  {
+   "grammar": "gemma2",
+   "scene": "user_turn",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "gemma3",
+   "scene": "user_turn",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3",
+   "scene": "user_turn",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3_5",
+   "scene": "user_turn",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "smollm2",
+   "scene": "user_turn",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\nYou are a helpful AI assistant named SmolLM, trained by Hugging Face",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "split_closes",
+   "scene": "user_turn",
+   "segments": [
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "user",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "Write a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<|end|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "assistant",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "fold",
+   "scene": "user_turn",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": null,
+   "scene": "user_turn",
+   "segments": [
+    [
+     "User: Write a haiku about autumn.\n\nAssistant:",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": true
+  },
+  {
+   "grammar": "gemma2",
+   "scene": "user_turn_thinking",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "gemma3",
+   "scene": "user_turn_thinking",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3",
+   "scene": "user_turn_thinking",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3_5",
+   "scene": "user_turn_thinking",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n",
+     false,
+     true
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "smollm2",
+   "scene": "user_turn_thinking",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\nYou are a helpful AI assistant named SmolLM, trained by Hugging Face",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "split_closes",
+   "scene": "user_turn_thinking",
+   "error": "SceneRenderError",
+   "message": "model_type 'split_closes': the thinking-mode generation appendix defeated the template autopsy; render with gen_thinking=False or fall back to the chat template"
+  },
+  {
+   "grammar": "fold",
+   "scene": "user_turn_thinking",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": null,
+   "scene": "user_turn_thinking",
+   "segments": [
+    [
+     "User: Write a haiku about autumn.\n\nAssistant:",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": true
+  },
+  {
+   "grammar": "gemma2",
+   "scene": "system",
+   "error": "SceneRenderError",
+   "message": "model_type 'gemma2' does not support system prompts (the chat template refuses the system role)"
+  },
+  {
+   "grammar": "gemma3",
+   "scene": "system",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nYou are terse.\n\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3",
+   "scene": "system",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\nYou are terse.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3_5",
+   "scene": "system",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\nYou are terse.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "smollm2",
+   "scene": "system",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\nYou are terse.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "split_closes",
+   "scene": "system",
+   "error": "SceneRenderError",
+   "message": "model_type 'split_closes' does not support system prompts (the chat template refuses the system role)"
+  },
+  {
+   "grammar": "fold",
+   "scene": "system",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nYou are terse.\n\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": null,
+   "scene": "system",
+   "segments": [
+    [
+     "You are terse.\n\nUser: Write a haiku about autumn.\n\nAssistant:",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": true
+  },
+  {
+   "grammar": "gemma2",
+   "scene": "system_padded",
+   "error": "SceneRenderError",
+   "message": "model_type 'gemma2' does not support system prompts (the chat template refuses the system role)"
+  },
+  {
+   "grammar": "gemma3",
+   "scene": "system_padded",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\n  You are terse.  \n\nHi.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3",
+   "scene": "system_padded",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\n  You are terse.  ",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\n  Hi.  ",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3_5",
+   "scene": "system_padded",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\nYou are terse.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "smollm2",
+   "scene": "system_padded",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\n  You are terse.  ",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\n  Hi.  ",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "split_closes",
+   "scene": "system_padded",
+   "error": "SceneRenderError",
+   "message": "model_type 'split_closes' does not support system prompts (the chat template refuses the system role)"
+  },
+  {
+   "grammar": "fold",
+   "scene": "system_padded",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\n  You are terse.  \n\nHi.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": null,
+   "scene": "system_padded",
+   "segments": [
+    [
+     "  You are terse.  \n\nUser:   Hi.  \n\nAssistant:",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": true
+  },
+  {
+   "grammar": "gemma2",
+   "scene": "empty_system",
+   "error": "SceneRenderError",
+   "message": "model_type 'gemma2' does not support system prompts (the chat template refuses the system role)"
+  },
+  {
+   "grammar": "gemma3",
+   "scene": "empty_system",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\n\n\nHi.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3",
+   "scene": "empty_system",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\n",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3_5",
+   "scene": "empty_system",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\n",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "smollm2",
+   "scene": "empty_system",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\n",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "split_closes",
+   "scene": "empty_system",
+   "error": "SceneRenderError",
+   "message": "model_type 'split_closes' does not support system prompts (the chat template refuses the system role)"
+  },
+  {
+   "grammar": "fold",
+   "scene": "empty_system",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\n\n\nHi.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": null,
+   "scene": "empty_system",
+   "segments": [
+    [
+     "\n\nUser: Hi.\n\nAssistant:",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": true
+  },
+  {
+   "grammar": "gemma2",
+   "scene": "multi_turn",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\nHello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "gemma3",
+   "scene": "multi_turn",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\nHello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3",
+   "scene": "multi_turn",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\nHello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3_5",
+   "scene": "multi_turn",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\nHello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "smollm2",
+   "scene": "multi_turn",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\nYou are a helpful AI assistant named SmolLM, trained by Hugging Face",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\nHello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "split_closes",
+   "scene": "multi_turn",
+   "segments": [
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "user",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "Hi.",
+     false,
+     false
+    ],
+    [
+     "<|end|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "assistant",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "Hello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<|return|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "user",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "Write a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<|end|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "assistant",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "fold",
+   "scene": "multi_turn",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\nHello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": null,
+   "scene": "multi_turn",
+   "segments": [
+    [
+     "User: Hi.\n\nAssistant: Hello! How can I help?\n\nUser: Write a haiku about autumn.\n\nAssistant:",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": true
+  },
+  {
+   "grammar": "gemma2",
+   "scene": "history_thinking",
+   "error": "SceneThinkingUnsupportedError",
+   "message": "model_type 'gemma2' has no thinking delimiters; a scene turn cannot carry a thinking block"
+  },
+  {
+   "grammar": "gemma3",
+   "scene": "history_thinking",
+   "error": "SceneThinkingUnsupportedError",
+   "message": "model_type 'gemma3' has no thinking delimiters; a scene turn cannot carry a thinking block"
+  },
+  {
+   "grammar": "qwen3",
+   "scene": "history_thinking",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\nHello!",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nA joke?",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "Decline.",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "No.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3_5",
+   "scene": "history_thinking",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\nHello!",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nA joke?",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "Decline.",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "No.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "smollm2",
+   "scene": "history_thinking",
+   "error": "SceneThinkingUnsupportedError",
+   "message": "model_type 'smollm2' has no thinking delimiters; a scene turn cannot carry a thinking block"
+  },
+  {
+   "grammar": "split_closes",
+   "scene": "history_thinking",
+   "segments": [
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "user",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "Hi.",
+     false,
+     false
+    ],
+    [
+     "<|end|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "assistant",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "Hello!",
+     false,
+     false
+    ],
+    [
+     "<|return|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "user",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "A joke?",
+     false,
+     false
+    ],
+    [
+     "<|end|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "assistant",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "<think>",
+     false,
+     true
+    ],
+    [
+     "Decline.",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     false,
+     false
+    ],
+    [
+     "No.",
+     false,
+     false
+    ],
+    [
+     "<|return|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "user",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "fold",
+   "scene": "history_thinking",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "Greet them.",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "Hello!",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nA joke?",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "Decline.",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "No.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": null,
+   "scene": "history_thinking",
+   "segments": [
+    [
+     "User: Hi.\n\nAssistant: Hello!\n\nUser: A joke?\n\nAssistant: No.\n\nUser:",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": true
+  },
+  {
+   "grammar": "gemma2",
+   "scene": "thinking_then_generate",
+   "error": "SceneThinkingUnsupportedError",
+   "message": "model_type 'gemma2' has no thinking delimiters; a scene turn cannot carry a thinking block"
+  },
+  {
+   "grammar": "gemma3",
+   "scene": "thinking_then_generate",
+   "error": "SceneThinkingUnsupportedError",
+   "message": "model_type 'gemma3' has no thinking delimiters; a scene turn cannot carry a thinking block"
+  },
+  {
+   "grammar": "qwen3",
+   "scene": "thinking_then_generate",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "Greet them.",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "Hello!",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3_5",
+   "scene": "thinking_then_generate",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "Greet them.",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "Hello!",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "smollm2",
+   "scene": "thinking_then_generate",
+   "error": "SceneThinkingUnsupportedError",
+   "message": "model_type 'smollm2' has no thinking delimiters; a scene turn cannot carry a thinking block"
+  },
+  {
+   "grammar": "split_closes",
+   "scene": "thinking_then_generate",
+   "segments": [
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "user",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "Hi.",
+     false,
+     false
+    ],
+    [
+     "<|end|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "assistant",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "<think>",
+     false,
+     true
+    ],
+    [
+     "Greet them.",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     false,
+     false
+    ],
+    [
+     "Hello!",
+     false,
+     false
+    ],
+    [
+     "<|return|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "user",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "fold",
+   "scene": "thinking_then_generate",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "Greet them.",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "Hello!",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": null,
+   "scene": "thinking_then_generate",
+   "segments": [
+    [
+     "User: Hi.\n\nAssistant: Hello!\n\nUser:",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": true
+  },
+  {
+   "grammar": "gemma2",
+   "scene": "user_seat",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\nHello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "gemma3",
+   "scene": "user_seat",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\nHello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3",
+   "scene": "user_seat",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\nHello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3_5",
+   "scene": "user_seat",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\nHello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "smollm2",
+   "scene": "user_seat",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\nYou are a helpful AI assistant named SmolLM, trained by Hugging Face",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\nHello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "split_closes",
+   "scene": "user_seat",
+   "segments": [
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "user",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "Hi.",
+     false,
+     false
+    ],
+    [
+     "<|end|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "assistant",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "Hello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<|return|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "user",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "fold",
+   "scene": "user_seat",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\nHello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": null,
+   "scene": "user_seat",
+   "segments": [
+    [
+     "User: Hi.\n\nAssistant: Hello! How can I help?\n\nUser:",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": true
+  },
+  {
+   "grammar": "gemma2",
+   "scene": "labels",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "captain\nAhoy.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "first-mate\nAye.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "someone happy\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "gemma3",
+   "scene": "labels",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "captain\nAhoy.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "first-mate\nAye.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "someone happy\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3",
+   "scene": "labels",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "captain\nAhoy.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "first-mate\nAye.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "someone happy\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3_5",
+   "scene": "labels",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "captain\nAhoy.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "first-mate\nAye.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "someone happy\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "smollm2",
+   "scene": "labels",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\nYou are a helpful AI assistant named SmolLM, trained by Hugging Face",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "captain\nAhoy.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "first-mate\nAye.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "someone happy\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "split_closes",
+   "scene": "labels",
+   "segments": [
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "captain",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "Ahoy.",
+     false,
+     false
+    ],
+    [
+     "<|end|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "first-mate",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "Aye.",
+     false,
+     false
+    ],
+    [
+     "<|return|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "someone happy",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "fold",
+   "scene": "labels",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "captain\nAhoy.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "first-mate\nAye.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "someone happy\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": null,
+   "scene": "labels",
+   "segments": [
+    [
+     "Captain: Ahoy.\n\nFirst-mate: Aye.\n\nSomeone happy:",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": true
+  },
+  {
+   "grammar": "gemma2",
+   "scene": "labels_user_seat",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "narrator\nWelcome aboard.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "captain\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "gemma3",
+   "scene": "labels_user_seat",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "narrator\nWelcome aboard.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "captain\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3",
+   "scene": "labels_user_seat",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "narrator\nWelcome aboard.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "captain\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3_5",
+   "scene": "labels_user_seat",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "narrator\nWelcome aboard.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "captain\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "smollm2",
+   "scene": "labels_user_seat",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\nYou are a helpful AI assistant named SmolLM, trained by Hugging Face",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "narrator\nWelcome aboard.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "captain\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "split_closes",
+   "scene": "labels_user_seat",
+   "segments": [
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "narrator",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "Welcome aboard.",
+     false,
+     false
+    ],
+    [
+     "<|return|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "captain",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "fold",
+   "scene": "labels_user_seat",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "narrator\nWelcome aboard.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "captain\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": null,
+   "scene": "labels_user_seat",
+   "segments": [
+    [
+     "Narrator: Welcome aboard.\n\nCaptain:",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": true
+  },
+  {
+   "grammar": "gemma2",
+   "scene": "fold_into_assistant",
+   "error": "SceneRenderError",
+   "message": "model_type 'gemma2' does not support system prompts (the chat template refuses the system role)"
+  },
+  {
+   "grammar": "gemma3",
+   "scene": "fold_into_assistant",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "narrator\nBe terse.\n\nWelcome.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nGo on",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3",
+   "scene": "fold_into_assistant",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\nBe terse.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "narrator\n  Welcome.  ",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\n Go on ",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3_5",
+   "scene": "fold_into_assistant",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\nBe terse.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "narrator\nWelcome.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nGo on",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "smollm2",
+   "scene": "fold_into_assistant",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\nBe terse.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "narrator\n  Welcome.  ",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\n Go on ",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "split_closes",
+   "scene": "fold_into_assistant",
+   "error": "SceneRenderError",
+   "message": "model_type 'split_closes' does not support system prompts (the chat template refuses the system role)"
+  },
+  {
+   "grammar": "fold",
+   "scene": "fold_into_assistant",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "narrator\nBe terse.\n\nWelcome.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nGo on",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": null,
+   "scene": "fold_into_assistant",
+   "segments": [
+    [
+     "Be terse.\n\nNarrator:   Welcome.  \n\nUser:  Go on \n\nAssistant:",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": true
+  },
+  {
+   "grammar": "gemma2",
+   "scene": "non_alternating",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\nOne.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\nTwo.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nThree.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\nFour.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nFive.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "gemma3",
+   "scene": "non_alternating",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\nOne.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\nTwo.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nThree.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\nFour.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nFive.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3",
+   "scene": "non_alternating",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\nOne.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\nTwo.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nThree.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\nFour.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nFive.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3_5",
+   "scene": "non_alternating",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\nOne.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\nTwo.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nThree.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\nFour.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nFive.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "smollm2",
+   "scene": "non_alternating",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\nYou are a helpful AI assistant named SmolLM, trained by Hugging Face",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\nOne.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\nTwo.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nThree.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\nFour.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nFive.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "split_closes",
+   "scene": "non_alternating",
+   "segments": [
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "assistant",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "One.",
+     false,
+     false
+    ],
+    [
+     "<|return|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "assistant",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "Two.",
+     false,
+     false
+    ],
+    [
+     "<|return|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "user",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "Three.",
+     false,
+     false
+    ],
+    [
+     "<|end|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "assistant",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "Four.",
+     false,
+     false
+    ],
+    [
+     "<|return|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "user",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "Five.",
+     false,
+     false
+    ],
+    [
+     "<|end|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "assistant",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "fold",
+   "scene": "non_alternating",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\nOne.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\nTwo.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nThree.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\nFour.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nFive.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": null,
+   "scene": "non_alternating",
+   "segments": [
+    [
+     "Assistant: One.\n\nAssistant: Two.\n\nUser: Three.\n\nAssistant: Four.\n\nUser: Five.\n\nAssistant:",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": true
+  },
+  {
+   "grammar": "gemma2",
+   "scene": "closed_user",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\nHello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "gemma3",
+   "scene": "closed_user",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\nHello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3",
+   "scene": "closed_user",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\nHello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3_5",
+   "scene": "closed_user",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\nHello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "smollm2",
+   "scene": "closed_user",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\nYou are a helpful AI assistant named SmolLM, trained by Hugging Face",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\nHello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "split_closes",
+   "scene": "closed_user",
+   "segments": [
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "user",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "Hi.",
+     false,
+     false
+    ],
+    [
+     "<|end|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "assistant",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "Hello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<|return|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "user",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "Write a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<|end|>",
+     true,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "fold",
+   "scene": "closed_user",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\nHello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nWrite a haiku about autumn.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": null,
+   "scene": "closed_user",
+   "segments": [
+    [
+     "User: Hi.\n\nAssistant: Hello! How can I help?\n\nUser: Write a haiku about autumn.",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": true
+  },
+  {
+   "grammar": "gemma2",
+   "scene": "closed_assistant",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\nHello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "gemma3",
+   "scene": "closed_assistant",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\nHello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3",
+   "scene": "closed_assistant",
+   "error": "SceneRenderError",
+   "message": "model_type 'qwen3' transforms the final assistant turn of a closed render (e.g. qwen3's empty-think insert); this shape must render through the chat template"
+  },
+  {
+   "grammar": "qwen3_5",
+   "scene": "closed_assistant",
+   "error": "SceneRenderError",
+   "message": "model_type 'qwen3_5' transforms the final assistant turn of a closed render (e.g. qwen3's empty-think insert); this shape must render through the chat template"
+  },
+  {
+   "grammar": "smollm2",
+   "scene": "closed_assistant",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\nYou are a helpful AI assistant named SmolLM, trained by Hugging Face",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\nHello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "split_closes",
+   "scene": "closed_assistant",
+   "segments": [
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "user",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "Hi.",
+     false,
+     false
+    ],
+    [
+     "<|end|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "assistant",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "Hello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<|return|>",
+     true,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "fold",
+   "scene": "closed_assistant",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nHi.",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\nHello! How can I help?",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": null,
+   "scene": "closed_assistant",
+   "segments": [
+    [
+     "User: Hi.\n\nAssistant: Hello! How can I help?",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": true
+  },
+  {
+   "grammar": "gemma2",
+   "scene": "no_turns",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "gemma3",
+   "scene": "no_turns",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3",
+   "scene": "no_turns",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3_5",
+   "scene": "no_turns",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "smollm2",
+   "scene": "no_turns",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\nYou are a helpful AI assistant named SmolLM, trained by Hugging Face",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "split_closes",
+   "scene": "no_turns",
+   "segments": [
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "assistant",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "fold",
+   "scene": "no_turns",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": null,
+   "scene": "no_turns",
+   "segments": [
+    [
+     "\n\nAssistant:",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": true
+  },
+  {
+   "grammar": "gemma2",
+   "scene": "special_in_content",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\na <|im_end|> b <start_of_turn> <think>c</think>",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "gemma3",
+   "scene": "special_in_content",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\na <|im_end|> b <start_of_turn> <think>c</think>",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3",
+   "scene": "special_in_content",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\na <|im_end|> b <start_of_turn> <think>c</think>",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3_5",
+   "scene": "special_in_content",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\na <|im_end|> b <start_of_turn> <think>c</think>",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "smollm2",
+   "scene": "special_in_content",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\nYou are a helpful AI assistant named SmolLM, trained by Hugging Face",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\na <|im_end|> b <start_of_turn> <think>c</think>",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "split_closes",
+   "scene": "special_in_content",
+   "segments": [
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "user",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "a <|im_end|> b <start_of_turn> <think>c</think>",
+     false,
+     false
+    ],
+    [
+     "<|end|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "assistant",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "fold",
+   "scene": "special_in_content",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\na <|im_end|> b <start_of_turn> <think>c</think>",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": null,
+   "scene": "special_in_content",
+   "segments": [
+    [
+     "User: a <|im_end|> b <start_of_turn> <think>c</think>\n\nAssistant:",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": true
+  },
+  {
+   "grammar": "gemma2",
+   "scene": "unicode",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nCafé — naïve 日本語 🍂",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "gemma3",
+   "scene": "unicode",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nCafé — naïve 日本語 🍂",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3",
+   "scene": "unicode",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nCafé — naïve 日本語 🍂　",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3_5",
+   "scene": "unicode",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nCafé — naïve 日本語 🍂",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "smollm2",
+   "scene": "unicode",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\nYou are a helpful AI assistant named SmolLM, trained by Hugging Face",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nCafé — naïve 日本語 🍂　",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "split_closes",
+   "scene": "unicode",
+   "segments": [
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "user",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "Café — naïve 日本語 🍂　",
+     false,
+     false
+    ],
+    [
+     "<|end|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "assistant",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "fold",
+   "scene": "unicode",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nCafé — naïve 日本語 🍂",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": null,
+   "scene": "unicode",
+   "segments": [
+    [
+     "User: Café — naïve 日本語 🍂　\n\nAssistant:",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": true
+  },
+  {
+   "grammar": "gemma2",
+   "scene": "whitespace_edges",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nHi",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "gemma3",
+   "scene": "whitespace_edges",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nHi",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3",
+   "scene": "whitespace_edges",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\n\n\n\tHi \n\n",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "qwen3_5",
+   "scene": "whitespace_edges",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\nHi",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "smollm2",
+   "scene": "whitespace_edges",
+   "segments": [
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "system\nYou are a helpful AI assistant named SmolLM, trained by Hugging Face",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "user\n\n\n\tHi \n\n",
+     false,
+     false
+    ],
+    [
+     "<|im_end|>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<|im_start|>",
+     true,
+     false
+    ],
+    [
+     "assistant\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "split_closes",
+   "scene": "whitespace_edges",
+   "segments": [
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "user",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ],
+    [
+     "\n\n\tHi \n\n",
+     false,
+     false
+    ],
+    [
+     "<|end|>",
+     true,
+     false
+    ],
+    [
+     "<|start|>",
+     true,
+     false
+    ],
+    [
+     "assistant",
+     false,
+     false
+    ],
+    [
+     "<|message|>",
+     true,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": "fold",
+   "scene": "whitespace_edges",
+   "segments": [
+    [
+     "<bos>",
+     true,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "user\nHi",
+     false,
+     false
+    ],
+    [
+     "<end_of_turn>",
+     true,
+     false
+    ],
+    [
+     "\n",
+     false,
+     false
+    ],
+    [
+     "<start_of_turn>",
+     true,
+     false
+    ],
+    [
+     "model\n",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": false
+  },
+  {
+   "grammar": null,
+   "scene": "whitespace_edges",
+   "segments": [
+    [
+     "User: \n\n\tHi \n\n\n\nAssistant:",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": true
+  },
+  {
+   "grammar": "gemma2",
+   "scene": "bad_label",
+   "error": "InvalidRoleError",
+   "message": "role 'Captain' must match [a-z0-9._-]+ (lowercase alphanumeric, dot/underscore/dash only)"
+  },
+  {
+   "grammar": "gemma3",
+   "scene": "bad_label",
+   "error": "InvalidRoleError",
+   "message": "role 'Captain' must match [a-z0-9._-]+ (lowercase alphanumeric, dot/underscore/dash only)"
+  },
+  {
+   "grammar": "qwen3",
+   "scene": "bad_label",
+   "error": "InvalidRoleError",
+   "message": "role 'Captain' must match [a-z0-9._-]+ (lowercase alphanumeric, dot/underscore/dash only)"
+  },
+  {
+   "grammar": "qwen3_5",
+   "scene": "bad_label",
+   "error": "InvalidRoleError",
+   "message": "role 'Captain' must match [a-z0-9._-]+ (lowercase alphanumeric, dot/underscore/dash only)"
+  },
+  {
+   "grammar": "smollm2",
+   "scene": "bad_label",
+   "error": "InvalidRoleError",
+   "message": "role 'Captain' must match [a-z0-9._-]+ (lowercase alphanumeric, dot/underscore/dash only)"
+  },
+  {
+   "grammar": "split_closes",
+   "scene": "bad_label",
+   "error": "InvalidRoleError",
+   "message": "role 'Captain' must match [a-z0-9._-]+ (lowercase alphanumeric, dot/underscore/dash only)"
+  },
+  {
+   "grammar": "fold",
+   "scene": "bad_label",
+   "error": "InvalidRoleError",
+   "message": "role 'Captain' must match [a-z0-9._-]+ (lowercase alphanumeric, dot/underscore/dash only)"
+  },
+  {
+   "grammar": null,
+   "scene": "bad_label",
+   "error": "InvalidRoleError",
+   "message": "role 'Captain' must match [a-z0-9._-]+ (lowercase alphanumeric, dot/underscore/dash only)"
+  },
+  {
+   "grammar": "gemma2",
+   "scene": "bad_gen_label",
+   "error": "InvalidRoleError",
+   "message": "role 'two words' must match [a-z0-9._-]+ (lowercase alphanumeric, dot/underscore/dash only)"
+  },
+  {
+   "grammar": "gemma3",
+   "scene": "bad_gen_label",
+   "error": "InvalidRoleError",
+   "message": "role 'two words' must match [a-z0-9._-]+ (lowercase alphanumeric, dot/underscore/dash only)"
+  },
+  {
+   "grammar": "qwen3",
+   "scene": "bad_gen_label",
+   "error": "InvalidRoleError",
+   "message": "role 'two words' must match [a-z0-9._-]+ (lowercase alphanumeric, dot/underscore/dash only)"
+  },
+  {
+   "grammar": "qwen3_5",
+   "scene": "bad_gen_label",
+   "error": "InvalidRoleError",
+   "message": "role 'two words' must match [a-z0-9._-]+ (lowercase alphanumeric, dot/underscore/dash only)"
+  },
+  {
+   "grammar": "smollm2",
+   "scene": "bad_gen_label",
+   "error": "InvalidRoleError",
+   "message": "role 'two words' must match [a-z0-9._-]+ (lowercase alphanumeric, dot/underscore/dash only)"
+  },
+  {
+   "grammar": "split_closes",
+   "scene": "bad_gen_label",
+   "error": "InvalidRoleError",
+   "message": "role 'two words' must match [a-z0-9._-]+ (lowercase alphanumeric, dot/underscore/dash only)"
+  },
+  {
+   "grammar": "fold",
+   "scene": "bad_gen_label",
+   "error": "InvalidRoleError",
+   "message": "role 'two words' must match [a-z0-9._-]+ (lowercase alphanumeric, dot/underscore/dash only)"
+  },
+  {
+   "grammar": null,
+   "scene": "bad_gen_label",
+   "error": "InvalidRoleError",
+   "message": "role 'two words' must match [a-z0-9._-]+ (lowercase alphanumeric, dot/underscore/dash only)"
+  },
+  {
+   "grammar": "gemma2",
+   "scene": "bad_seat",
+   "error": "SceneRenderError",
+   "message": "unknown seat 'system': a scene turn occupies 'user' or 'assistant' (system content is the leading stage direction, not a seat)"
+  },
+  {
+   "grammar": "gemma3",
+   "scene": "bad_seat",
+   "error": "SceneRenderError",
+   "message": "unknown seat 'system': a scene turn occupies 'user' or 'assistant' (system content is the leading stage direction, not a seat)"
+  },
+  {
+   "grammar": "qwen3",
+   "scene": "bad_seat",
+   "error": "SceneRenderError",
+   "message": "unknown seat 'system': a scene turn occupies 'user' or 'assistant' (system content is the leading stage direction, not a seat)"
+  },
+  {
+   "grammar": "qwen3_5",
+   "scene": "bad_seat",
+   "error": "SceneRenderError",
+   "message": "unknown seat 'system': a scene turn occupies 'user' or 'assistant' (system content is the leading stage direction, not a seat)"
+  },
+  {
+   "grammar": "smollm2",
+   "scene": "bad_seat",
+   "error": "SceneRenderError",
+   "message": "unknown seat 'system': a scene turn occupies 'user' or 'assistant' (system content is the leading stage direction, not a seat)"
+  },
+  {
+   "grammar": "split_closes",
+   "scene": "bad_seat",
+   "error": "SceneRenderError",
+   "message": "unknown seat 'system': a scene turn occupies 'user' or 'assistant' (system content is the leading stage direction, not a seat)"
+  },
+  {
+   "grammar": "fold",
+   "scene": "bad_seat",
+   "error": "SceneRenderError",
+   "message": "unknown seat 'system': a scene turn occupies 'user' or 'assistant' (system content is the leading stage direction, not a seat)"
+  },
+  {
+   "grammar": null,
+   "scene": "bad_seat",
+   "segments": [
+    [
+     "System: x",
+     false,
+     false
+    ]
+   ],
+   "add_special_tokens": true
+  }
+ ],
+ "role_labels": [
+  {
+   "case_from": "assistant",
+   "role": "someone_happy",
+   "label": "someone happy"
+  },
+  {
+   "case_from": "USER",
+   "role": "first-mate_b",
+   "label": "FIRST-MATE B"
+  },
+  {
+   "case_from": "Model",
+   "role": "first-mate_b2c",
+   "label": "First-Mate B2C"
+  },
+  {
+   "case_from": "",
+   "role": "a_b",
+   "label": "a b"
+  },
+  {
+   "case_from": "user",
+   "role": "ünï_cödé",
+   "label": "ünï cödé"
+  }
+ ],
+ "roles": [
+  {
+   "role": "captain",
+   "valid": true
+  },
+  {
+   "role": "first-mate",
+   "valid": true
+  },
+  {
+   "role": "a.b_c-d",
+   "valid": true
+  },
+  {
+   "role": "",
+   "error": "InvalidRoleError",
+   "message": "role must be a non-empty string"
+  },
+  {
+   "role": "Captain",
+   "error": "InvalidRoleError",
+   "message": "role 'Captain' must match [a-z0-9._-]+ (lowercase alphanumeric, dot/underscore/dash only)"
+  },
+  {
+   "role": "two words",
+   "error": "InvalidRoleError",
+   "message": "role 'two words' must match [a-z0-9._-]+ (lowercase alphanumeric, dot/underscore/dash only)"
+  },
+  {
+   "role": "trailing\n",
+   "error": "InvalidRoleError",
+   "message": "role 'trailing\\n' must match [a-z0-9._-]+ (lowercase alphanumeric, dot/underscore/dash only)"
+  },
+  {
+   "role": "ünï",
+   "error": "InvalidRoleError",
+   "message": "role 'ünï' must match [a-z0-9._-]+ (lowercase alphanumeric, dot/underscore/dash only)"
+  }
+ ],
+ "stops": [
+  {
+   "grammar": "qwen3",
+   "stop": null,
+   "gen_seat": "user",
+   "stop_strings": null
+  },
+  {
+   "grammar": "split_closes",
+   "stop": null,
+   "gen_seat": "user",
+   "stop_strings": [
+    "<|end|>"
+   ]
+  },
+  {
+   "grammar": "split_closes",
+   "stop": [
+    "x",
+    "<|end|>"
+   ],
+   "gen_seat": "user",
+   "stop_strings": [
+    "x",
+    "<|end|>"
+   ]
+  },
+  {
+   "grammar": "split_closes",
+   "stop": [
+    "x"
+   ],
+   "gen_seat": "assistant",
+   "stop_strings": [
+    "x"
+   ]
+  },
+  {
+   "grammar": "split_closes",
+   "stop": null,
+   "gen_seat": "tool",
+   "error": "SceneRenderError",
+   "message": "unknown seat 'tool': a scene turn occupies 'user' or 'assistant' (system content is the leading stage direction, not a seat)"
+  }
+ ]
+}

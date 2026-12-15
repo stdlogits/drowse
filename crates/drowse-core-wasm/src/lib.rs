@@ -28,12 +28,19 @@
 //! per-layer maps cross. `crates/drowse-core-wasm/tests/melatonin_wire.mjs`
 //! pins the wire, frames and masks to the Python binding's.
 //!
+//! The prompt renderer is `prompt.rs`: `renderPrompt(grammar, scene)` and
+//! `renderMarkers(scene)` return the segments a tokenizer encodes, over the
+//! grammars `builtinGrammar(name)` returns (or any `TurnGrammar.to_json()`
+//! Python's template autopsy writes), with `seatStopStrings`,
+//! `validateRole` and `renderRoleLabel`.
+//!
 //! A failure throws an `Error` whose `name` is the Python class
 //! (`SteeringExprError`, `LayerSelectorError`, `UnitRefError`,
 //! `SelectorError`, `AmbiguousSelectorError`, `MergeError`, `RequestError`,
 //! the fit errors `ManifoldSpecError`, `PoisednessError`, `WhitenerError`,
 //! `AlignmentError`, and the runtime's `SteeringCompositionError`,
-//! `UnexecutableProgramError`, ...), whose `message` is Python's
+//! `UnexecutableProgramError`, the renderer's `SceneRenderError`,
+//! `SceneThinkingUnsupportedError` and `InvalidRoleError`, ...), whose `message` is Python's
 //! `str(error)` and which carries `kind` and, where Python has one, `col` (a
 //! code-point column). A malformed argument throws a `TypeError`.
 
@@ -43,6 +50,7 @@ mod compose;
 mod fit;
 mod kernel;
 mod melatonin;
+mod prompt;
 mod reads;
 mod values;
 
@@ -150,6 +158,9 @@ fn class_name(kind: ErrorKind) -> &'static str {
         ErrorKind::Runtime => "RuntimeError",
         ErrorKind::UnsupportedProbeChannel => "UnsupportedProbeChannelError",
         ErrorKind::Unexecutable => "UnexecutableProgramError",
+        ErrorKind::SceneRender => "SceneRenderError",
+        ErrorKind::SceneThinkingUnsupported => "SceneThinkingUnsupportedError",
+        ErrorKind::InvalidRole => "InvalidRoleError",
     }
 }
 
@@ -176,6 +187,9 @@ fn kind_name(kind: ErrorKind) -> &'static str {
         ErrorKind::Runtime => "runtime",
         ErrorKind::UnsupportedProbeChannel => "unsupported_probe_channel",
         ErrorKind::Unexecutable => "unexecutable",
+        ErrorKind::SceneRender => "scene_render",
+        ErrorKind::SceneThinkingUnsupported => "scene_thinking_unsupported",
+        ErrorKind::InvalidRole => "invalid_role",
     }
 }
 

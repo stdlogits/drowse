@@ -64,6 +64,16 @@ pub enum ErrorKind {
     /// no lowering on melatonin, or a site the model lacks
     /// (`UnexecutableProgramError`, a `SteeringCompositionError`, 422).
     Unexecutable,
+    /// A scene the grammar cannot stitch: an unknown seat, a system prompt
+    /// the family refuses, a shape only the chat template renders
+    /// (`SceneRenderError`, 400).
+    SceneRender,
+    /// A scene turn carrying thinking on a grammar without a think pair
+    /// (`SceneThinkingUnsupportedError`, 400).
+    SceneThinkingUnsupported,
+    /// A cast label that is not a role slug (`InvalidRoleError`, a
+    /// `RequestError`, 400).
+    InvalidRole,
 }
 
 /// A typed core error: its kind, its text and, for parse errors, the

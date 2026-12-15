@@ -36,6 +36,11 @@
 //! buffers, each action's control and where each read lands) and
 //! [`curved_wgsl`] packs a curved write for the per-row WGSL kernel it
 //! lowers to. drowse-core never links melatonin.
+//!
+//! The prompt renderer is [`prompt`]: a chat family's turn grammar as data
+//! (built in for the families drowse.ai runs, derived from a live chat
+//! template in Python), stitched into segments each runtime tokenizes, so
+//! Python and the browser feed a model the same prompt ids.
 
 #![forbid(unsafe_code)]
 
@@ -50,6 +55,7 @@ pub mod layers;
 pub mod melatonin;
 pub mod naming;
 pub mod program;
+pub mod prompt;
 pub mod pyfmt;
 mod pyfmt_printable;
 pub mod reads;

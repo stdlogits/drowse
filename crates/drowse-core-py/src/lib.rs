@@ -11,6 +11,7 @@
 mod compose;
 mod fit;
 mod melatonin;
+mod prompt;
 mod reads;
 
 use std::collections::HashSet;
@@ -52,6 +53,11 @@ fn to_py_err(py: Python<'_>, error: CoreError) -> PyErr {
         ErrorKind::Alignment => ("drowse.geometry.procrustes", "AlignmentError"),
         ErrorKind::UnsupportedProbeChannel => ("drowse.errors", "UnsupportedProbeChannelError"),
         ErrorKind::Unexecutable => ("drowse.errors", "UnexecutableProgramError"),
+        ErrorKind::SceneRender => ("drowse.model.scene", "SceneRenderError"),
+        ErrorKind::SceneThinkingUnsupported => {
+            ("drowse.model.scene", "SceneThinkingUnsupportedError")
+        }
+        ErrorKind::InvalidRole => ("drowse.model.role_templates", "InvalidRoleError"),
         ErrorKind::Host | ErrorKind::Value => return PyValueError::new_err(error.message),
         ErrorKind::Runtime => return PyRuntimeError::new_err(error.message),
     };
@@ -731,5 +737,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     fit::register(m)?;
     reads::register(m)?;
     melatonin::register(m)?;
+    prompt::register(m)?;
     Ok(())
 }

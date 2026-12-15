@@ -1404,6 +1404,34 @@ export function affineManifoldPush(manifold, position) {
 }
 
 /**
+ * The built-in grammar called `name` (`gemma2`, `gemma3`, `qwen3`,
+ * `qwen3_5`, `smollm2`), or `null`.
+ * @param {string} name
+ * @returns {TurnGrammar | null}
+ */
+export function builtinGrammar(name) {
+    const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.builtinGrammar(ptr0, len0);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * The built-in grammars' names, sorted.
+ * @returns {string[]}
+ */
+export function builtinGrammarNames() {
+    const ret = wasm.builtinGrammarNames();
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
  * @param {string} concept
  * @param {string | null} [baseline]
  * @returns {string}
@@ -1801,6 +1829,66 @@ export function referencedSelectors(text) {
 }
 
 /**
+ * A template-less base model's `Label: text` render (`genThinking` is
+ * ignored: a marker render has no thinking section).
+ * @param {Scene} scene
+ * @returns {Prompt}
+ */
+export function renderMarkers(scene) {
+    const ret = wasm.renderMarkers(scene);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * Stitch `scene` through `grammar`. Throws `SceneRenderError`,
+ * `SceneThinkingUnsupportedError` or `InvalidRoleError` as Python raises
+ * them.
+ * @param {TurnGrammar} grammar
+ * @param {Scene} scene
+ * @returns {Prompt}
+ */
+export function renderPrompt(grammar, scene) {
+    const ret = wasm.renderPrompt(grammar, scene);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * The header text for a role slug: `_` as a space, cased like `caseFrom`.
+ * @param {string} case_from
+ * @param {string} role
+ * @returns {string}
+ */
+export function renderRoleLabel(case_from, role) {
+    let deferred3_0;
+    let deferred3_1;
+    try {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(case_from, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(role, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.renderRoleLabel(ptr0, len0, ptr1, len1);
+        deferred3_0 = ret[0];
+        deferred3_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+    }
+}
+
+/**
  * The bare-atom ladder: `{kind: "label", namespace, manifold_name, label}`,
  * `{kind: "name", namespace, manifold_name, pole_label}` or
  * `{kind: "pole", canonical, variant}`. The resolution may also carry
@@ -1857,6 +1945,33 @@ export function resolveModelLayers(selector, n_layers) {
  */
 export function resolveScopeRole(entries) {
     const ret = wasm.resolveScopeRole(entries);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * What generating into `genSeat` stops on: `stop` plus that seat's close
+ * when it differs from the assistant's.
+ * @param {TurnGrammar} grammar
+ * @param {string[] | null | undefined} stop
+ * @param {string} gen_seat
+ * @returns {string[] | null}
+ */
+export function seatStopStrings(grammar, stop, gen_seat) {
+    let ptr0, len0, ptr1, len1;
+    try {
+        ptr0 = isLikeNone(stop) ? 0 : passArrayJsValueToWasm0(stop, wasm.__wbindgen_malloc);
+        len0 = WASM_VECTOR_LEN;
+        ptr1 = passStringToWasm0(gen_seat, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len1 = WASM_VECTOR_LEN;
+    } catch (e) {
+        if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+        if (ptr0) { wasm.__externref_drop_slice(ptr0, len0); wasm.__wbindgen_free(ptr0, len0 * 4, 4); }
+        throw e;
+    }
+    const ret = wasm.seatStopStrings(grammar, ptr0, len0, ptr1, len1);
     if (ret[2]) {
         throw takeFromExternrefTable0(ret[1]);
     }
@@ -2035,6 +2150,19 @@ export function validateGateChannel(key, family) {
         throw e;
     }
     const ret = wasm.validateGateChannel(ptr0, len0, ptr1, len1);
+    if (ret[1]) {
+        throw takeFromExternrefTable0(ret[0]);
+    }
+}
+
+/**
+ * Throw `InvalidRoleError` unless `role` is a role slug, `[a-z0-9._-]+`.
+ * @param {string} role
+ */
+export function validateRole(role) {
+    const ptr0 = passStringToWasm0(role, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.validateRole(ptr0, len0);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
@@ -2631,6 +2759,16 @@ function passArrayF64ToWasm0(arg, malloc) {
     const ptr = malloc(arg.length * 8, 8) >>> 0;
     getFloat64ArrayMemory0().set(arg, ptr / 8);
     WASM_VECTOR_LEN = arg.length;
+    return ptr;
+}
+
+function passArrayJsValueToWasm0(array, malloc) {
+    const ptr = malloc(array.length * 4, 4) >>> 0;
+    for (let i = 0; i < array.length; i++) {
+        const add = addToExternrefTable0(array[i]);
+        getDataViewMemory0().setUint32(ptr + 4 * i, add, true);
+    }
+    WASM_VECTOR_LEN = array.length;
     return ptr;
 }
 
