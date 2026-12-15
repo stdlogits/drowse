@@ -65,6 +65,7 @@ pub mod pyfmt;
 mod pyfmt_printable;
 pub mod reads;
 pub mod reference;
+pub mod replay;
 pub mod selectors;
 
 pub use error::{CoreError, ErrorKind, Result};

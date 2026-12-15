@@ -57,6 +57,7 @@ mod kernel;
 mod melatonin;
 mod prompt;
 mod reads;
+mod replay;
 mod values;
 
 use std::collections::HashSet;
@@ -128,6 +129,7 @@ export interface Constants {
   MANIFOLD_ONTO_GAIN: number; CURVED_ORTHO_TOL: number; NORM_CAP: number;
   DEFAULT_NEAREST_TOP_N: number; NEUTRAL_LABEL: string; SCALE_FLOOR_SHARE: number;
   UNIT_SCALE_FLOOR: number; DEFAULT_BAND_LO: number; DEFAULT_BAND_HI: number;
+  ACTIVITY_STATE_SLOT: string; REPLAY_MAX_HEAD_DIM: number;
 }
 /** A per-layer map: a `Map` or an object keyed by layer. */
 export type LayerMap<T> = Map<number, T> | Record<number, T>;
@@ -540,6 +542,8 @@ struct Constants {
     unit_scale_floor: f64,
     default_band_lo: f64,
     default_band_hi: f64,
+    activity_state_slot: &'static str,
+    replay_max_head_dim: u32,
 }
 
 /// The grammar's, composition's and the read side's constants, by their
@@ -570,5 +574,7 @@ pub fn constants() -> JsResult<JsValue> {
         unit_scale_floor: drowse_core::reads::UNIT_SCALE_FLOOR,
         default_band_lo: drowse_core::reads::lens::DEFAULT_BAND_LO,
         default_band_hi: drowse_core::reads::lens::DEFAULT_BAND_HI,
+        activity_state_slot: drowse_core::replay::ACTIVITY_STATE_SLOT,
+        replay_max_head_dim: drowse_core::replay::MAX_HEAD_DIM,
     })
 }

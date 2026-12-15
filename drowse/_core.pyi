@@ -350,6 +350,20 @@ class Program:
         residual_probes: Mapping[str, Sequence[int]] | None = None,
         sparse_down: Mapping[int, Mapping[int, _Arr]] | None = None,
     ) -> MelatoninWire: ...
+    def to_activity_wire(
+        self,
+        layers: Sequence[Mapping[str, Any]],
+        row_count: int,
+        spans: Sequence[tuple[int, int, int]],
+        d_model: int,
+        site_layers: Sequence[tuple[int, bool, bool]],
+        *,
+        traces: Sequence[tuple[str, int, int]] = (),
+        population_row: int | None = None,
+        population_layers: Sequence[int] = (),
+        residual_probes: Mapping[str, Sequence[int]] | None = None,
+        sparse_down: Mapping[int, Mapping[int, _Arr]] | None = None,
+    ) -> ActivityWire: ...
 
 class MelatoninWire:
     @property
@@ -611,3 +625,61 @@ def capture_sha256(capture_render_sha256: str, model_fingerprint: str) -> str: .
 def baseline_prompts_sha256(
     prompts: Sequence[str | Sequence[Mapping[str, str]]],
 ) -> str: ...
+
+# ----------------------------------------------------------------- replay ---
+
+ACTIVITY_STATE_SLOT: str
+REPLAY_MAX_HEAD_DIM: int
+
+class HeadGramKernel:
+    @property
+    def source(self) -> str: ...
+    @property
+    def entry_point(self) -> str: ...
+    @property
+    def params(self) -> _F32: ...
+    @property
+    def uniforms(self) -> list[int]: ...
+    @property
+    def workgroups(self) -> tuple[int, int, int]: ...
+    @property
+    def state_len(self) -> int: ...
+
+class ActivityWire:
+    @property
+    def json(self) -> str: ...
+    @property
+    def buffers(self) -> list[_F32]: ...
+    @property
+    def state_slot(self) -> str: ...
+    @property
+    def state_len(self) -> int: ...
+    @property
+    def replay_actions(self) -> int: ...
+    @property
+    def num_actions(self) -> int: ...
+    @property
+    def control_actions(self) -> list[list[int]]: ...
+    @property
+    def state(self) -> list[tuple[str, int]]: ...
+    def reads(self) -> list[dict[str, Any]]: ...
+    def mask(self, frame: Sequence[bool] | None = None) -> list[bool]: ...
+    def decode(self, state: _Arr, top: int = 32) -> dict[str, Any]: ...
+
+def pack_head_gram(
+    n_heads: int,
+    head_dim: int,
+    d_model: int,
+    gamma: _Arr | None = None,
+    centred: bool = False,
+) -> HeadGramKernel: ...
+
+def build_activity_wire(
+    layers: Sequence[Mapping[str, Any]],
+    row_count: int,
+    spans: Sequence[tuple[int, int, int]],
+    *,
+    traces: Sequence[tuple[str, int, int]] = (),
+    population_row: int | None = None,
+    population_layers: Sequence[int] = (),
+) -> ActivityWire: ...

@@ -564,6 +564,22 @@ impl JsProgram {
         })
     }
 
+    /// Emit a combined melatonin hook-program wire v1 running unit-activity
+    /// replay reducers ahead of this steering program's writes.
+    #[wasm_bindgen(js_name = toActivityWire)]
+    pub fn to_activity_wire(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "ActivityPlan")] plan: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "MelatoninSites")] sites: JsValue,
+        #[wasm_bindgen(js_name = sparseDown, unchecked_optional_param_type = "SparseDown | null")]
+        sparse_down: Option<JsValue>,
+    ) -> JsResult<crate::replay::JsActivityWire> {
+        let plan = crate::replay::plan_of(&plan)?;
+        let sites = sites_of(&sites)?;
+        let down = down_of(sparse_down)?;
+        crate::replay::JsActivityWire::from_program(&self.inner, &plan, &sites, &down)
+    }
+
     /// Pack the `index`-th residual write at `layer` (default 0; it must be
     /// curved) for melatonin's WGSL kernel.
     #[wasm_bindgen(js_name = packCurved, unchecked_return_type = "CurvedKernel")]

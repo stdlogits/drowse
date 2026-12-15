@@ -70,7 +70,7 @@ pub struct PyMelatoninWire {
     inner: MelatoninWire,
 }
 
-fn read_out<'py>(py: Python<'py>, read: &WireRead) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn read_out<'py>(py: Python<'py>, read: &WireRead) -> PyResult<Bound<'py, PyDict>> {
     let out = PyDict::new(py);
     match read {
         WireRead::Unit {

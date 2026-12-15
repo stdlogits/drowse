@@ -641,6 +641,40 @@ impl PyProgram {
             packed.uniforms,
         ))
     }
+
+    /// Emit a combined melatonin hook-program wire v1 running unit-activity
+    /// replay reducers ahead of this steering program's writes.
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (layers, row_count, spans, d_model, site_layers, *, traces=Vec::new(), population_row=None, population_layers=Vec::new(), residual_probes=None, sparse_down=None))]
+    fn to_activity_wire(
+        &self,
+        py: Python<'_>,
+        layers: &Bound<'_, PyAny>,
+        row_count: u32,
+        spans: Vec<(u32, u32, i32)>,
+        d_model: u32,
+        site_layers: Vec<(u32, bool, bool)>,
+        traces: Vec<(String, u32, u32)>,
+        population_row: Option<u32>,
+        population_layers: Vec<u32>,
+        residual_probes: Option<BTreeMap<String, Vec<u32>>>,
+        sparse_down: Option<BTreeMap<u32, BTreeMap<u32, Bound<'_, PyAny>>>>,
+    ) -> PyResult<super::replay::PyActivityWire> {
+        super::replay::program_to_activity_wire(
+            py,
+            &self.inner,
+            layers,
+            row_count,
+            spans,
+            d_model,
+            site_layers,
+            traces,
+            population_row,
+            population_layers,
+            residual_probes,
+            sparse_down,
+        )
+    }
 }
 
 // -------------------------------------------------------------- functions ---

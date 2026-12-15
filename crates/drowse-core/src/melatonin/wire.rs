@@ -47,6 +47,8 @@ pub(crate) enum Positions {
 pub(crate) enum Workgroups {
     /// One workgroup per selected `(batch, position)` row.
     PerRow,
+    /// Explicit `[x, y, z]` workgroup dimensions.
+    Explicit { dims: [u32; 3] },
 }
 
 fn is_false(value: &bool) -> bool {

@@ -14,6 +14,7 @@ mod fit;
 mod melatonin;
 mod prompt;
 mod reads;
+mod replay;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -740,5 +741,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     melatonin::register(m)?;
     prompt::register(m)?;
     capture::register(m)?;
+    replay::register(m)?;
     Ok(())
 }

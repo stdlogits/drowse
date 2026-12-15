@@ -51,6 +51,7 @@ export interface Constants {
     MANIFOLD_ONTO_GAIN: number; CURVED_ORTHO_TOL: number; NORM_CAP: number;
     DEFAULT_NEAREST_TOP_N: number; NEUTRAL_LABEL: string; SCALE_FLOOR_SHARE: number;
     UNIT_SCALE_FLOOR: number; DEFAULT_BAND_LO: number; DEFAULT_BAND_HI: number;
+    ACTIVITY_STATE_SLOT: string; REPLAY_MAX_HEAD_DIM: number;
 }
 /** A per-layer map: a `Map` or an object keyed by layer. */
 export type LayerMap<T> = Map<number, T> | Record<number, T>;
@@ -91,6 +92,68 @@ export interface WireState { slot: string; len: number }
 export interface PreparedCaptureRow { inputIds: ArrayLike<number>; position: number }
 /** A prompt the node responses answer: a user turn's text, or a template context's turns. */
 export type ElicitationPrompt = string | Record<string, string>[];
+
+
+
+/** Options for `packHeadGram`. */
+export interface HeadGramOptions {
+    /** Post-attention sandwich norm gain `[dModel]`, or null without a sandwich norm. */
+    gamma?: ArrayLike<number> | null;
+    /** True on LayerNorm models (GPT-2, Pythia) to centre output columns over `dModel`. */
+    centred?: boolean;
+}
+/** One contiguous span mapping node rows `[firstRow, firstRow + rows)` to absolute forward
+ *  positions `[firstPosition, firstPosition + rows)`. Positions `< 1` are sink/unproduced. */
+export interface ActivitySpan { firstRow: number; rows: number; firstPosition: number }
+/** One requested per-token trace `(kind, layer, index)`. */
+export interface ActivityTrace { kind: "neuron" | "head"; layer: number; index: number }
+/** Per-layer scales, head write Grams and dimensions for unit-activity replay. */
+export interface ActivityLayer {
+    dFf: number;
+    nHeads: number;
+    headDim: number;
+    attnOutNormEps?: number | null;
+    neuronScalePlus: ArrayLike<number>;
+    neuronScaleMinus: ArrayLike<number>;
+    headScale: ArrayLike<number>;
+    headGrams: ArrayLike<number>;
+}
+/** Complete unit-activity replay plan. */
+export interface ActivityPlan {
+    layers: ActivityLayer[];
+    rowCount: number;
+    spans: ActivitySpan[];
+    traces?: ActivityTrace[];
+    populationRow?: number | null;
+    populationLayers?: number[] | null;
+}
+/** One decoded unit peak (native `ActivityPeak`, plus `rank = |peak|`). */
+export interface ActivityPeak {
+    unit: string;
+    kind: "neuron" | "head";
+    layer: number;
+    index: number;
+    peak: number;
+    raw_index: number;
+    rank: number;
+}
+/** One layer's decoded population at `populationRow`. */
+export interface ActivityPopulationLayer {
+    layer: number;
+    neurons: Float32Array;
+    heads: Float32Array;
+}
+/** Decoded population across requested layers. */
+export interface ActivityPopulation {
+    raw_index: number;
+    layers: ActivityPopulationLayer[];
+}
+/** Decoded output of `ActivityWire.decode(state, top)`. */
+export interface ActivityResult {
+    top: ActivityPeak[];
+    traces: Float32Array[];
+    population: ActivityPopulation | null;
+}
 
 
 
@@ -196,6 +259,36 @@ export interface ManifoldParts {
 }
 
 
+
+/**
+ * A compiled unit-activity replay wire (unsteered or composed with a steering
+ * `Program`) and its state-buffer decoder.
+ */
+export class ActivityWire {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Decode the read-back `"drowse.activity"` state buffer into ranked top
+     * units, traces and optional population.
+     */
+    decode(state: Float32Array | ArrayLike<number>, top?: number | null): ActivityResult;
+    /**
+     * Melatonin active mask (`1` active) for one replay forward; replay
+     * reducers and gate reads remain `1` unconditionally. Omit or pass `[]`
+     * when unsteered.
+     */
+    mask(frame?: Uint8Array | boolean[] | null): Uint8Array;
+    reads(): WireRead[];
+    readonly buffers: Float32Array[];
+    readonly controlActions: number[][];
+    readonly json: string;
+    readonly numActions: number;
+    readonly replayActions: number;
+    readonly stateLen: number;
+    readonly stateSlot: string;
+    readonly state: WireState[];
+}
 
 /**
  * Builds one `Program` from a resolved steering stack head, term by term.
@@ -329,6 +422,21 @@ export class GroupedReducedCovarianceAccumulator {
     [Symbol.dispose](): void;
     append(values: Float32Array | number[], start_row: number, rows: number): void;
     finalize(): Float64Array;
+}
+
+/**
+ * Packed head write Gram kernel ready for melatonin's standalone `runCustomWgsl`.
+ */
+export class HeadGramKernel {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    readonly entryPoint: string;
+    readonly params: Float32Array;
+    readonly source: string;
+    readonly stateLen: number;
+    readonly uniforms: Uint32Array;
+    readonly workgroups: Uint32Array;
 }
 
 /**
@@ -504,6 +612,11 @@ export class Program {
      */
     reads(): ReadOp[];
     /**
+     * Emit a combined melatonin hook-program wire v1 running unit-activity
+     * replay reducers ahead of this steering program's writes.
+     */
+    toActivityWire(plan: ActivityPlan, sites: MelatoninSites, sparseDown?: SparseDown | null): ActivityWire;
+    /**
      * The program as versioned, byte-stable JSON
      * (`constants().PROGRAM_JSON_VERSION`): the same text from every
      * binding on every platform.
@@ -646,6 +759,11 @@ export function affineManifoldPush(manifold: Manifold, position: Position): { ba
 export function baselinePromptsSha256(prompts: ElicitationPrompt[]): string;
 
 /**
+ * Build an unsteered unit-activity replay wire.
+ */
+export function buildActivityWire(plan: ActivityPlan): ActivityWire;
+
+/**
  * The built-in grammar called `name` (`gemma2`, `gemma3`, `qwen3`,
  * `qwen3_5`, `smollm2`), or `null`.
  */
@@ -744,6 +862,11 @@ export function lensSWeights(layers: ArrayLike<number>, nLayers: number, lo?: nu
  * The offline merge subset: `{namespace, name, variant, coeff}` per term.
  */
 export function mergeTerms(expression: string): MergeTerm[];
+
+/**
+ * Pack one layer's head write Gram kernel for melatonin's `runCustomWgsl`.
+ */
+export function packHeadGram(nHeads: number, headDim: number, dModel: number, options?: HeadGramOptions | null): HeadGramKernel;
 
 /**
  * Parse an expression into its steering IR.
@@ -883,10 +1006,12 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly __wbg_activitywire_free: (a: number, b: number) => void;
     readonly __wbg_composer_free: (a: number, b: number) => void;
     readonly __wbg_fitinputs_free: (a: number, b: number) => void;
     readonly __wbg_geometryprobe_free: (a: number, b: number) => void;
     readonly __wbg_groupedreducedcovarianceaccumulator_free: (a: number, b: number) => void;
+    readonly __wbg_headgramkernel_free: (a: number, b: number) => void;
     readonly __wbg_mahalanobiswhitener_free: (a: number, b: number) => void;
     readonly __wbg_manifold_free: (a: number, b: number) => void;
     readonly __wbg_melatoninwire_free: (a: number, b: number) => void;
@@ -895,8 +1020,20 @@ export interface InitOutput {
     readonly __wbg_whitener_free: (a: number, b: number) => void;
     readonly __wbg_whitenerfactors_free: (a: number, b: number) => void;
     readonly __wbg_whitenerfit_free: (a: number, b: number) => void;
+    readonly activitywire_buffers: (a: number) => any;
+    readonly activitywire_controlActions: (a: number) => [number, number, number];
+    readonly activitywire_decode: (a: number, b: any, c: number) => [number, number, number];
+    readonly activitywire_json: (a: number) => [number, number];
+    readonly activitywire_mask: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly activitywire_numActions: (a: number) => number;
+    readonly activitywire_reads: (a: number) => [number, number, number];
+    readonly activitywire_replayActions: (a: number) => number;
+    readonly activitywire_state: (a: number) => [number, number, number];
+    readonly activitywire_stateLen: (a: number) => number;
+    readonly activitywire_stateSlot: (a: number) => [number, number];
     readonly affineManifoldPush: (a: number, b: any) => [number, number, number];
     readonly baselinePromptsSha256: (a: any) => [number, number, number, number];
+    readonly buildActivityWire: (a: any) => [number, number, number];
     readonly builtinGrammar: (a: number, b: number) => [number, number, number];
     readonly builtinGrammarNames: () => [number, number, number];
     readonly canonicalConceptName: (a: number, b: number, c: number, d: number) => [number, number];
@@ -941,6 +1078,12 @@ export interface InitOutput {
     readonly groupRowMeans: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly groupedreducedcovarianceaccumulator_append: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly groupedreducedcovarianceaccumulator_finalize: (a: number) => [number, number, number, number];
+    readonly headgramkernel_entryPoint: (a: number) => [number, number];
+    readonly headgramkernel_params: (a: number) => any;
+    readonly headgramkernel_source: (a: number) => [number, number];
+    readonly headgramkernel_stateLen: (a: number) => number;
+    readonly headgramkernel_uniforms: (a: number) => any;
+    readonly headgramkernel_workgroups: (a: number) => any;
     readonly layerDepth: (a: number, b: number) => number;
     readonly lensKindWeights: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly lensSWeights: (a: any, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
@@ -975,6 +1118,7 @@ export interface InitOutput {
     readonly melatoninwire_reads: (a: number) => [number, number, number];
     readonly melatoninwire_state: (a: number) => [number, number, number];
     readonly mergeTerms: (a: number, b: number) => [number, number, number];
+    readonly packHeadGram: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly parseExpr: (a: number, b: number, c: number) => [number, number, number];
     readonly parseGateRef: (a: number, b: number) => [number, number, number];
     readonly parseLayerSelector: (a: number, b: number, c: number) => [number, number, number];
@@ -993,6 +1137,7 @@ export interface InitOutput {
     readonly program_packCurved: (a: number, b: number, c: number) => [number, number, number];
     readonly program_reads: (a: number) => [number, number, number];
     readonly program_stateLens: (a: number) => [number, number];
+    readonly program_toActivityWire: (a: number, b: any, c: any, d: number) => [number, number, number];
     readonly program_toJson: (a: number) => [number, number, number, number];
     readonly program_toMelatoninWire: (a: number, b: any, c: number) => [number, number, number];
     readonly raiseReads: (a: number, b: number, c: number, d: any) => [number, number, number];

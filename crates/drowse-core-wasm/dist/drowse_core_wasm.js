@@ -1,6 +1,150 @@
 /* @ts-self-types="./drowse_core_wasm.d.ts" */
 
 /**
+ * A compiled unit-activity replay wire (unsteered or composed with a steering
+ * `Program`) and its state-buffer decoder.
+ */
+export class ActivityWire {
+    static __wrap(ptr) {
+        const obj = Object.create(ActivityWire.prototype);
+        obj.__wbg_ptr = ptr;
+        ActivityWireFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        ActivityWireFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_activitywire_free(ptr, 0);
+    }
+    /**
+     * @returns {Float32Array[]}
+     */
+    get buffers() {
+        const ret = wasm.activitywire_buffers(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {number[][]}
+     */
+    get controlActions() {
+        const ret = wasm.activitywire_controlActions(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * Decode the read-back `"drowse.activity"` state buffer into ranked top
+     * units, traces and optional population.
+     * @param {Float32Array | ArrayLike<number>} state
+     * @param {number | null} [top]
+     * @returns {ActivityResult}
+     */
+    decode(state, top) {
+        const ret = wasm.activitywire_decode(this.__wbg_ptr, state, isLikeNone(top) ? Number.MAX_SAFE_INTEGER : (top) >>> 0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * @returns {string}
+     */
+    get json() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.activitywire_json(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Melatonin active mask (`1` active) for one replay forward; replay
+     * reducers and gate reads remain `1` unconditionally. Omit or pass `[]`
+     * when unsteered.
+     * @param {Uint8Array | boolean[] | null} [frame]
+     * @returns {Uint8Array}
+     */
+    mask(frame) {
+        var ptr0 = isLikeNone(frame) ? 0 : passArray8ToWasm0(frame, wasm.__wbindgen_malloc);
+        var len0 = WASM_VECTOR_LEN;
+        const ret = wasm.activitywire_mask(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v2;
+    }
+    /**
+     * @returns {number}
+     */
+    get numActions() {
+        const ret = wasm.activitywire_numActions(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {WireRead[]}
+     */
+    reads() {
+        const ret = wasm.activitywire_reads(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * @returns {number}
+     */
+    get replayActions() {
+        const ret = wasm.activitywire_replayActions(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {number}
+     */
+    get stateLen() {
+        const ret = wasm.activitywire_stateLen(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {string}
+     */
+    get stateSlot() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.activitywire_stateSlot(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * @returns {WireState[]}
+     */
+    get state() {
+        const ret = wasm.activitywire_state(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+}
+if (Symbol.dispose) ActivityWire.prototype[Symbol.dispose] = ActivityWire.prototype.free;
+
+/**
  * Builds one `Program` from a resolved steering stack head, term by term.
  */
 export class Composer {
@@ -436,6 +580,87 @@ export class GroupedReducedCovarianceAccumulator {
     }
 }
 if (Symbol.dispose) GroupedReducedCovarianceAccumulator.prototype[Symbol.dispose] = GroupedReducedCovarianceAccumulator.prototype.free;
+
+/**
+ * Packed head write Gram kernel ready for melatonin's standalone `runCustomWgsl`.
+ */
+export class HeadGramKernel {
+    static __wrap(ptr) {
+        const obj = Object.create(HeadGramKernel.prototype);
+        obj.__wbg_ptr = ptr;
+        HeadGramKernelFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        HeadGramKernelFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_headgramkernel_free(ptr, 0);
+    }
+    /**
+     * @returns {string}
+     */
+    get entryPoint() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.headgramkernel_entryPoint(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * @returns {Float32Array}
+     */
+    get params() {
+        const ret = wasm.headgramkernel_params(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {string}
+     */
+    get source() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.headgramkernel_source(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * @returns {number}
+     */
+    get stateLen() {
+        const ret = wasm.headgramkernel_stateLen(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {Uint32Array}
+     */
+    get uniforms() {
+        const ret = wasm.headgramkernel_uniforms(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {Uint32Array}
+     */
+    get workgroups() {
+        const ret = wasm.headgramkernel_workgroups(this.__wbg_ptr);
+        return ret;
+    }
+}
+if (Symbol.dispose) HeadGramKernel.prototype[Symbol.dispose] = HeadGramKernel.prototype.free;
 
 /**
  * A per-layer neutral whitener: the eigenbasis of the rows' covariance,
@@ -1022,6 +1247,21 @@ export class Program {
         return v1;
     }
     /**
+     * Emit a combined melatonin hook-program wire v1 running unit-activity
+     * replay reducers ahead of this steering program's writes.
+     * @param {ActivityPlan} plan
+     * @param {MelatoninSites} sites
+     * @param {SparseDown | null} [sparseDown]
+     * @returns {ActivityWire}
+     */
+    toActivityWire(plan, sites, sparseDown) {
+        const ret = wasm.program_toActivityWire(this.__wbg_ptr, plan, sites, isLikeNone(sparseDown) ? 0 : addToExternrefTable0(sparseDown));
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ActivityWire.__wrap(ret[0]);
+    }
+    /**
      * The program as versioned, byte-stable JSON
      * (`constants().PROGRAM_JSON_VERSION`): the same text from every
      * binding on every platform.
@@ -1470,6 +1710,19 @@ export function baselinePromptsSha256(prompts) {
 }
 
 /**
+ * Build an unsteered unit-activity replay wire.
+ * @param {ActivityPlan} plan
+ * @returns {ActivityWire}
+ */
+export function buildActivityWire(plan) {
+    const ret = wasm.buildActivityWire(plan);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return ActivityWire.__wrap(ret[0]);
+}
+
+/**
  * The built-in grammar called `name` (`gemma2`, `gemma3`, `qwen3`,
  * `qwen3_5`, `smollm2`), or `null`.
  * @param {string} name
@@ -1859,6 +2112,25 @@ export function mergeTerms(expression) {
         throw takeFromExternrefTable0(ret[1]);
     }
     return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * Pack one layer's head write Gram kernel for melatonin's `runCustomWgsl`.
+ * @param {number} nHeads
+ * @param {number} headDim
+ * @param {number} dModel
+ * @param {HeadGramOptions | null} [options]
+ * @returns {HeadGramKernel}
+ */
+export function packHeadGram(nHeads, headDim, dModel, options) {
+    const val1 = +nHeads;
+    const val2 = +headDim;
+    const val3 = +dModel;
+    const ret = wasm.packHeadGram(val1, val2, val3, isLikeNone(options) ? 0 : addToExternrefTable0(options));
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return HeadGramKernel.__wrap(ret[0]);
 }
 
 /**
@@ -2583,6 +2855,10 @@ function __wbg_get_imports() {
             const ret = new Error(getStringFromWasm0(arg0, arg1));
             return ret;
         },
+        __wbg_new_787c6ba65fdb1b00: function(arg0) {
+            const ret = new Float32Array(arg0);
+            return ret;
+        },
         __wbg_new_cd4348290afae586: function() {
             const ret = new Object();
             return ret;
@@ -2680,6 +2956,9 @@ function __wbg_get_imports() {
     };
 }
 
+const ActivityWireFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_activitywire_free(ptr, 1));
 const ComposerFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_composer_free(ptr, 1));
@@ -2692,6 +2971,9 @@ const GeometryProbeFinalization = (typeof FinalizationRegistry === 'undefined')
 const GroupedReducedCovarianceAccumulatorFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_groupedreducedcovarianceaccumulator_free(ptr, 1));
+const HeadGramKernelFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_headgramkernel_free(ptr, 1));
 const MahalanobisWhitenerFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_mahalanobiswhitener_free(ptr, 1));

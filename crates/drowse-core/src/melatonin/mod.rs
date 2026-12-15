@@ -38,7 +38,7 @@
 //! capture does (see DESIGN.md §2.5). A read is always active; a write is
 //! active when its control fires.
 
-mod wire;
+pub(crate) mod wire;
 
 use std::collections::BTreeMap;
 
@@ -229,6 +229,17 @@ impl Program {
     }
 }
 
+pub(crate) fn emit_program_into(
+    program: &Program,
+    sites: &MelatoninSites,
+    down: &SparseDownRows,
+    actions: &mut Vec<Action>,
+    buffers: &mut Vec<Vec<f32>>,
+    state: &mut Vec<WireState>,
+) -> Result<(Vec<ControlId>, usize, Vec<WireRead>)> {
+    Emitter::emit_into(program, sites, down, actions, buffers, state)
+}
+
 struct Emitter<'a> {
     program: &'a Program,
     sites: &'a MelatoninSites,
@@ -293,6 +304,44 @@ impl<'a> Emitter<'a> {
     fn push(&mut self, control: ControlId, action: Action) {
         self.actions.push(action);
         self.controls.push(control);
+    }
+
+    pub(crate) fn emit_into(
+        program: &Program,
+        sites: &MelatoninSites,
+        down: &SparseDownRows,
+        actions: &mut Vec<Action>,
+        buffers: &mut Vec<Vec<f32>>,
+        state: &mut Vec<WireState>,
+    ) -> Result<(Vec<ControlId>, usize, Vec<WireRead>)> {
+        let mut emitter = Emitter::new(program, sites, down)?;
+        let base_buf = buffers.len();
+        emitter.buffers = std::mem::take(buffers);
+        emitter.state = std::mem::take(state);
+        let base_actions = actions.len();
+        emitter.actions = std::mem::take(actions);
+        for (layer, ops) in &program.layers {
+            emitter.layer(*layer)?;
+            for write in &ops.units {
+                match write {
+                    UnitWrite::Dense(dense) => emitter.dense(*layer, dense),
+                    UnitWrite::Sparse(sparse) => emitter.sparse(*layer, sparse)?,
+                }
+            }
+            for write in &ops.residual {
+                match write {
+                    ResidualWrite::Curved(curved) => emitter.curved(*layer, curved)?,
+                    ResidualWrite::Affine(affine) => emitter.affine(*layer, affine)?,
+                }
+            }
+        }
+        let n_write_actions = emitter.actions.len() - base_actions;
+        let reads = emitter.reads()?;
+        debug_assert!(emitter.buffers.len() >= base_buf);
+        *actions = emitter.actions;
+        *buffers = emitter.buffers;
+        *state = emitter.state;
+        Ok((emitter.controls, n_write_actions, reads))
     }
 
     fn emit(mut self) -> Result<MelatoninWire> {
