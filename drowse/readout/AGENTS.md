@@ -63,8 +63,9 @@ forward) to the capture sink, gate callback and token tap, and reuse is the
 sink's row (geometry) or the family's step-keyed stash.
 
 The units family reads no residual capture: its bound run owns a tap
-(`units/capture.py::UnitTap`, forward hooks on the down and output projections,
-present only while a probe or gate reads them), so its plan declares no layers
+(`units/capture.py::UnitTap`, pre-hooks on the down and output projections that
+read before a unit ablation's write, present only while a probe or gate reads
+them), so its plan declares no layers
 and `plan_capture` never sees it; its finalize read takes the aggregate's
 forward index (`UnitsInstrument.score_aggregate`).
 

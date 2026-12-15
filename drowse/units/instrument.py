@@ -54,7 +54,7 @@ from drowse.readout.types import (
     scalar_gate_keys,
     validate_gate_channels,
 )
-from drowse.units.capture import TapUnit, UnitTap
+from drowse.units.capture import NeuronKeep, TapUnit, UnitTap
 from drowse.units.runtime import UnitsRuntime, unit_ref
 from drowse.units.stats import ScaleSource, UnitScales
 
@@ -215,9 +215,13 @@ class UnitsInstrument:
         has_direction: Callable[[str], bool],
         reader: "UnitReader | None" = None,
         on_change: Callable[[list[str]], None] | None = None,
+        neuron_keep: NeuronKeep | None = None,
     ) -> None:
         #: The model's units: discovery, validation, sites, write directions.
         self.runtime = runtime
+        #: The steering's active neuron keeps inside an expert, which an
+        #: expert's read sees (:class:`~drowse.units.capture.UnitTap`).
+        self._neuron_keep = neuron_keep
         #: Static reads, top, find and the catalog (``None``: not wired).
         self._reader = reader
         self._model_id = model_id
@@ -460,7 +464,7 @@ class UnitsInstrument:
         self._resnapshot_scales(scales)
         return UnitTap(
             entries, device=runtime.device, dtype=self._dtype, depth=depth,
-            scale_source=scales.source,
+            scale_source=scales.source, neuron_keep=self._neuron_keep,
         )
 
     def _resnapshot_scales(self, scales: UnitScales) -> None:

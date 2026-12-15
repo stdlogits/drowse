@@ -1,7 +1,6 @@
 """The unit tap: the probed units' activations at the last position, per forward.
 
-One forward hook per touched module, installed only while a probe or gate
-reads it:
+Hooks installed only while a probe or gate reads a touched module:
 
 - a dense neuron's down projection, a gated mixer's output projection for
   its attention neurons: one ``index_select`` of the units' coordinates at
@@ -16,11 +15,22 @@ reads it:
   small matrix-vector products into the ring.
 
 Device work only: no allocation in a dense hook, no host sync in any.
-Forward hooks run after every forward pre-hook, so a probe on a dense site
-reads the activation the model actually used, after any unit ablation (a
-sparse unit reads its routed activation, before an ablation's correction of
-the experts' output).  The ring is :data:`~drowse.readout.types.AGG_TAIL_DEPTH`
-forwards deep; the module that runs last in a forward advances the count.
+
+A unit reads its site before that forward's writes at the site
+(``crates/drowse-core/DESIGN.md`` §8, decision 12): a gate describes the
+model's state, not the echo of our own intervention.  The coordinate and
+head reads are forward pre-hooks registered ahead of every other pre-hook
+(``prepend``), so they copy the projection's input before a unit ablation
+(:class:`~drowse.steering.hooks.UnitHook`) rewrites it in place; a sparse
+unit is recomputed from the experts' input, before an ablation's correction
+of their output.  Writes at earlier sites still reach a read: an expert's
+output is computed from its neurons, so its read applies the keeps the
+steering's active neuron ablations give its neurons this forward
+(``neuron_keep``), as melatonin's ``mlp.expert_norm`` sees its ``mlp.act``
+writes; a head's sandwich-norm scale is the output row's norm, which the
+projection makes from the written input.  The ring is
+:data:`~drowse.readout.types.AGG_TAIL_DEPTH` forwards deep; the hook that
+runs last in a forward advances the count.
 
 Values are computed after the forward (:meth:`UnitTap.values_at`): a
 neuron's or an attention neuron's activation over its pole's scale, a
@@ -30,8 +40,8 @@ vector the caller moves to the host once.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 import torch
@@ -47,6 +57,12 @@ from drowse.units.stats import ScaleSource
 #: :class:`~drowse.units.stats.UnitScales`), for a layer whose units never
 #: fired; drowse-core's, which scores melatonin's unit readbacks with it.
 SCALE_FLOOR: float = _core.UNIT_SCALE_FLOOR
+
+#: ``(layer, expert) -> keep``: the per-neuron keep ``[expert_dim]`` (fp32,
+#: on the device) the steering's active ablations give an expert's routed
+#: neurons at the coming forward's last row, or ``None`` when none touches
+#: them (:meth:`~drowse.steering.hooks.SteeringManager.expert_neuron_keep`).
+NeuronKeep = Callable[[int, int], "torch.Tensor | None"]
 
 
 @dataclass(frozen=True, eq=False)
@@ -78,6 +94,22 @@ class _Module:
     rows: int
     norm_col: int | None
     sparse: "_Sparse | None" = None
+
+
+@dataclass(eq=False)
+class _Hooks:
+    """One touched module's tap hooks: a forward pre-hook reading its input
+    (``reads``: coordinate and head entries) ahead of every write, and a
+    forward hook for what comes after it (``norms``: a head entry's output
+    norm; ``sparse``: a sparse layer's recompute).  ``terminal``: this
+    module runs last in a forward, so its last hook advances the count."""
+
+    module: nn.Module
+    order: tuple[int, int]
+    reads: list[_Module] = field(default_factory=list)
+    norms: list[_Module] = field(default_factory=list)
+    sparse: _Module | None = None
+    terminal: bool = False
 
 
 @dataclass(frozen=True, eq=False)
@@ -117,7 +149,11 @@ def _signed(unit: TapUnit) -> bool:
 
 
 class UnitTap:
-    """Hooks + device ring for one bound run's units (see the module doc)."""
+    """Hooks + device ring for one bound run's units (see the module doc).
+
+    ``neuron_keep`` gives the keeps the steering's active neuron ablations
+    apply inside an expert this forward (an expert's read sees them); without
+    it an expert reads as if no neuron of its layer were ablated."""
 
     def __init__(
         self,
@@ -127,6 +163,7 @@ class UnitTap:
         dtype: torch.dtype,
         depth: int,
         scale_source: ScaleSource,
+        neuron_keep: NeuronKeep | None = None,
     ) -> None:
         if not units:
             raise ValueError("a unit tap needs at least one unit")
@@ -135,6 +172,7 @@ class UnitTap:
         #: Where the units' scales come from (a reading's ``meta.scale``).
         self.scale_source: ScaleSource = scale_source
         self._device = device
+        self._neuron_keep = neuron_keep
         self._handles: list[Any] = []
         self._fwd = 0
         # Group units by module and kind: one hook and one index tensor each.
@@ -175,10 +213,21 @@ class UnitTap:
                 sparse=sparse,
             ))
         self._modules = modules
-        # The hook that runs last in a forward advances the count: the
-        # latest module's, and of two hooks on it (a mixer's heads and its
-        # attention neurons) the later registered.
-        self._terminal = max(enumerate(modules), key=lambda pair: (pair[1].order, pair[0]))[1]
+        # One pre-hook and at most one forward hook per touched module (a
+        # mixer's heads and its attention neurons share its input), so the
+        # hook that runs last in a forward is well defined: the latest
+        # module's forward hook if it has one, else its pre-hook.
+        hooks: dict[int, _Hooks] = {}
+        for entry in modules:
+            group = hooks.setdefault(id(entry.module), _Hooks(entry.module, entry.order))
+            if entry.kind == "sparse":
+                group.sparse = entry
+                continue
+            group.reads.append(entry)
+            if entry.norm_col is not None:
+                group.norms.append(entry)
+        self._hooks = list(hooks.values())
+        max(self._hooks, key=lambda group: group.order).terminal = True
         self.acts = torch.zeros(self.depth, act_cols, dtype=dtype, device=device)
         self.norms = torch.zeros(
             self.depth, max(norm_cols, 1), dtype=torch.float32, device=device,
@@ -313,22 +362,26 @@ class UnitTap:
         return self._fwd
 
     def attach(self) -> None:
-        """Register one forward hook per touched module (idempotent)."""
+        """Register each touched module's hooks (idempotent): its read
+        pre-hook ahead of every other pre-hook, so it sees the input before
+        any write, and its forward hook."""
         if self._handles:
             return
         self._fwd = 0
         try:
-            for entry in self._modules:
-                if entry.kind == "sparse":
-                    self._handles.append(entry.module.register_forward_hook(
-                        self._sparse_hook(entry), with_kwargs=True,
+            for group in self._hooks:
+                if group.reads:
+                    self._handles.append(group.module.register_forward_pre_hook(
+                        self._read_hook(group), prepend=True,
                     ))
-                    continue
-                hook = (
-                    self._coordinate_hook(entry) if entry.kind == "coordinate"
-                    else self._head_hook(entry)
-                )
-                self._handles.append(entry.module.register_forward_hook(hook))
+                if group.sparse is not None:
+                    self._handles.append(group.module.register_forward_hook(
+                        self._sparse_hook(group), with_kwargs=True,
+                    ))
+                elif group.norms:
+                    self._handles.append(group.module.register_forward_hook(
+                        self._norm_hook(group),
+                    ))
         except BaseException:
             self.detach()
             raise
@@ -338,30 +391,62 @@ class UnitTap:
             handle.remove()
         self._handles = []
 
-    def _advance(self, entry: _Module) -> None:
-        if entry is self._terminal:
-            self._fwd += 1
-
-    def _coordinate_hook(self, entry: _Module) -> Any:
+    def _read_hook(self, group: _Hooks) -> Any:
+        """The module's input at the last position, before any write: each
+        coordinate entry's units, each head entry's ``head_dim`` slices."""
         acts = self.acts
-        index = entry.index
+        reads = [
+            (entry.index, entry.start, entry.stop, entry.rows,
+             None if entry.kind == "coordinate" else (entry.stop - entry.start) // entry.rows)
+            for entry in group.reads
+        ]
+        advance = group.terminal and group.sparse is None and not group.norms
 
-        def hook(module: nn.Module, args: tuple[Any, ...], _output: Any) -> None:
+        def hook(module: nn.Module, args: tuple[Any, ...]) -> None:
             x = args[0]
             last = x[0, -1] if x.dim() == 3 else x[-1]
             if last.dtype != acts.dtype:
                 last = last.to(acts.dtype)
             slot = self._fwd % self.depth
-            torch.index_select(last, 0, index, out=acts[slot, entry.start:entry.stop])
-            self._advance(entry)
+            for index, start, stop, rows, width in reads:
+                if width is None:
+                    torch.index_select(last, 0, index, out=acts[slot, start:stop])
+                else:
+                    torch.index_select(
+                        last.reshape(-1, width), 0, index,
+                        out=acts[slot, start:stop].view(rows, width),
+                    )
+            if advance:
+                self._fwd += 1
 
         return hook
 
-    def _sparse_hook(self, entry: _Module) -> Any:
+    def _norm_hook(self, group: _Hooks) -> Any:
+        """The output row's norm for a head entry behind a normed mixer."""
+        norms = self.norms
+        cols = [entry.norm_col for entry in group.norms]
+        advance = group.terminal
+
+        def hook(module: nn.Module, args: tuple[Any, ...], output: Any) -> None:
+            out = output if isinstance(output, torch.Tensor) else output[0]
+            row = out[0, -1] if out.dim() == 3 else out[-1]
+            slot = self._fwd % self.depth
+            for col in cols:
+                torch.linalg.vector_norm(row, dtype=torch.float32, out=norms[slot, col])
+            if advance:
+                self._fwd += 1
+
+        return hook
+
+    def _sparse_hook(self, group: _Hooks) -> Any:
         acts = self.acts
+        entry = group.sparse
+        assert entry is not None and entry.sparse is not None
         sparse = entry.sparse
-        assert sparse is not None
         mlp = sparse.mlp
+        layer = entry.order[0]
+        neuron_keep = self._neuron_keep
+        advance = group.terminal
 
         def hook(
             module: nn.Module, args: tuple[Any, ...], kwargs: dict[str, Any], _output: Any,
@@ -380,36 +465,15 @@ class UnitTap:
                 acts[slot].index_copy_(0, sparse.neuron_cols, (act * factor).to(acts.dtype))
             for e, col in zip(sparse.experts, sparse.expert_cols, strict=True):
                 gate, up = torch.mv(mlp.gate_up[e], x).float().chunk(2)
-                out = torch.mv(mlp.down[e], (mlp.act(gate) * up).to(x.dtype)).float()
+                h = mlp.act(gate) * up
+                keep = None if neuron_keep is None else neuron_keep(layer, e)
+                if keep is not None:
+                    h = h * keep
+                out = torch.mv(mlp.down[e], h.to(x.dtype)).float()
                 rho_e = (weight * (idx == e)).sum()
                 acts[slot, col] = (out.norm() * rho_e).to(acts.dtype)
-            self._advance(entry)
-
-        return hook
-
-    def _head_hook(self, entry: _Module) -> Any:
-        acts = self.acts
-        norms = self.norms
-        index = entry.index
-        width = (entry.stop - entry.start) // entry.rows
-
-        def hook(module: nn.Module, args: tuple[Any, ...], output: Any) -> None:
-            z = args[0]
-            last = z[0, -1] if z.dim() == 3 else z[-1]
-            if last.dtype != acts.dtype:
-                last = last.to(acts.dtype)
-            slot = self._fwd % self.depth
-            torch.index_select(
-                last.reshape(-1, width), 0, index,
-                out=acts[slot, entry.start:entry.stop].view(entry.rows, width),
-            )
-            if entry.norm_col is not None:
-                out = output if isinstance(output, torch.Tensor) else output[0]
-                row = out[0, -1] if out.dim() == 3 else out[-1]
-                torch.linalg.vector_norm(
-                    row, dtype=torch.float32, out=norms[slot, entry.norm_col],
-                )
-            self._advance(entry)
+            if advance:
+                self._fwd += 1
 
         return hook
 

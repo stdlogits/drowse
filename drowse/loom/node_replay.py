@@ -1148,13 +1148,17 @@ class NodeReplayer:
             if population is not None and key[1] in wanted and r0 <= population < r0 + rows:
                 pops[key] = values[population - r0]
 
+        # A unit reads its site before the forward's writes there, as the
+        # live tap does (``drowse.units.capture``): the activations come from
+        # pre-hooks registered ahead of the steering's unit ablations; a
+        # head's sandwich-norm scale comes from the projection's output.
         def neuron_hook(block: BlockSpec) -> Any:
             layer_scales = scales.layer(block.layer)
             plus = layer_scales.neuron[0].to(device)
             minus = layer_scales.neuron[1].to(device)
             last = block.layer == n - 1
 
-            def hook(_m: nn.Module, args: tuple[Any, ...], _output: Any) -> None:
+            def hook(_m: nn.Module, args: tuple[Any, ...]) -> None:
                 for r0, r1, col in rows_here():
                     act = args[0][0, col:col + r1 - r0].float()                  # [rows, d_ff]
                     scale = torch.where(act >= 0, plus, minus)
@@ -1163,30 +1167,41 @@ class NodeReplayer:
                     raise _ReplayStop()
             return hook
 
-        def head_hook(block: BlockSpec) -> Any:
+        def head_hooks(block: BlockSpec) -> tuple[Any, Any]:
             attn = block.attn
             scale = scales.layer(block.layer).head.to(device).clamp_min(SCALE_FLOOR)
             grams = _grams(block, device)
             out_norm = block.attn_out_norm
+            pending: list[tuple[int, int, int, torch.Tensor]] = []
 
-            def hook(_m: nn.Module, args: tuple[Any, ...], output: Any) -> None:
+            def read(_m: nn.Module, args: tuple[Any, ...]) -> None:
                 for r0, r1, col in rows_here():
                     z = args[0][0, col:col + r1 - r0].float()
                     zh = z.reshape(-1, attn.n_heads, attn.head_dim)
                     norm = torch.einsum("nhi,hij,nhj->nh", zh, grams, zh).clamp_min(0.0).sqrt()
-                    if out_norm is not None:
-                        o = _first(output)[0, col:col + r1 - r0].float()
-                        norm = norm * torch.rsqrt(
-                            o.pow(2).mean(-1, keepdim=True) + float(out_norm.eps),
-                        )
+                    if out_norm is None:
+                        reduce(("head", block.layer), norm / scale, r0)
+                    else:
+                        pending.append((r0, r1, col, norm))
+
+            def rescale(_m: nn.Module, _args: tuple[Any, ...], output: Any) -> None:
+                assert out_norm is not None
+                for r0, r1, col, norm in pending:
+                    o = _first(output)[0, col:col + r1 - r0].float()
+                    norm = norm * torch.rsqrt(o.pow(2).mean(-1, keepdim=True) + float(out_norm.eps))
                     reduce(("head", block.layer), norm / scale, r0)
-            return hook
+                pending.clear()
+
+            return read, (None if out_norm is None else rescale)
 
         handles: list[Any] = []
         with _registered(handles), torch.inference_mode():
             for block in blocks:
-                handles.append(block.mlp.down.register_forward_hook(neuron_hook(block)))
-                handles.append(block.attn.o.register_forward_hook(head_hook(block)))
+                handles.append(block.mlp.down.register_forward_pre_hook(neuron_hook(block), prepend=True))
+                read, rescale = head_hooks(block)
+                handles.append(block.attn.o.register_forward_pre_hook(read, prepend=True))
+                if rescale is not None:
+                    handles.append(block.attn.o.register_forward_hook(rescale))
             drive_segments(self._model, ids, segments, self._steering, window)
             for key in list(peaks):
                 width = int(peaks[key][0].numel())

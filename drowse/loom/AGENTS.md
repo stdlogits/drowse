@@ -241,7 +241,9 @@ included via `plan_reads`.
   the attention rows of the top `patterns` heads (eager attention only then).
 - **`unit_activity(node_id, top=32, units=(), raw_index=None, layers=None)`**:
   anchored at the last token so one forward covers every producing position;
-  reduces on device (`drowse/units/AGENTS.md`). A raw first turn's row 0 has no
+  reduces on device (`drowse/units/AGENTS.md`). A unit reads before a unit
+  ablation's pre-hook, as the live tap does (a gate's and a trace's reading
+  agree); the anatomy hooks still see what each module used. A raw first turn's row 0 has no
   producing position: it reads 0 like the sink.
 
 ## Diff, filter, transcripts, joint logprobs

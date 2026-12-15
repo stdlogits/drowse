@@ -240,7 +240,9 @@ span is orthogonalized against them. The one term that is not a residual
 injection is unit ablation: a `UnitOp` pre-hook blends a unit's activation
 toward its neutral mean (a sparse layer's neurons and experts: a
 `SparseUnitOp` forward hook adds the change times the unit's write to its
-experts' output, an expert's keep scaling its own neurons' edits). Composition ends in one backend-neutral `Program`
+experts' output, an expert's keep scaling its own neurons' edits). Unit taps
+read before these writes and the residual capture after the layer's
+(`crates/drowse-core/DESIGN.md` §2.4). Composition ends in one backend-neutral `Program`
 (drowse-core's `program`): the controls, per-layer residual writes (curved,
 then affine) and unit writes, and one foot slot per curved write; the torch
 hooks in `steering/hooks.py` run it, and the core's f64 `reference` runs it

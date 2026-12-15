@@ -197,6 +197,125 @@ def test_a_sparse_ablation_is_the_activation_replaced(family: str, expert_coeff:
     torch.testing.assert_close(caps["out"][0], mlp.experts(x[:1], idx[:1], w[:1])[0], rtol=1e-4, atol=1e-5)
 
 
+def _tap_raw(model: Any, units: list[TapUnit], manager: SteeringManager | None = None) -> dict[str, float]:
+    """One forward's raw readings of ``units``, the tap fed ``manager``'s
+    neuron keeps."""
+    tap = UnitTap(
+        units, device=torch.device("cpu"), dtype=torch.float32, depth=2, scale_source="neutral",
+        neuron_keep=None if manager is None else manager.expert_neuron_keep,
+    )
+    tap.attach()
+    try:
+        with torch.no_grad():
+            model(_ids())
+    finally:
+        tap.detach()
+    got = tap.values_at(0)
+    assert got is not None
+    return dict(zip(tap.names, got[1].tolist(), strict=True))
+
+
+def _unit(lay: Any, ref: Any) -> TapUnit:
+    scale = torch.ones(2) if isinstance(ref, (NeuronRef, AttnNeuronRef)) else torch.ones(())
+    return TapUnit(ref.qualified, _site(lay, ref), scale)
+
+
+@pytest.mark.parametrize("family", UNIT_FAMILIES)
+def test_the_tap_reads_a_unit_before_its_own_ablation(family: str) -> None:
+    """A gate describes the model's state, not our intervention's echo
+    (DESIGN.md §8, decision 12): each unit, ablated whole to a zero mean,
+    reads what it reads unsteered.  A head behind a normed mixer keeps the
+    output row's scale, which the projection makes from the ablated input."""
+    model = tiny_model(family)
+    an = model_anatomy(model)
+    lay = an.layers[1]
+    read = 0
+    for ref in _refs(an):
+        if ref.layer != 1:
+            continue
+        unit = _unit(lay, ref)
+        clean = _tap_raw(model, [unit])[ref.qualified]
+        if clean == pytest.approx(0.0, abs=1e-6):
+            continue  # a routed unit its expert's router passed over: nothing to ablate
+        read += 1
+        builder = PlanBuilder(n_layers=len(an.layers))
+        builder.add_unit_ablation(ref.qualified, _site(lay, ref), 1.0)
+        manager = SteeringManager()
+        manager.install(builder.build(), torch.nn.ModuleList(), torch.device("cpu"), torch.float32)
+        outs: list[torch.Tensor] = []
+        handle = lay.mixer.out.register_forward_hook(lambda _m, _a, out: outs.append(out[0, -1].clone()))
+        try:
+            got = _tap_raw(model, [unit], manager)[ref.qualified]
+        finally:
+            handle.remove()
+            manager.clear_all()
+        if isinstance(ref, HeadRef) and lay.mixer_out_norm is not None:
+            # The z part is the clean one; the scale is the ablated output's.
+            clean_outs: list[torch.Tensor] = []
+            handle = lay.mixer.out.register_forward_hook(
+                lambda _m, _a, out: clean_outs.append(out[0, -1].clone()),
+            )
+            with torch.no_grad():
+                model(_ids())
+            handle.remove()
+            norm = lay.mixer_out_norm
+            clean = clean / float(norm.rscale(clean_outs[0][None])[0]) * float(norm.rscale(outs[0][None])[0])
+        assert got == pytest.approx(clean, rel=1e-4, abs=1e-6), ref.qualified
+    assert read >= 3
+
+
+@pytest.mark.parametrize("family", SPARSE)
+def test_an_experts_read_sees_its_own_neurons_ablation(family: str) -> None:
+    """A neuron's ablation is at an earlier site than its expert's output
+    (melatonin's ``mlp.act`` before ``mlp.expert_norm``): the expert reads
+    as computed without the neuron, and an expert of another layer, or an
+    ablation of a gate that is shut, leaves it alone."""
+    model = tiny_model(family)
+    an = model_anatomy(model)
+    lay = an.layers[1]
+    mlp = lay.mlp
+    assert isinstance(mlp, SparseMLP)
+    caps: dict[str, Any] = {}
+
+    def keep(_m: Any, args: Any, kwargs: Any, _out: Any) -> None:
+        caps["call"] = experts_call(args, kwargs)
+
+    handle = mlp.experts.register_forward_hook(keep, with_kwargs=True)
+    with torch.no_grad():
+        model(_ids())
+    handle.remove()
+    x, idx, w = caps["call"]
+    e = int(idx[-1, 0])
+    # The expert's neuron writing the most at the last row.
+    g, u = torch.nn.functional.linear(x[-1], mlp.gate_up[e]).chunk(2)
+    i = int(((mlp.act(g) * u).abs() * mlp.down[e].norm(dim=0)).argmax())
+    n = e * mlp.expert_dim + i
+    unit = _unit(lay, ExpertRef(1, e))
+    clean = _tap_raw(model, [unit])[unit.name]
+
+    def read_under(trigger: Trigger, *, response: bool) -> float:
+        builder = PlanBuilder(n_layers=len(an.layers))
+        builder.add_unit_ablation(NeuronRef(1, n).qualified, _site(lay, NeuronRef(1, n)), 1.0, trigger=trigger)
+        manager = SteeringManager()
+        manager.install(builder.build(), torch.nn.ModuleList(), torch.device("cpu"), torch.float32)
+        try:
+            manager.begin_forward(prefill=not response, gen_step=0)
+            return _tap_raw(model, [unit], manager)[unit.name]
+        finally:
+            manager.clear_all()
+
+    saved = mlp.down.data[e, :, i].clone()
+    mlp.down.data[e, :, i] = 0
+    with torch.no_grad():
+        full = mlp.experts(x[-1:], idx[-1:], w[-1:])
+        without = mlp.experts(x[-1:], idx[-1:], torch.where(idx[-1:] == e, torch.zeros_like(w[-1:]), w[-1:]))
+    mlp.down.data[e, :, i] = saved
+    want = float((full - without).norm())
+    assert want != pytest.approx(clean, rel=1e-2)
+    assert read_under(Trigger.BOTH, response=True) == pytest.approx(want, rel=1e-4, abs=1e-6)
+    assert read_under(Trigger.GENERATED_ONLY, response=False) == pytest.approx(clean, rel=1e-4, abs=1e-6)
+
+
 @pytest.mark.parametrize("family", SPARSE)
 def test_groups_under_two_controls_compose_as_one(family: str) -> None:
     """An expert ablated under one control and its own neuron under another

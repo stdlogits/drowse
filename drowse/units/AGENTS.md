@@ -160,16 +160,22 @@ attached probes when a per-token consumer (`ReadRequest.live`) or the final
 aggregate reads them, plus every unit a gate names. A gate needs no attached
 probe: `@when:neuron/L8n344 > 2` reads the unit for the gate alone, and an
 unknown unit there is a 400 at generation preflight (`ReadPlane.resolve_gates`).
-The tap installs one forward hook per touched module and kind (after every
-pre-hook, so a probe reads what the model used, ablations included), each an
+A gate reads the model's state, not our intervention's echo, so the tap
+reads each unit before the forward's writes at its site (`drowse-core/DESIGN.md`
+§8, decision 12; melatonin's `before_writes`). It installs one forward
+pre-hook per touched module, registered with `prepend=True` so it runs ahead
+of a `UnitHook` that rewrites the projection's input in place: an
 `index_select` of its units' coordinates at the last position into a
-preallocated ring row (`out=`), plus `vector_norm(..., out=)` of the output row
-for a head under a mixer output norm. A sparse layer's experts take one hook
-that recomputes its tapped neurons and experts at the last row from the
-experts' input and routing (a few matrix-vector products; it reads the routed
-activation before an ablation's correction, which is added to the experts'
-output). No host sync; the hook that runs last in a forward (the latest
-module's, the later registered of two on one mixer) advances the count. The ring is `AGG_TAIL_DEPTH` forwards deep, and the hooks come off with
+preallocated ring row (`out=`). A head under a mixer output norm also takes a
+forward hook writing `vector_norm(..., out=)` of the output row, made from the
+written input (an earlier site's write, as melatonin's `attn.proj` read is).
+A sparse layer's experts take one forward hook that recomputes its tapped
+neurons and experts at the last row from the experts' input and routing (a
+few matrix-vector products), before an ablation's correction; an expert's
+output is recomputed with the keeps its own neurons' active ablations give
+them (`neuron_keep`, from `SteeringManager.expert_neuron_keep`), since the
+neurons come first. No host sync; the hook that runs last in a forward (the
+latest module's, the norm or sparse hook of its module) advances the count. The ring is `AGG_TAIL_DEPTH` forwards deep, and the hooks come off with
 the residual capture when decode ends (`ReadPlane.end`). `values_at(fwd)`
 computes one fp32 vector after the forward (heads in one batched `z^T G z` per
 `head_dim`, since a model may mix sizes: Gemma 4's sliding and global layers);
