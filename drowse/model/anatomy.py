@@ -263,6 +263,16 @@ class LayerAnatomy:
         return isinstance(self.mlp, SparseMLP)
 
     @property
+    def centred(self) -> bool:
+        """Whether the residual's norms here are LayerNorms (GPT-2, GPT-NeoX):
+        each subtracts its input's mean, so the mean of a write reaches no
+        reader, and writes and cotangents are read centred over ``d``."""
+        return any(
+            norm is not None and norm.centred
+            for norm in (self.mixer_in_norm, self.mixer_out_norm, self.mlp_in_norm, self.mlp_out_norm)
+        )
+
+    @property
     def d_ff(self) -> int:
         return self.mlp.d_ff
 

@@ -32,6 +32,7 @@ from tokenizers import Tokenizer, decoders, models, pre_tokenizers
 from transformers import PreTrainedTokenizerFast
 
 __all__ = [
+    "BASE_FAMILIES",
     "FAMILIES",
     "ChatFamily",
     "ScriptedReplies",
@@ -137,7 +138,36 @@ FAMILIES: dict[str, ChatFamily] = {
         header_close="\n",
         config_overrides={"query_pre_attn_scalar": 8, "sliding_window": 4096},
     ),
+    # Two base-model architectures (BASE_FAMILIES) in qwen3's ChatML: GPT-2's
+    # Conv1D projections, fused c_attn, learned positions and LayerNorms;
+    # GPT-NeoX's (Pythia's) parallel blocks, fused per-head qkv, partial
+    # rotary and LayerNorms.
+    "gpt2": ChatFamily(
+        name="gpt2",
+        model_type="gpt2",
+        chat_template=_CHATML_TEMPLATE,
+        pad="<|endoftext|>",
+        eos="<|im_end|>",
+        header_open="<|im_start|>",
+        header_close="\n",
+    ),
+    "gpt_neox": ChatFamily(
+        name="gpt_neox",
+        model_type="gpt_neox",
+        chat_template=_CHATML_TEMPLATE,
+        pad="<|endoftext|>",
+        eos="<|im_end|>",
+        header_open="<|im_start|>",
+        header_close="\n",
+        config_overrides={"rotary_pct": 0.25, "use_parallel_residual": True},
+    ),
 }
+
+
+#: Families on base-model architectures.  drowse knows a chat family's turns by
+#: its ``model_type``, so these render through their template alone (no scene
+#: grammar), as a base checkpoint given a template would.
+BASE_FAMILIES: frozenset[str] = frozenset({"gpt2", "gpt_neox"})
 
 
 def _family(family: str | ChatFamily) -> ChatFamily:

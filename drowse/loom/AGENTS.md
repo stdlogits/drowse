@@ -230,14 +230,26 @@ after the last block; hooks see what each module used (after a unit
 ablation's pre-hook). Everything leaves in one packed fp32 transfer, lens reads
 included via `plan_reads`.
 
+The hooks hang off `model/anatomy.py` (`replay_anatomy`), so the replay reads
+every layer whose mixer is softmax attention and whose MLP is dense: pre-norm
+and sandwich blocks, GPT-2 (`Conv1D` projections, read through `proj_weight`)
+and GPT-NeoX's parallel blocks, whose `mid` (the block input plus the
+attention write, what the attention adds before the MLP's write joins it) is
+computed rather than tapped. A Gated DeltaNet mixer or a mixture-of-experts
+MLP raises `UnsupportedBlockError` (422) naming the layer. Under LayerNorms
+(GPT-2, GPT-NeoX) a write's mean reaches no reader, so writes, cotangents and
+the head write norms are read centred over `d`, as the unit directions are.
+
 - **`token_anatomy(node_id, raw_index, k=8, units=8, patterns=4)`**: per layer
   the residual at `out` read as a residual, and as directions the attention
   write `mid − input` (at `mid`), the MLP write `out_pre − mid` and the steering
   injection `out − out_pre` (`input + attention + mlp + steering == out`,
   pinned); the top neurons and heads by direct contribution to the token's
-  logit through the R lens (`u = r·γ ⊙ W_U[v]`, the final norm's scale held and
-  the softcap's slope folded in, `g_L = J_Lᵀ u` at `out` for neurons and `mid`
-  for heads; pinned against autograd), each with `activation_over_scale`; and
+  logit through the R lens (`u = r·γ ⊙ W_U[v]`, the final norm's scale held,
+  centred under a LayerNorm, and the softcap's slope folded in, `g_L = J_Lᵀ u`
+  at `out` for neurons and `mid` for heads; pinned against autograd on
+  pre-norm, sandwich, GPT-2 and GPT-NeoX blocks), each with
+  `activation_over_scale`; and
   the attention rows of the top `patterns` heads (eager attention only then).
 - **`unit_activity(node_id, top=32, units=(), raw_index=None, layers=None)`**:
   anchored at the last token so one forward covers every producing position;

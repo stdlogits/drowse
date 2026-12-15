@@ -206,7 +206,8 @@ their aggregates.
 ## Over a whole node (`loom/node_replay.py`)
 
 `session.unit_activity(node_id, ...)` replays a loom node once and reads every
-neuron and head (of a model whose blocks are dense) at every token in `activation_over_scale`, reduced on device: the
+neuron and head (of a model whose layers are softmax attention and a dense MLP,
+GPT-2 and GPT-NeoX included) at every token in `activation_over_scale`, reduced on device: the
 top neurons and top heads by peak `|value|` (ranked separately, since their values
 are different quantities), peak tokens, per-token traces of named units, and one
 token's whole population as float16 base64. It uses the reading scales directly
