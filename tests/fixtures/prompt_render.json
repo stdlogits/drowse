@@ -5184,7 +5184,27 @@
      false
     ],
     [
-     "first-mate\nAye.",
+     "first-mate\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\nAye.",
      false,
      false
     ],
@@ -5261,7 +5281,27 @@
      false
     ],
     [
-     "first-mate\nAye.",
+     "first-mate\n",
+     false,
+     false
+    ],
+    [
+     "<think>",
+     true,
+     true
+    ],
+    [
+     "\n\n",
+     false,
+     true
+    ],
+    [
+     "</think>",
+     true,
+     false
+    ],
+    [
+     "\n\nAye.",
      false,
      false
     ],
@@ -5522,79 +5562,8 @@
   {
    "grammar": "unrecovered",
    "scene": "labels",
-   "segments": [
-    [
-     "<|im_start|>",
-     true,
-     false
-    ],
-    [
-     "captain\nAhoy.",
-     false,
-     false
-    ],
-    [
-     "<|im_end|>",
-     true,
-     false
-    ],
-    [
-     "\n",
-     false,
-     false
-    ],
-    [
-     "<|im_start|>",
-     true,
-     false
-    ],
-    [
-     "first-mate\nAye.",
-     false,
-     false
-    ],
-    [
-     "<|im_end|>",
-     true,
-     false
-    ],
-    [
-     "\n",
-     false,
-     false
-    ],
-    [
-     "<|im_start|>",
-     true,
-     false
-    ],
-    [
-     "someone happy\n",
-     false,
-     false
-    ],
-    [
-     "<think>",
-     true,
-     true
-    ],
-    [
-     "\n\n",
-     false,
-     true
-    ],
-    [
-     "</think>",
-     true,
-     false
-    ],
-    [
-     "\n\n",
-     false,
-     false
-    ]
-   ],
-   "add_special_tokens": false
+   "error": "SceneRenderError",
+   "message": "model_type 'unrecovered' rewrites an assistant turn that ends the scene in a way the template autopsy could not recover; this shape must render through the chat template"
   },
   {
    "grammar": null,
@@ -8566,7 +8535,7 @@
    "grammar": "unrecovered",
    "scene": "closed_assistant",
    "error": "SceneRenderError",
-   "message": "model_type 'unrecovered' rewrites the final assistant turn of a closed render in a way the template autopsy could not recover; this shape must render through the chat template"
+   "message": "model_type 'unrecovered' rewrites an assistant turn that ends the scene in a way the template autopsy could not recover; this shape must render through the chat template"
   },
   {
    "grammar": null,
@@ -8900,7 +8869,7 @@
    "grammar": "unrecovered",
    "scene": "closed_assistant_thinking",
    "error": "SceneRenderError",
-   "message": "model_type 'unrecovered' rewrites the final assistant turn of a closed render in a way the template autopsy could not recover; this shape must render through the chat template"
+   "message": "model_type 'unrecovered' rewrites an assistant turn that ends the scene in a way the template autopsy could not recover; this shape must render through the chat template"
   },
   {
    "grammar": null,
@@ -9787,7 +9756,7 @@
    "grammar": "unrecovered",
    "scene": "closed_after_history",
    "error": "SceneRenderError",
-   "message": "model_type 'unrecovered' rewrites the final assistant turn of a closed render in a way the template autopsy could not recover; this shape must render through the chat template"
+   "message": "model_type 'unrecovered' rewrites an assistant turn that ends the scene in a way the template autopsy could not recover; this shape must render through the chat template"
   },
   {
    "grammar": null,
@@ -9976,7 +9945,7 @@
    "grammar": "unrecovered",
    "scene": "closed_no_user",
    "error": "SceneRenderError",
-   "message": "model_type 'unrecovered' rewrites the final assistant turn of a closed render in a way the template autopsy could not recover; this shape must render through the chat template"
+   "message": "model_type 'unrecovered' rewrites an assistant turn that ends the scene in a way the template autopsy could not recover; this shape must render through the chat template"
   },
   {
    "grammar": null,
@@ -12388,7 +12357,7 @@
    "grammar": "unrecovered",
    "scene": "mid_system_closed",
    "error": "SceneRenderError",
-   "message": "model_type 'unrecovered' rewrites the final assistant turn of a closed render in a way the template autopsy could not recover; this shape must render through the chat template"
+   "message": "model_type 'unrecovered' rewrites an assistant turn that ends the scene in a way the template autopsy could not recover; this shape must render through the chat template"
   },
   {
    "grammar": null,

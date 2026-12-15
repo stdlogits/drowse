@@ -1851,7 +1851,7 @@
       ],
       "input": null
      },
-     "text": "<|im_start|>user\nHi.<|im_end|>\n<|im_start|>assistant\nHello!<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+     "text": "<|im_start|>user\nHi.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\nHello!<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
      "add_special_tokens": false,
      "ids": [
       151644,
@@ -1864,6 +1864,10 @@
       151644,
       77091,
       198,
+      151667,
+      271,
+      151668,
+      271,
       9707,
       0,
       151645,
@@ -2409,7 +2413,7 @@
       ],
       "input": null
      },
-     "text": "<|im_start|>user\nHi.<|im_end|>\n<|im_start|>system\nNow be rude.<|im_end|>\n<|im_start|>assistant\nGo away.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+     "text": "<|im_start|>user\nHi.<|im_end|>\n<|im_start|>system\nNow be rude.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\nGo away.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
      "add_special_tokens": false,
      "ids": [
       151644,
@@ -2431,6 +2435,10 @@
       151644,
       77091,
       198,
+      151667,
+      271,
+      151668,
+      271,
       10850,
       3123,
       13,
@@ -5337,7 +5345,7 @@
       ],
       "input": null
      },
-     "text": "<|im_start|>user\nHi.<|im_end|>\n<|im_start|>assistant\nHello!<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+     "text": "<|im_start|>user\nHi.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\nHello!<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
      "add_special_tokens": false,
      "ids": [
       248045,
@@ -5350,6 +5358,10 @@
       248045,
       74455,
       198,
+      248068,
+      271,
+      248069,
+      271,
       9419,
       0,
       248046,

@@ -452,17 +452,28 @@ def test_autopsy_recovers_the_closed_render_rewrite(
         messages, add_generation_prompt=False, tokenize=False,
     )
     assert grammar.render(turns[1:], system="be terse").text == expected
+    # A generation prompt after the assistant turns: the template rewrites
+    # from the messages alone, so the open render is the closed one plus the
+    # header (a loom continuation after an assistant turn).
+    expected = tok.apply_chat_template(
+        messages, add_generation_prompt=True, tokenize=False, enable_thinking=False,
+    )
+    assert grammar.render(
+        turns[1:], system="be terse", gen_seat="assistant",
+    ).text == expected
 
 
 def test_a_rewrite_the_core_cannot_model_stays_the_templates():
     """A final turn the template closes differently: no rewrite data, so a
-    closed render on the assistant seat goes back to the template, and one on
-    the user seat (or with a generation prompt) stays the stitcher's."""
+    render ending on it, closed or generating the assistant seat, goes back
+    to the template, and a user-seat generation after it, which no template
+    renders, refuses; one ending on the user seat stays the stitcher's."""
     tok, grammar = _grammar(FINAL_CLOSE_TEMPLATE, "qwen3")
     assert grammar.last_assistant_special
     assert grammar.closed_assistant_extra is None
     chat = [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"}]
     assert render_scene(grammar, chat, add_generation_prompt=False) is None
+    assert render_scene(grammar, chat) is None
     with pytest.raises(SceneRenderError):
         render_scene(grammar, chat, add_generation_prompt=False, gen_seat="user")
     closed_on_user = [*chat, {"role": "user", "content": "c"}]

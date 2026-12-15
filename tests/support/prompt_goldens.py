@@ -25,6 +25,11 @@ drowse-core's (the template autopsy plus Python stitching); the renderer moved
 into drowse-core with every case unchanged. The closed-render, mid-system,
 capture and scoring goldens were added from the code in which those shapes
 still rendered through ``apply_chat_template``, before they moved too.
+Since then one change was deliberate (2026-12-15): a continuation after an
+assistant turn on Qwen 3 and 3.5 (``continue_after_assistant``, and Qwen 3's
+``mid_system_continue``) gives that turn the template's empty think block, as
+``apply_chat_template`` with a generation prompt does; the Python renderer
+before drowse-core's, and the core until then, left it out.
 ``tests/generation/test_prompt_goldens.py`` checks the current path against
 them on whichever tokenizers this machine has cached, and checks
 drowse-core's built-in grammars against the text without any tokenizer.

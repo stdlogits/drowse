@@ -6,8 +6,8 @@
 //! (a real turn, or Gemma's fold into the first turn) and the shape of a
 //! system turn mid-conversation, what the generation prompt adds after the
 //! assistant header (`gen_extra`, and its thinking-mode variant), what a
-//! closed render adds to the assistant turns after its last user turn (Qwen's
-//! think block), the trims, the think pair and its history policy. Python derives
+//! render whose turns end on an assistant turn adds to the assistant turns
+//! after its last user turn (Qwen's empty think block), the trims, the think pair and its history policy. Python derives
 //! one from a live Hugging Face chat template by template autopsy
 //! (`drowse/model/scene.py`) and checks it round-trips the template;
 //! [`builtin`] holds the grammars of the families drowse.ai runs, which have
@@ -100,15 +100,17 @@ pub struct TurnGrammar {
     /// as given.
     pub content_trim: bool,
     pub system_trim: bool,
-    /// Whether the template rewrites a closed render's final assistant turn
-    /// (Qwen's empty think block).
+    /// Whether the template rewrites an assistant turn that ends the
+    /// conversation (Qwen's empty think block), whether or not a generation
+    /// prompt follows it.
     pub last_assistant_special: bool,
-    /// The rewrite, when the autopsy recovered it: what a closed render ending
-    /// on an assistant turn puts after the assistant open of a turn that
-    /// follows the scene's last user turn (Qwen's `<think>\n\n</think>\n\n`),
-    /// the turn's text then losing its leading newlines. `None` while
-    /// `last_assistant_special` holds means the rewrite was not recovered,
-    /// and that shape refuses.
+    /// The rewrite, when the autopsy recovered it: what a render whose turns
+    /// end on an assistant turn (closed, or generating the assistant seat)
+    /// puts after the assistant open of a turn that follows the scene's last
+    /// user turn (Qwen's `<think>\n\n</think>\n\n`), the turn's text then
+    /// losing its leading newlines. `None` while `last_assistant_special`
+    /// holds means the rewrite was not recovered, and those shapes refuse.
+    /// (The name predates the open renders taking it too.)
     #[serde(default)]
     pub closed_assistant_extra: Option<String>,
     /// Whether every assistant turn after the last user turn takes the
@@ -479,17 +481,20 @@ impl<'g> Segments<'g> {
 /// Stitch `scene` through `grammar`.
 ///
 /// A `system` turn in `turns` is a system turn after the first, wrapped in
-/// `mid_system`; it takes no label and no thinking. A closed render ending on
-/// an assistant turn of a family that rewrites that turn (Qwen) puts
-/// `closed_assistant_extra` after the assistant open of the turns after the
-/// last user turn (the final one, or every one) and renders no thinking at
-/// all: it reproduces that family's chat-template render, and drowse never
-/// handed the template a turn's thinking.
+/// `mid_system`; it takes no label and no thinking. When the turns end on an
+/// assistant turn of a family that rewrites that turn (Qwen) and the render
+/// is closed or generates the assistant seat, the turns after the last user
+/// turn (the final one, or every one) take `closed_assistant_extra` after
+/// their assistant open, as the family's chat template renders them with or
+/// without a generation prompt after. A closed render of that shape renders
+/// no thinking at all: it reproduces the template's render, and drowse never
+/// handed the template a turn's thinking. An open one keeps the thinking the
+/// history policy keeps, which takes the place of the empty block.
 ///
 /// Refuses (`SceneRenderError`) a seat other than `user`, `assistant` and
 /// `system`, a system prompt or a mid-conversation system turn on a family
-/// without one, a closed render ending on an assistant turn when the family
-/// rewrites that turn and the autopsy could not recover how, and a thinking
+/// without one, a render the rewrite applies to when the autopsy could not
+/// recover the rewrite, and a thinking
 /// generation header the autopsy could not recover; Python renders what a
 /// grammar has no shape for through the chat template instead. A turn with
 /// thinking on a grammar without a think pair raises
@@ -540,7 +545,13 @@ pub fn render(grammar: &TurnGrammar, scene: &Scene) -> Result<Prompt> {
         (None, _, _) => out.structural(&grammar.prelude),
     }
 
-    let rewrite = closed_rewrite(grammar, scene)?;
+    let rewrite = assistant_rewrite(grammar, scene)?;
+    // A closed render the rewrite applies to reproduces the family's chat
+    // template, which drowse never handed a turn's thinking, so it renders
+    // none; every other render follows the family's history policy (a
+    // stripping family keeps a turn's thinking only while the turn is the
+    // scene's last).
+    let closed_rewrite = scene.gen_seat.is_none() && rewrite.is_some();
     let last = scene.turns.len().saturating_sub(1);
     let last_user = scene.turns.iter().rposition(|t| t.seat == "user");
     for (i, turn) in scene.turns.iter().enumerate() {
@@ -574,29 +585,27 @@ pub fn render(grammar: &TurnGrammar, scene: &Scene) -> Result<Prompt> {
             out.content(system);
             out.structural(sep);
         }
-        match rewrite {
-            Some(rewrite) if rewrite.applies(i, turn, last, last_user) => {
-                out.structural(rewrite.extra);
-                out.content(text.trim_start_matches('\n'));
-            }
-            Some(_) => out.content(text),
-            None => {
-                // History policy follows the family: a stripping family keeps
-                // a turn's thinking only while the turn is the scene's last.
-                if let Some(thinking) = &turn.thinking
-                    && turn.seat != "system"
-                    && (!grammar.strips_history_thinking || i == last)
-                {
-                    let (open, close) = (
-                        grammar.think_open.as_deref().unwrap_or_default(),
-                        grammar.think_close.as_deref().unwrap_or_default(),
-                    );
-                    out.structural(open);
-                    out.content(thinking);
-                    out.structural(close);
-                }
-                out.content(text);
-            }
+        let thinking = turn.thinking.as_ref().filter(|_| {
+            turn.seat != "system"
+                && !closed_rewrite
+                && (!grammar.strips_history_thinking || i == last)
+        });
+        if let Some(thinking) = thinking {
+            // A turn's own think block takes the place of the rewrite's
+            // empty one.
+            let (open, close) = (
+                grammar.think_open.as_deref().unwrap_or_default(),
+                grammar.think_close.as_deref().unwrap_or_default(),
+            );
+            out.structural(open);
+            out.content(thinking);
+            out.structural(close);
+            out.content(text);
+        } else if let Some(rewrite) = rewrite.filter(|r| r.applies(i, turn, last, last_user)) {
+            out.structural(rewrite.extra);
+            out.content(text.trim_start_matches('\n'));
+        } else {
+            out.content(text);
         }
         out.structural(close);
     }
@@ -628,7 +637,7 @@ pub fn render(grammar: &TurnGrammar, scene: &Scene) -> Result<Prompt> {
     })
 }
 
-/// How a closed render ending on an assistant turn rewrites the assistant
+/// How a render whose turns end on an assistant turn rewrites the assistant
 /// turns after its last user turn.
 #[derive(Clone, Copy)]
 struct Rewrite<'g> {
@@ -644,20 +653,26 @@ impl Rewrite<'_> {
     }
 }
 
-/// The rewrite `scene` takes: `Some` for a closed render ending on an
-/// assistant turn of a family that rewrites one, refusing when the autopsy
-/// could not recover the rewrite.
-fn closed_rewrite<'g>(grammar: &'g TurnGrammar, scene: &Scene) -> Result<Option<Rewrite<'g>>> {
-    let ends_on_assistant =
-        scene.gen_seat.is_none() && scene.turns.last().is_some_and(|t| t.seat == "assistant");
-    if !(ends_on_assistant && grammar.last_assistant_special) {
+/// The rewrite `scene` takes: `Some` when its turns end on an assistant turn,
+/// the render is closed or generates the assistant seat, and the family
+/// rewrites that turn; refusing when the autopsy could not recover the
+/// rewrite. The template rewrites from the messages alone, so a generation
+/// prompt after the turn changes nothing (Qwen 3's `loop.last`, Qwen 3.5's
+/// every turn after the last user query). A user-seat generation, which no
+/// template renders, leaves the turn as history before a user turn is.
+fn assistant_rewrite<'g>(grammar: &'g TurnGrammar, scene: &Scene) -> Result<Option<Rewrite<'g>>> {
+    let ends_on_assistant = scene.turns.last().is_some_and(|t| t.seat == "assistant");
+    let assistant_side = scene
+        .gen_seat
+        .as_deref()
+        .is_none_or(|seat| seat == "assistant");
+    if !(ends_on_assistant && assistant_side && grammar.last_assistant_special) {
         return Ok(None);
     }
     let Some(extra) = &grammar.closed_assistant_extra else {
         return Err(scene_error(format!(
-            "model_type {} rewrites the final assistant turn of a closed render in a way the \
-             template autopsy could not recover; this shape must render through the chat \
-             template",
+            "model_type {} rewrites an assistant turn that ends the scene in a way the template \
+             autopsy could not recover; this shape must render through the chat template",
             grammar.model_type_repr()
         )));
     };

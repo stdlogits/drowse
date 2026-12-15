@@ -416,7 +416,8 @@ def render_scene(
     (Gemma 2), a system turn mid-conversation on a family whose template
     refuses one (Qwen 3.5), a seat the grammar has no wrapper for
     (``tool``), and on a partial grammar a thinking-mode generation appendix
-    or a closed-render rewrite the autopsy could not recover.  Those are
+    or the rewrite of an assistant turn ending the conversation
+    that the autopsy could not recover.  Those are
     exactly the stitcher's ``SceneRenderError`` refusals; on another seat
     the chat template cannot open the generation, so the refusal raises, as
     every other refusal does.

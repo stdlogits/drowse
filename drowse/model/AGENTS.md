@@ -349,8 +349,12 @@ odd index so Gemma's alternation check takes it; none on Qwen 3.5, whose templat
 refuses one), `last_assistant_special` with the rewrite as data
 (`closed_assistant_extra`, Qwen's `<think>\n\n</think>\n\n`, after the open of
 the final assistant turn or, on Qwen 3.5, every assistant turn after the last user
-turn; `_recover_rewrite` proves that model against probe renders), and the think
-pair with its history policy.
+turn, whenever the turns end on an assistant turn and the render is closed or
+generates the assistant seat: the template rewrites from the messages alone, so a
+loom continuation after an assistant turn takes it as `apply_chat_template` gives
+it, and a user-seat generation leaves the turn as history; `_recover_rewrite`
+proves that model against closed and open probe renders), and the think pair with
+its history policy.
 
 The grammar type and the stitcher are drowse-core's
 (`crates/drowse-core/src/prompt/`, `drowse._core`), shared with drowse.ai:

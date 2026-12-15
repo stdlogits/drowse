@@ -343,17 +343,6 @@ fn a_closed_render_ending_on_a_rewritten_turn_renders_no_thinking() {
             .text()
             .contains("<think>ask</think>Hi.")
     );
-    // An open render leaves the history's assistant turns as they are.
-    let open = scene(
-        vec![turn("user", "Hi."), turn("assistant", "Hello!")],
-        Some("assistant"),
-    );
-    assert!(
-        render(&g, &open)
-            .unwrap()
-            .text()
-            .contains("<|im_start|>assistant\nHello!<|im_end|>")
-    );
     // A family that does not rewrite keeps the policy on a closed render.
     let mut plain = g.clone();
     plain.last_assistant_special = false;
@@ -363,6 +352,92 @@ fn a_closed_render_ending_on_a_rewritten_turn_renders_no_thinking() {
             .unwrap()
             .text()
             .contains("<think>hm</think>Welcome.")
+    );
+}
+
+#[test]
+fn an_assistant_generation_after_an_assistant_turn_takes_the_rewrite() {
+    // The template rewrites from the messages alone: `apply_chat_template`
+    // with a generation prompt is the closed render plus the header.
+    for name in ["qwen3", "qwen3_5"] {
+        let g = grammar(name);
+        for gen_thinking in [false, true] {
+            let turns = vec![turn("user", "Hi."), turn("assistant", "\n\nHello!")];
+            let open = Scene {
+                gen_thinking,
+                ..scene(turns.clone(), Some("assistant"))
+            };
+            let closed = render(&g, &scene(turns, None)).unwrap().text();
+            let text = render(&g, &open).unwrap().text();
+            assert!(closed.ends_with("<think>\n\n</think>\n\nHello!<|im_end|>\n"));
+            assert!(text.starts_with(&closed), "{name} {gen_thinking}");
+        }
+    }
+    // Qwen 3.5 rewrites every assistant turn after the last user turn.
+    let two = scene(
+        vec![
+            turn("user", "Hi."),
+            turn("assistant", "One."),
+            turn("assistant", "Two."),
+        ],
+        Some("assistant"),
+    );
+    assert_eq!(
+        render(&grammar("qwen3_5"), &two).unwrap().text(),
+        "<|im_start|>user\nHi.<|im_end|>\n\
+         <|im_start|>assistant\n<think>\n\n</think>\n\nOne.<|im_end|>\n\
+         <|im_start|>assistant\n<think>\n\n</think>\n\nTwo.<|im_end|>\n\
+         <|im_start|>assistant\n<think>\n\n</think>\n\n"
+    );
+    assert_eq!(
+        render(&grammar("qwen3"), &two).unwrap().text(),
+        "<|im_start|>user\nHi.<|im_end|>\n<|im_start|>assistant\nOne.<|im_end|>\n\
+         <|im_start|>assistant\n<think>\n\n</think>\n\nTwo.<|im_end|>\n\
+         <|im_start|>assistant\n<think>\n\n</think>\n\n"
+    );
+    let g = grammar("qwen3");
+    // The last turn's own thinking takes the empty block's place.
+    let thought = scene(
+        vec![
+            turn("user", "Hi."),
+            thinking("assistant", "Hello!", "greet"),
+        ],
+        Some("assistant"),
+    );
+    assert!(
+        render(&g, &thought)
+            .unwrap()
+            .text()
+            .contains("<|im_start|>assistant\n<think>greet</think>Hello!<|im_end|>")
+    );
+    // A user-seat generation leaves the turn as history before a user turn.
+    let user_seat = scene(
+        vec![turn("user", "Hi."), turn("assistant", "Hello!")],
+        Some("user"),
+    );
+    assert_eq!(
+        render(&g, &user_seat).unwrap().text(),
+        "<|im_start|>user\nHi.<|im_end|>\n<|im_start|>assistant\nHello!<|im_end|>\n\
+         <|im_start|>user\n"
+    );
+    // No user turn before it: nothing to rewrite after.
+    let alone = scene(vec![turn("assistant", "Welcome.")], Some("assistant"));
+    assert!(
+        render(&g, &alone)
+            .unwrap()
+            .text()
+            .starts_with("<|im_start|>assistant\nWelcome.<|im_end|>\n")
+    );
+    // An unrecovered rewrite refuses the open shape too.
+    let mut unrecovered = g.clone();
+    unrecovered.closed_assistant_extra = None;
+    let open = scene(
+        vec![turn("user", "Hi."), turn("assistant", "Hello!")],
+        Some("assistant"),
+    );
+    assert_eq!(
+        render(&unrecovered, &open).unwrap_err().kind,
+        ErrorKind::SceneRender
     );
 }
 
@@ -489,7 +564,8 @@ fn labels_go_in_constructed_headers() {
     };
     assert_eq!(
         render(&g, &s).unwrap().text(),
-        "<|im_start|>captain\nAhoy.<|im_end|>\n<|im_start|>someone happy\nHi.<|im_end|>\n\
+        "<|im_start|>captain\nAhoy.<|im_end|>\n\
+         <|im_start|>someone happy\n<think>\n\n</think>\n\nHi.<|im_end|>\n\
          <|im_start|>first-mate\n<think>\n\n</think>\n\n"
     );
     let bad = scene(vec![labelled("user", "x", "Captain")], None);
