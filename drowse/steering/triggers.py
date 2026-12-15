@@ -80,8 +80,11 @@ class Trigger:
                prefill. A preamble/channel-delimiter step is treated as
                response-like — ``thinking`` is False unless actively inside
                the thinking section.
-    first_n:   if set, apply only when ``gen_step < first_n``. Counts
-               generated token positions from 0; applies to decode only.
+    first_n:   if set, apply only when ``gen_step < first_n``. A forward's
+               ``gen_step`` is the index of the generated token it
+               produces: the prefill produces token 0, so the first decode
+               step is 1 and ``first_n=1`` steers no decode step. Applies
+               to decode only.
     after_n:   if set, apply only when ``gen_step >= after_n``. Same
                semantics as ``first_n``.
 

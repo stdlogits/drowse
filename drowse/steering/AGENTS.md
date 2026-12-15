@@ -148,7 +148,9 @@ and `x` are one IR.
 
 `@response` includes thinking tokens; only bare `@after` excludes them, and
 `@after:N` is a token window, not a phase. `gen_step` counts raw generated
-positions from 0, thinking included. A gate cannot fire during prefill, so
+positions from 0, thinking included: a forward carries the index of the token it
+produces, so the prefill is 0 and the first decode step 1 (`@first:N` steers the
+decode steps producing tokens 1 to N − 1, and `@first:1` none). A gate cannot fire during prefill, so
 `@before&when:…` parses but never fires.
 
 ### Probe gates

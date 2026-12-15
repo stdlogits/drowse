@@ -274,19 +274,26 @@ pub struct ModelShape {
 }
 
 /// What a forward is, for [`Program::frame`]: the prefill or a decode
-/// step, the thinking phase, the decode step's index, and each gate's last
-/// score in [`Program::gate_keys`] order (NaN when missing).
+/// step, the thinking phase, the generated token it produces, and each
+/// gate's last score in [`Program::gate_keys`] order (NaN when missing).
 #[derive(Clone, Copy, Debug)]
 pub struct TriggerState<'a> {
     pub prefill: bool,
     pub thinking: bool,
+    /// The index of the generated token the forward produces: 0 for the
+    /// prefill (whose logits sample the first token), `n` for the decode
+    /// step that feeds token `n − 1` back. Every driver counts this way
+    /// (Python's decode loop passes `len(generated_ids)`), so `@first:N`
+    /// steers the decode steps producing tokens 1 through `N − 1` and
+    /// `@after:N` those producing token `N` on.
     pub gen_step: u32,
     pub gates: &'a [f64],
 }
 
 impl TriggerState<'_> {
-    /// The rest state: no forward driven, every trigger on its decode-step-0
-    /// response slot (a replay or capture forward runs here).
+    /// The rest state: no forward driven, every trigger on a response
+    /// decode slot with `gen_step` 0, which no generation's decode step
+    /// takes (a replay or capture forward runs here).
     pub const REST: TriggerState<'static> = TriggerState {
         prefill: false,
         thinking: false,

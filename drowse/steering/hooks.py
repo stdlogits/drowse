@@ -787,10 +787,12 @@ class SteeringManager:
         """Set what the coming forward is, before it runs.
 
         ``prefill``: the forward processes the prompt; ``thinking``: the
-        decode step is inside a thinking section; ``gen_step``: the
-        generated position the forward produces (0 in prefill and on the
-        first decode); ``sink_column``: the input column holding absolute
-        position 0 in every row (``0`` on a prefill from position 0 or a
+        decode step is inside a thinking section; ``gen_step``: the index of
+        the generated token the forward produces, which ``@first:N`` and
+        ``@after:N`` window on (0 in the prefill, which produces the first
+        token; 1 on the first decode step, which feeds it back);
+        ``sink_column``: the input column holding absolute position 0 in
+        every row (``0`` on a prefill from position 0 or a
         cacheless re-feed, ``None`` on an incremental step); ``scores``: the
         probe readings the gates read (last step's).  The program's controls
         are evaluated here, once.

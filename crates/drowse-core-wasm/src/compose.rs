@@ -489,8 +489,10 @@ impl JsProgram {
     }
 
     /// Which controls fire in one forward (`1` fires), from the prefill
-    /// flag, the thinking phase, the decode step and the last forward's gate
-    /// scores (a missing one leaves its gate shut).
+    /// flag, the thinking phase, `genStep` (the index of the generated token
+    /// the forward produces: 0 for the prefill, 1 for the first decode step)
+    /// and the last forward's gate scores (a missing one leaves its gate
+    /// shut).
     pub fn frame(
         &self,
         prefill: bool,

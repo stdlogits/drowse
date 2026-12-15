@@ -205,3 +205,30 @@ def test_unneutralizable_checkpoint_processors_are_reported() -> None:
     assert hf_unneutralizable_processors(
         _tiny_llama(suppress_tokens=[3], min_p=0.05),
     ) == ["min_p", "suppress_tokens"]
+
+
+class _RecordingSteering:
+    """Records what each forward was told it is (``begin_forward``)."""
+
+    def __init__(self) -> None:
+        self.forwards: list[tuple[bool, int]] = []
+
+    def begin_forward(self, *, prefill: bool, gen_step: int, **_kw: Any) -> None:
+        self.forwards.append((prefill, gen_step))
+
+    def reset(self) -> None:
+        pass
+
+
+def test_each_forward_carries_the_index_of_the_token_it_produces() -> None:
+    """``gen_step`` is the generated token a forward produces: the prefill
+    produces token 0 and the first decode step token 1, which is what
+    ``@first:N`` / ``@after:N`` window on (drowse-core's ``TriggerState``,
+    the replay drivers and drowse.ai's loop count the same way)."""
+    steering = _RecordingSteering()
+    generate_steered(
+        _scripted([_A, _B, _A, _B]), cast(Any, _ThinkTokenizer()), torch.tensor([[_A]]),
+        GenerationConfig(max_new_tokens=4, temperature=0.0),
+        GenerationState(), on_token=lambda *_args: None, steering=cast(Any, steering),
+    )
+    assert steering.forwards == [(True, 0), (False, 1), (False, 2), (False, 3)]
