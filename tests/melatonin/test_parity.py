@@ -113,11 +113,14 @@ def test_curved_writes_match_torch_and_the_reference(
     reference at 1e-5, the foot carried from forward to forward."""
     session, model = parity_rigs[family]
     t = run_torch(session, expr)
-    n_layers = int(model.info["num_layers"])
-    pre_sites = tuple(
-        f"blocks.{layer}.{site}" for layer in range(n_layers) for site in ("resid_mid", "mlp.out")
+    program = t.program
+    curved = [
+        layer for layer in program.layers()
+        if any(w["kind"] == "curved" for w in program.residual(layer))
+    ]
+    m = run_melatonin(
+        model, t, pre_write_reads=tuple(f"blocks.{layer}.resid_post" for layer in curved),
     )
-    m = run_melatonin(model, t, extra_reads=pre_sites)
     p = compare(t, m)
     print(  # noqa: T201 — the parity run reports its numbers
         f"{expr}: {p.summary()}")
@@ -128,8 +131,7 @@ def test_curved_writes_match_torch_and_the_reference(
     assert p.tokens_match and p.generated_match, (t.tokens, m.argmax, m.generated)
 
     # Layer-local against the f64 reference: replay once more, reading each
-    # curved layer's input (resid_mid + mlp.out) and output.
-    program = t.program
+    # curved layer's input (its resid_post before the writes) and output.
     steering = m.steering
     steering.reset()
     feet: list[Any] = [None] * len(program.state_lens)
@@ -137,13 +139,8 @@ def test_curved_writes_match_torch_and_the_reference(
     for step, ids in enumerate(t.ids):
         out = steering.forward(ids, prefill=step == 0, gen_step=step)
         frame = steering.records[-1].frame
-        for layer in program.layers():
-            if not any(w["kind"] == "curved" for w in program.residual(layer)):
-                continue
-            pre = (
-                np.asarray(out.reads[f"blocks.{layer}.resid_mid"], dtype=np.float64)[0]
-                + np.asarray(out.reads[f"blocks.{layer}.mlp.out"], dtype=np.float64)[0]
-            )
+        for layer in curved:
+            pre = np.asarray(out.reads[f"pre:blocks.{layer}.resid_post"], dtype=np.float64)[0]
             want, feet = program.reference_residual(layer, pre, frame, feet)
             got = np.asarray(out.reads[f"blocks.{layer}.resid_post"], dtype=np.float64)[0]
             worst = max(worst, rel(got, want))

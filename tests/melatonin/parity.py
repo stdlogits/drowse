@@ -145,13 +145,18 @@ class MelatoninRun:
     steering: MelatoninSteering
 
 
-def run_melatonin(model: Any, torch_run: TorchRun, *, extra_reads: tuple[str, ...] = ()) -> MelatoninRun:
-    """Replay ``torch_run``'s forwards on melatonin, then generate freely."""
+def run_melatonin(
+    model: Any, torch_run: TorchRun, *, pre_write_reads: tuple[str, ...] = (),
+) -> MelatoninRun:
+    """Replay ``torch_run``'s forwards on melatonin, then generate freely.
+
+    Every layer's ``resid_post`` is read back after the writes;
+    ``pre_write_reads`` adds sites read before them (tagged ``pre:<site>``)."""
     n_layers = int(model.info["num_layers"])
     sites = tuple(f"blocks.{layer}.resid_post" for layer in range(n_layers))
     steering = MelatoninSteering(
         model, torch_run.program, unit_gates=torch_run.unit_gates,
-        probes=torch_run.probes, extra_reads=sites + extra_reads,
+        probes=torch_run.probes, extra_reads=sites, pre_write_reads=pre_write_reads,
     )
     resid, logits, argmax = [], [], []
     for step, ids in enumerate(torch_run.ids):

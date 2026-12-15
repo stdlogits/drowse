@@ -151,7 +151,12 @@ class MelatoninSteering:
     builds them from a drowse session).  A gate on a probe neither covers
     stays shut, as a gate naming no attached probe does in drowse.
     ``extra_reads`` names sites to read back at every position of every
-    forward, under their own names as tags (a display or a parity check).
+    forward, under their own names as tags (a display or a parity check),
+    after the program's writes there; ``pre_write_reads`` names sites to read
+    before any write on them (melatonin's ``before_writes``), tagged
+    ``pre:<site>``: a write's input, such as the residual a curved write
+    sees.  Both are appended after the program's actions, so its action ids
+    and active mask are unchanged.
     """
 
     def __init__(
@@ -162,6 +167,7 @@ class MelatoninSteering:
         unit_gates: Mapping[str, _core.UnitGate] | None = None,
         probes: "Mapping[str, _core.GeometryProbe] | None" = None,
         extra_reads: Sequence[str] = (),
+        pre_write_reads: Sequence[str] = (),
         max_seq: int = 4096,
     ) -> None:
         require_melatonin()
@@ -181,16 +187,21 @@ class MelatoninSteering:
             down,
         )
         wire_json = self.wire.json
-        if extra_reads:
+        appended = [
+            {"op": "read", "site": site, "tag": site, "positions": {"kind": "all"}}
+            for site in extra_reads
+        ] + [
+            {"op": "read", "site": site, "tag": f"pre:{site}", "positions": {"kind": "all"},
+             "before_writes": True}
+            for site in pre_write_reads
+        ]
+        if appended:
             import json
 
             body = json.loads(wire_json)
-            body["actions"].extend(
-                {"op": "read", "site": site, "tag": site, "positions": {"kind": "all"}}
-                for site in extra_reads
-            )
+            body["actions"].extend(appended)
             wire_json = json.dumps(body)
-        self._extra = [True] * len(extra_reads)
+        self._extra = [True] * len(appended)
         self.prepared = model.prepare_hooks_from_wire(wire_json, self.wire.buffers)
         self._reads = self.wire.reads()
         self._probe_names = [probe for probe, _ in program.reads()]
