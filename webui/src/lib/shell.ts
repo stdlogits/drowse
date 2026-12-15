@@ -15,7 +15,7 @@ export interface HostedModelOption {
   tier: "fastest" | "balanced" | "quality";
   name: string;
   sourceUrl: string;
-  license: string;
+  license: ModelLicense;
   size: string;
   context: string;
   contextTokens: number;
@@ -54,7 +54,7 @@ export interface HostedShellSnapshot {
   checks: HostedCheckItem[];
   models: HostedModelOption[];
   selectedModelVariantId?: string;
-  /** Set when the signed model list could not be loaded or verified. */
+  /** Set when the model list could not be loaded. */
   catalogError?: string;
   download: {
     available: boolean;
@@ -122,4 +122,4 @@ export interface HostedShellController {
   capabilities(): import("./runtime/contracts").RuntimeCapabilities | null;
   dispose(): void;
 }
-import type { DownloadProgress } from "./runtime/contracts";
+import type { DownloadProgress, ModelLicense } from "./runtime/contracts";

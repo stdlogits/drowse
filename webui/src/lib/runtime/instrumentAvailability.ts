@@ -8,7 +8,7 @@ export type CatalogInstrumentAvailability =
   | "unknown";
 
 export function catalogInstrumentAvailability(
-  catalog: Pick<CatalogDocument, "models">,
+  catalog: CatalogDocument,
   modelVariantId: string,
   contextTokens: number | null,
   kind: "jlens" | "slens" | "units" | "sae",
@@ -42,12 +42,8 @@ export async function currentCatalogInstrumentAvailability(
   if (!modelVariantId) return "unknown";
 
   try {
-    const catalog = await controller.catalog({
-      preferCached: true,
-      offline: typeof navigator !== "undefined" && navigator.onLine === false,
-    });
     return catalogInstrumentAvailability(
-      catalog.document,
+      await controller.catalog(),
       modelVariantId,
       contextTokens,
       kind,

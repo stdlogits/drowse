@@ -300,7 +300,8 @@ export interface ModelVariant {
   downloadBytes: number;
   requiredCorePackBytes: number;
   requirements: ModelVariantRequirements;
-  /** `runtimeIdentity.engine` equals the catalog's `engine`. */
+  /** `runtimeIdentity.engine` is the engine the deploy ships (its runtime lock's): the catalog
+   *  names each variant's model identity, and the app pairs it with its own engine. */
   runtimeIdentity: RuntimeIdentity;
   runtimeIdentitySha256: string;
   /** The digest packs, context profiles (`bindingSha256` binds it to a context size), fitted
@@ -310,46 +311,31 @@ export interface ModelVariant {
   packs: CatalogInstrumentPack[];
 }
 
+/** A model's license: its name, a link to its license or terms text in the converted repository
+ *  at the locked revision, and the notice the license asks to travel with the weights (Gemma's),
+ *  which the app shows wherever the model is offered or downloaded. */
+export interface ModelLicense {
+  name: string;
+  url: string;
+  notice: string | null;
+}
+
 export interface CatalogModel {
   id: string;
   modelType?: "chat" | "base";
   displayName: string;
   description: string;
   sourceUrl: string;
-  license: string;
+  license: ModelLicense;
   languages: string[];
   variants: ModelVariant[];
 }
 
+/** The models a deploy offers. The catalog ships inside the app (drowse.ai builds it from its
+ *  runtime lock and a release spec, and validates it at build time), so the deploy is its trust
+ *  root, as it is for the code; every file it lists is pinned by revision and SHA-256. */
 export interface CatalogDocument {
-  schemaVersion: 1;
-  sequence: number;
-  issuedAt: string;
-  expiresAt: string;
-  /** The one engine build every variant in this catalog runs on. */
-  engine: EngineIdentity;
   models: CatalogModel[];
-}
-
-export interface DetachedCatalogSignature {
-  schemaVersion: 1;
-  algorithm: "Ed25519";
-  keyId: string;
-  signature: string;
-}
-
-export interface VerifiedCatalog {
-  document: CatalogDocument;
-  exactBytes: Uint8Array;
-  signature: DetachedCatalogSignature;
-  allowDownloads: boolean;
-  stale: boolean;
-}
-
-export interface CatalogWorkerRequest {
-  refresh?: boolean;
-  offline?: boolean;
-  preferCached?: boolean;
 }
 
 export interface DeviceLoadRecord {
@@ -867,9 +853,9 @@ export interface HostedController {
   readonly snapshot: RuntimeSnapshot;
   subscribe(listener: (snapshot: RuntimeSnapshot) => void): () => void;
   check(): Promise<RuntimeCapabilities>;
-  catalog(request?: CatalogWorkerRequest): Promise<VerifiedCatalog>;
+  catalog(): Promise<CatalogDocument>;
   recommend(
-    catalog: VerifiedCatalog,
+    catalog: CatalogDocument,
     preference: ModelPreference,
     contextTokens?: number,
     language?: string,
@@ -928,7 +914,7 @@ export interface RuntimeServiceRequest {
 
 type WorkerCommandPayloads = {
   check: undefined;
-  catalog: CatalogWorkerRequest;
+  catalog: undefined;
   download: {
     modelVariantId: string;
     contextTokens: number;

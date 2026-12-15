@@ -11,7 +11,7 @@ function shell(context: ToolContext) {
 
 function model(context: ToolContext, id: string) {
   const selected = shell(context).current().models.find(candidate => candidate.id === id);
-  if (!selected) throw new ToolError("not_found", "Model variant is not in the verified catalog. List models first.");
+  if (!selected) throw new ToolError("not_found", "Model variant is not in the catalog. List models first.");
   return selected;
 }
 
