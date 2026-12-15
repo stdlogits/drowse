@@ -282,9 +282,10 @@ def _structure(model: nn.Module) -> tuple[tuple[nn.Module, type], ...]:
 def model_spec(model: PreTrainedModel) -> ModelSpec:
     """Describe ``model``'s dense decoder, or raise :class:`UnsupportedBlockError`.
 
-    Discovery runs small forwards on the model's own device (each norm, MLP
-    and the embedding on a probe), so the first call for a model is model
-    work: make it inside the session's exclusive section.  The result is
+    Discovery runs small forwards on the model's own device, where any Hub
+    kernel transformers swapped in runs (each norm, activation, MLP and the
+    embedding on a probe), so the first call for a model is model work: make
+    it inside the session's exclusive section.  The result is
     memoized per live model; later calls return the same spec without
     touching the device unless a submodule was replaced since.
     """
@@ -489,12 +490,26 @@ def _zero_weight_offset(
     return None
 
 
-def _activation_kind(act: Any, layer: int) -> ActivationKind:
+def _activation_kind(act: Any, layer: int, device: torch.device) -> ActivationKind:
+    """Identify the MLP activation by running it on a fp32 probe on
+    ``device``, the MLP's own: a transformers Hub kernel (CUDA, ROCm, XPU)
+    replaces the forward of a weightless activation module and has no
+    backend on any other device."""
     if not callable(act):
         raise UnsupportedBlockError("MLP has no activation ('act_fn')", layer=layer)
     g = torch.linspace(-6.0, 6.0, 241)
-    with torch.no_grad():
-        y = cast(torch.Tensor, act(g)).float()
+    try:
+        with torch.no_grad():
+            y = cast(torch.Tensor, act(g.to(device))).float().cpu()
+    except Exception as error:
+        # The dispatcher's NotImplementedError runs to a paragraph listing
+        # backends; its first sentence names the op and the device.
+        reason = str(error).split(". ", 1)[0]
+        raise UnsupportedBlockError(
+            f"MLP activation {type(act).__name__} does not run on a fp32 "
+            f"{device.type} probe ({type(error).__name__}: {reason})",
+            layer=layer,
+        ) from error
     for kind in ("silu", "gelu_tanh"):
         kind = cast(ActivationKind, kind)
         if torch.allclose(y, activation(kind, g), rtol=1e-5, atol=1e-6):
@@ -739,9 +754,9 @@ def _mlp_spec(index: int, mlp: nn.Module, d_model: int) -> MLPSpec:
         or down.out_features != d_model
     ):
         raise UnsupportedBlockError("MLP projections do not chain d→d_ff→d", layer=index)
-    act = _activation_kind(getattr(mlp, "act_fn", None), index)
-    # A module can duck-type the gated shape while its forward adds a term.
     weight = gate.weight
+    act = _activation_kind(getattr(mlp, "act_fn", None), index, weight.device)
+    # A module can duck-type the gated shape while its forward adds a term.
     x = _probe(d_model, seed=1).to(device=weight.device, dtype=weight.dtype)
     with torch.no_grad():
         actual = cast(torch.Tensor, mlp(x)).float()

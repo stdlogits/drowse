@@ -56,6 +56,17 @@ so `LoadPlan` is unit-testable); `_materialize_model` reads weights;
   `eager` on MPS for MLA models (`deepseek_v2`/`v3`: mismatched q/v head dims
   break MPS SDPA). Mistral tokenizers get `fix_mistral_regex=True` (the shipped
   regex mis-splits ~1% of tokens).
+- **Hub kernels** are on wherever transformers turns them on: the loader passes
+  no `use_kernels`, so `USE_HUB_KERNELS` and the release's default decide.
+  From 5.27 (which depends on `kernels`) a CUDA, ROCm or XPU load runs the MLP
+  activations, Llama/Qwen RMSNorms and Gemma's rotary table as Hub kernels; CPU
+  and MPS keep plain torch. They are kept for the speed, so a CUDA forward is
+  not bit-equal to a plain-torch one. Measured on jobe's 4090 (2026-12-15,
+  bf16, a 60-token prompt): logits sit 0.65% (gemma-3-1b-pt) and 1.7%
+  (Qwen3-0.6B) from plain torch by relative L2, about bf16's own distance from
+  fp32 (0.64%, 1.5%), with the same top-1 tokens and a max KL of 0.002 and
+  0.004 nats. The largest relative error `verify_model_spec` found in their
+  kernelized blocks was 4e-6 and 1.3e-5, against its 1e-3 tolerance.
 - **Text extraction** applies when `text_config.model_type` is a transformers
   causal-LM type (`arch.text_extractable`), even if the composite loads; quantized
   loads skip it.
@@ -168,19 +179,22 @@ RMSNorms before RoPE, scores `q.k * scaling` capped by
   normalizes the attention output). Norm conventions and the activation are
   identified by running the module on a probe, and each gated MLP is checked to
   compute `down(act(gate(x)) * up(x))`. Specs hold live module references.
-- **Discovery is model work**: probes run on the model's device, so the first
-  `model_spec` for a model happens inside the exclusive section. It is memoized
-  per live model (a `WeakKeyDictionary` whose value pins the submodules and their
-  classes); a replaced submodule or swapped class is rediscovered. Unit reads copy
-  weight rows to the host, which also needs the guard.
+- **Discovery is model work**: probes run on the model's device, where any Hub
+  kernel transformers swapped in runs (the activation's has no other backend),
+  so the first `model_spec` for a model happens inside the exclusive section.
+  It is memoized per live model (a `WeakKeyDictionary` whose value pins the
+  submodules and their classes); a replaced submodule or swapped class is
+  rediscovered. Unit reads copy weight rows to the host, which also needs the
+  guard.
 - **Refusals** raise `UnsupportedBlockError` (422) naming the layer (`None` for
   model-level parts) and the finding: MoE MLP or block, fused gate-up or qkv,
   quantized (non-floating) projection weights, linear-attention layers (hybrids),
   attention sinks or other attention tensors, KV sharing, non-causal or NoPE
   attention, a norm that is not an RMSNorm with `w` or `1 + w`, an activation
-  other than SiLU or tanh-GELU, unrecognized submodules (Gemma 4 per-layer
-  inputs), config multipliers (`*_multiplier`, `logits_scaling`, `logit_scale`)
-  other than 1, `llama_4_scaling_beta`.
+  other than SiLU or tanh-GELU or one that cannot run on the model's device (a
+  Hub kernel built for another), unrecognized submodules (Gemma 4 per-layer
+  inputs), config multipliers (`*_multiplier`, `logits_scaling`,
+  `logit_scale`) other than 1, `llama_4_scaling_beta`.
 - **Covered:** `llama`, `mistral`, `qwen2`, `qwen3`, `gemma2`, `gemma3_text` (and
   `gemma3`), `gemma4_text`/`gemma4_unified_text` without per-layer inputs, KV
   sharing or MoE. Refused: `glm`/`glm4`, `qwen3_5`, `qwen3_5_moe`, `gpt_oss`,
@@ -441,4 +455,6 @@ stitcher against Jinja fakes in `tests/support/chat_templates.py`).
 `test_role_template_drift.py` checks `SEAT_HEADERS` against real tokenizers in the
 local HF cache (`DROWSE_TEST_LIVE_TOKENIZERS=1` permits downloads; run before a
 release). `tests/support/tiny_models.py` supplies 4-layer models with real family
-templates.
+templates. `test_cuda_loads_run_hub_kernels_the_description_holds` (marked `gpu`)
+is the one that loads with real Hub kernels: run it on a CUDA box after a
+transformers or `kernels` bump.

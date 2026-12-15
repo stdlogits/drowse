@@ -29,6 +29,7 @@ from tests.support.blocks import (
     spec_forward,
     tiny_dense_model,
 )
+from tests.support.hub_kernels import swap_in_device_kernels
 
 pytestmark = pytest.mark.filterwarnings("ignore::UserWarning")
 
@@ -380,6 +381,17 @@ def test_an_unknown_activation_is_refused() -> None:
     layer.mlp.act_fn = nn.GELU()  # exact (erf) GELU
     with pytest.raises(UnsupportedBlockError, match="neither SiLU nor tanh-GELU"):
         model_spec(model)
+
+
+def test_an_activation_that_cannot_run_on_the_model_s_device_is_refused() -> None:
+    """An activation kernel for another device is refused by name, with the
+    dispatcher's error, not failed inside discovery."""
+    model = tiny_dense_model("gemma3_text")
+    assert swap_in_device_kernels(model, "cuda") == len(get_layers(model))
+    with pytest.raises(UnsupportedBlockError, match="does not run on a fp32 cpu probe") as info:
+        model_spec(model)
+    assert info.value.layer == 0
+    assert isinstance(info.value.__cause__, NotImplementedError)
 
 
 @pytest.mark.parametrize(("model_type", "offset"), [("gemma3_text", 1.0), ("gemma4_text", 0.0)])
