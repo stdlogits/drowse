@@ -80,7 +80,11 @@ handles stay in wasm memory and can be passed any number of times.
 emits the wire bytes, frames, masks, gate scores and refusals the Python
 binding does, and `tests/steering/test_melatonin_wire_identity.py` that the
 Python binding still does (regenerate with `python -m
-tests.support.wire_identity` after a deliberate change). Fit
+tests.support.wire_identity` after a deliberate change). A fit's capture
+identity is core's too (`capture.rs`: the digests a fitted sidecar records,
+`captureRenderSha256`/`captureSha256` in the browser), so a fit drowse.ai
+makes is current natively on the same model fingerprint;
+`tests/fixtures/capture_identity.json` pins both bindings to it. Fit
 math is bit-identical between the wheel and wasm: `fit::math` routes every
 transcendental through `libm`, `clippy.toml` bans the std ones and `mul_add`,
 and `crates/drowse-core/tests/fit_hash.txt` pins a fixture-set hash both

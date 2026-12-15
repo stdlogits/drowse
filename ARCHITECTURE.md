@@ -90,7 +90,8 @@ weight-free preflights prove a repeat is a no-op without loading weights) or
 Hashes decide **staleness and cache hits**, never integrity. A fitted manifold
 is reused only when its `nodes_sha256` (everything authored: labels, corpora,
 roles, kinds, coordinates, hyperparameters, the resolved template),
-`capture_sha256` (the rendered token ids and pool positions), model
+`capture_sha256` (the rendered token ids and pool positions, bound to the
+model fingerprint; drowse-core computes it, so the browser's fits agree), model
 fingerprint and `MANIFOLD_FIT_POLICY_VERSION` all match; the registry
 recomputes `capture_sha256` on every load, so rendering must stay
 deterministic. Lenses key on corpus digests and `lens_identity`; provider

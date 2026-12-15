@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from drowse.base.paths import tensor_filename
-from drowse.fit.pipeline import MANIFOLD_CAPTURE_VERSION, offline_fit_identity
+from drowse.fit.pipeline import offline_fit_identity
 from drowse.model.layers import resolve_model_layers
 from drowse.store.manifold_folder import ManifoldFolder, read_fitted_sidecar
 from drowse.store.manifold_schema import ManifoldFormatError
@@ -130,18 +130,23 @@ def preflight_manifold_fit_noop(
         return None
     tensor_path = folder / tensor_filename(model_id)
     sidecar = read_fitted_sidecar(tensor_path)
-    if sidecar is None or (
+    # The render as the sidecar's capture version digests it (a version-3 fit
+    # predates drowse-core's identity); an unknown version is unproven.
+    expected_render = (
+        None if sidecar is None
+        else identity.capture_render_sha256_for(sidecar.capture_version)
+    )
+    if sidecar is None or expected_render is None or (
         sidecar.nodes_sha256 != identity.nodes_sha256
         or tuple(sidecar.node_labels) != identity.node_labels
         or sidecar.feature_space != "raw"
         or sidecar.sae_release is not None
         or sidecar.model_fingerprint != loaded_fingerprint
         or sidecar.model_source_fingerprint != source_fingerprint
-        or sidecar.capture_version != MANIFOLD_CAPTURE_VERSION
         # A fit whose handle had no callable tokenizer stamps both capture
         # digests ``None``: a real fit, but not a provable one.
         or sidecar.capture_sha256 is None
-        or sidecar.capture_render_sha256 != identity.capture_render_sha256
+        or sidecar.capture_render_sha256 != expected_render
         or sidecar.baseline_prompts_sha256 != identity.baseline_prompts_sha256
         or sidecar.fit_policy_version != MANIFOLD_FIT_POLICY_VERSION
         or sidecar.evaluated_layers != requested_layers

@@ -253,6 +253,30 @@ def test_preflight_refuses_when_the_capture_schema_moved(fitted: Any) -> None:
     assert _preflight(fitted) is None
 
 
+def test_preflight_proves_a_fit_recorded_under_capture_version_3(fitted: Any) -> None:
+    """A fit written before the capture identity moved into drowse-core
+    records version 3's digests, and stays provable by them."""
+    from drowse.fit import pipeline
+
+    identity = pipeline.prepare_manifold_capture_identity(
+        fitted.handle, ManifoldFolder.load(fitted.folder), fitted.loaded_fp,
+    )
+    _rewrite_sidecar(
+        fitted,
+        capture_version=3,
+        capture_sha256=pipeline.legacy_capture_sha256(
+            identity.legacy_model_header, identity.node_sizes, identity.prepared_rows,
+        ),
+        capture_render_sha256=pipeline.legacy_capture_render_sha256(
+            identity.node_sizes, identity.prepared_rows,
+        ),
+    )
+    assert _preflight(fitted) is not None
+    # Version 3's record holds version 3's render digest, not the current one.
+    _rewrite_sidecar(fitted, capture_render_sha256=identity.capture_render_sha256)
+    assert _preflight(fitted) is None
+
+
 def test_preflight_refuses_a_fit_with_no_provable_capture_identity(
     fitted: Any,
 ) -> None:

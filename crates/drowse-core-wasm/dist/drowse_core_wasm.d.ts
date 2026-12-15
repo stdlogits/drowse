@@ -87,6 +87,13 @@ export interface WireState { slot: string; len: number }
 
 
 
+/** One rendered capture row: its token ids and the index its state pools at. */
+export interface PreparedCaptureRow { inputIds: ArrayLike<number>; position: number }
+/** A prompt the node responses answer: a user turn's text, or a template context's turns. */
+export type ElicitationPrompt = string | Record<string, string>[];
+
+
+
 /** The text a family wraps around one seat's turn: `open_before + label + open_after`, content, `close`. */
 export interface SeatWrapper { open_before: string; open_after: string; close: string; label: string }
 /** One chat family's turn segments, with Python's field names (`TurnGrammar.to_json()`). */
@@ -633,6 +640,12 @@ export class WhitenerFit {
 export function affineManifoldPush(manifold: Manifold, position: Position): { basis: Record<number, Float64Array[]>; coords: Record<number, Float64Array> };
 
 /**
+ * The digest of the elicitation prompts, in order
+ * (`baseline_prompts_sha256`).
+ */
+export function baselinePromptsSha256(prompts: ElicitationPrompt[]): string;
+
+/**
  * The built-in grammar called `name` (`gemma2`, `gemma3`, `qwen3`,
  * `qwen3_5`, `smollm2`), or `null`.
  */
@@ -649,6 +662,27 @@ export function canonicalConceptName(concept: string, baseline?: string | null):
  * `[canonical, variant]` of a concept reference.
  */
 export function canonicalizeAtom(raw: string): [string, string];
+
+/**
+ * The digest of a fit's rendered rows (`capture_render_sha256`):
+ * `nodeSizes[i]` rows belong to node `i`, in order. Throws `ValueError`
+ * when the rows do not fill the partition, a row is empty or a position
+ * falls outside its row.
+ */
+export function captureRenderSha256(node_sizes: ArrayLike<number>, rows: PreparedCaptureRow[]): string;
+
+/**
+ * The whole capture identity (`capture_sha256`): the render digest bound
+ * to `modelFingerprint`, exactly the string the fit's sidecar records as
+ * `model_fingerprint`.
+ */
+export function captureSha256(capture_render_sha256: string, model_fingerprint: string): string;
+
+/**
+ * The capture identity's version: what a fitted sidecar's
+ * `capture_version` records beside the digests below.
+ */
+export function captureVersion(): number;
 
 /**
  * The grammar's, composition's and the read side's constants, by their
@@ -862,10 +896,14 @@ export interface InitOutput {
     readonly __wbg_whitenerfactors_free: (a: number, b: number) => void;
     readonly __wbg_whitenerfit_free: (a: number, b: number) => void;
     readonly affineManifoldPush: (a: number, b: any) => [number, number, number];
+    readonly baselinePromptsSha256: (a: any) => [number, number, number, number];
     readonly builtinGrammar: (a: number, b: number) => [number, number, number];
     readonly builtinGrammarNames: () => [number, number, number];
     readonly canonicalConceptName: (a: number, b: number, c: number, d: number) => [number, number];
     readonly canonicalizeAtom: (a: number, b: number) => [number, number, number];
+    readonly captureRenderSha256: (a: any, b: any) => [number, number, number, number];
+    readonly captureSha256: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly captureVersion: () => number;
     readonly composer_addAblate: (a: number, b: any, c: number, d: number) => [number, number];
     readonly composer_addAblation: (a: number, b: number, c: number, d: any, e: number, f: number) => [number, number];
     readonly composer_addManifold: (a: number, b: number, c: number, d: number, e: any, f: number, g: number) => [number, number];

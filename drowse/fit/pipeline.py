@@ -63,13 +63,21 @@ if TYPE_CHECKING:
     from drowse.store.manifold_tensors import ActivationRowStore
 
 
-# Schema revision of the manifold fit's capture identity — the payload
-# ``prepare_manifold_capture_identity`` hashes into ``capture_sha256``.  Bumping
-# it invalidates every fitted tensor *and* every cached capture, so it is the
-# knob for "the residuals a corpus produces are no longer the same".  It also
-# rides the fitted sidecar as ``capture_version`` so a weight-free preflight can
-# prove the stored identity was built under this exact schema.
-MANIFOLD_CAPTURE_VERSION = 3
+# The capture identity's version, drowse-core's (``drowse-core/src/capture.rs``
+# defines the digests, so a fit the browser makes is current here and the
+# reverse).  It rides the fitted sidecar as ``capture_version`` so a load, a
+# refit and the weight-free preflight check a stored identity under the
+# schema it was built with.
+MANIFOLD_CAPTURE_VERSION: int = _core.CAPTURE_VERSION
+
+# Fits written before the identity moved into drowse-core (drowse 6.1.4 and
+# earlier) record ``capture_version`` 3 and digests only Python could compute:
+# a JSON header naming the loaded model (its id, torch class, config path,
+# commit and fingerprint) ahead of the render, and each row as Python's
+# ``repr``.  Nothing writes them now; the registry's load check,
+# ``FitInputs.accepts`` and the preflight still verify them, so those fits
+# stay current.
+LEGACY_CAPTURE_VERSION = 3
 
 # Fit modes whose geometry may come out curved and so needs response rows for
 # the σ-field (``auto`` only if topology selection resolves curved).
@@ -122,10 +130,10 @@ def baseline_prompts_sha256(
     Plain strings (the shared baseline set) and multi-turn message lists (a
     templated manifold's resolved contexts) hash through one canonical JSON
     encoding, so the channel means the same thing for both corpus sources.
+    drowse-core computes it (Python's ``json.dumps(..., sort_keys=True,
+    separators=(",", ":"))``, unchanged since version 3), as the browser does.
     """
-    return hashlib.sha256(json.dumps(
-        list(baseline_prompts), sort_keys=True, separators=(",", ":"),
-    ).encode("utf-8")).hexdigest()
+    return _core.baseline_prompts_sha256(list(baseline_prompts))
 
 
 def capture_render_sha256(
@@ -139,15 +147,54 @@ def capture_render_sha256(
     prompts, and the node corpora reproduce with **no weights loaded**.  The
     complementary model-identity half rides ``model_fingerprint`` +
     ``model_source_fingerprint``, so together the two prove ``capture_sha256``
-    equality without instantiating the transformer.
+    equality without instantiating the transformer.  drowse-core computes it.
     """
-    digest = hashlib.sha256(json.dumps(
-        {"node_sizes": [len(rows) for _label, rows in node_groups]},
-        sort_keys=True, separators=(",", ":"),
+    return _core.capture_render_sha256(
+        [len(rows) for _label, rows in node_groups], _row_ids(prepared_rows),
+    )
+
+
+def _row_ids(
+    prepared_rows: "Sequence[tuple[torch.Tensor, int]]",
+) -> list[tuple[list[int], int]]:
+    """Each prepared row as ``(token ids, pool index)``."""
+    return [(ids[0].tolist(), int(content_end)) for ids, content_end in prepared_rows]
+
+
+def _legacy_render_digest(
+    node_sizes: Sequence[int],
+    prepared_rows: "Sequence[tuple[torch.Tensor, int]]",
+    digest: "Any",
+) -> "Any":
+    """Feed version 3's render bytes into ``digest``: the node sizes as JSON,
+    then each row's ``repr((ids, pool))``."""
+    digest.update(json.dumps(
+        {"node_sizes": list(node_sizes)}, sort_keys=True, separators=(",", ":"),
     ).encode("utf-8"))
-    for ids, content_end in prepared_rows:
-        digest.update(repr((ids[0].tolist(), int(content_end))).encode("utf-8"))
-    return digest.hexdigest()
+    for ids, pool in _row_ids(prepared_rows):
+        digest.update(repr((ids, pool)).encode("utf-8"))
+    return digest
+
+
+def legacy_capture_render_sha256(
+    node_sizes: Sequence[int],
+    prepared_rows: "Sequence[tuple[torch.Tensor, int]]",
+) -> str:
+    """A version-3 fit's ``capture_render_sha256`` (verified, never written)."""
+    return _legacy_render_digest(node_sizes, prepared_rows, hashlib.sha256()).hexdigest()
+
+
+def legacy_capture_sha256(
+    model_header: Mapping[str, Any],
+    node_sizes: Sequence[int],
+    prepared_rows: "Sequence[tuple[torch.Tensor, int]]",
+) -> str:
+    """A version-3 fit's ``capture_sha256`` (verified, never written): the
+    loaded-model header as JSON, then the render's bytes."""
+    digest = hashlib.sha256(json.dumps(
+        dict(model_header), sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8"))
+    return _legacy_render_digest(node_sizes, prepared_rows, digest).hexdigest()
 
 
 def prepare_capture_rows(
@@ -216,6 +263,17 @@ class OfflineFitIdentity:
     baseline_prompts_sha256: str
     capture_render_sha256: str
     node_labels: tuple[str, ...]
+    #: The same render as version 3 digested it, so a fit made before the
+    #: identity moved into drowse-core is still provable.
+    legacy_capture_render_sha256: str
+
+    def capture_render_sha256_for(self, capture_version: object) -> str | None:
+        """The render digest a sidecar of ``capture_version`` should hold."""
+        if capture_version == MANIFOLD_CAPTURE_VERSION:
+            return self.capture_render_sha256
+        if capture_version == LEGACY_CAPTURE_VERSION:
+            return self.legacy_capture_render_sha256
+        return None
 
 
 def offline_fit_identity(
@@ -248,7 +306,7 @@ def offline_fit_identity(
         if not baseline_prompts:
             return None
         nodes_sha = mf.nodes_sha256(resolved_template_sha256=template_sha)
-        _rows, render_sha = prepare_capture_rows(
+        rows, render_sha = prepare_capture_rows(
             tokenizer,
             node_groups=node_groups,
             baseline_prompts=baseline_prompts,
@@ -262,6 +320,9 @@ def offline_fit_identity(
         baseline_prompts_sha256=baseline_prompts_sha256(baseline_prompts),
         capture_render_sha256=render_sha,
         node_labels=tuple(label for label, _rows in node_groups),
+        legacy_capture_render_sha256=legacy_capture_render_sha256(
+            [len(group) for _label, group in node_groups], rows,
+        ),
     )
 
 
@@ -269,11 +330,12 @@ def offline_fit_identity(
 class CaptureIdentity:
     """Everything that determines a fit's residual activations, rendered once.
 
-    ``capture_sha256`` digests the loaded model's identity, the node partition,
-    and every rendered row's token ids and pool index — never fit geometry or
-    hyperparameters, so geometry-only refits share one cached capture.  The
-    two weight-free halves (``capture_render_sha256``,
+    ``capture_sha256`` digests the loaded model's fingerprint, the node
+    partition, and every rendered row's token ids and pool index — never fit
+    geometry or hyperparameters, so geometry-only refits share one cached
+    capture.  The two weight-free halves (``capture_render_sha256``,
     ``baseline_prompts_sha256``) let a preflight prove it off-model.
+    drowse-core computes all three, as the browser does.
     """
 
     node_groups: list[tuple[str, list[str]]]
@@ -285,10 +347,27 @@ class CaptureIdentity:
     capture_sha256: str
     capture_render_sha256: str
     baseline_prompts_sha256: str
+    #: The loaded-model header version 3 hashed ahead of the render.
+    legacy_model_header: dict[str, Any] = field(repr=False)
 
     @property
     def node_sizes(self) -> list[int]:
         return [len(rows) for _label, rows in self.node_groups]
+
+    def matches(self, capture_version: object, capture_sha256: object) -> bool:
+        """Whether a sidecar's recorded capture identity is this one.
+
+        A current sidecar compares digests; a version-3 one, written before
+        the identity moved into drowse-core, is checked against this capture
+        as version 3 digested it.  Any other version is stale.
+        """
+        if capture_version == MANIFOLD_CAPTURE_VERSION:
+            return capture_sha256 == self.capture_sha256
+        if capture_version == LEGACY_CAPTURE_VERSION:
+            return capture_sha256 == legacy_capture_sha256(
+                self.legacy_model_header, self.node_sizes, self.prepared_rows,
+            )
+        return False
 
 
 def prepare_manifold_capture_identity(
@@ -329,26 +408,6 @@ def prepare_manifold_capture_identity(
         node_roles=node_roles,
         model_type=model_type,
     )
-    capture_hash = hashlib.sha256(json.dumps(
-        {
-            "model_id": handle.model_id,
-            "model_class": (
-                f"{type(base_model).__module__}.{type(base_model).__qualname__}"
-            ),
-            "commit": getattr(config, "_commit_hash", None),
-            "name_or_path": getattr(config, "_name_or_path", None),
-            "model_type": getattr(config, "model_type", None),
-            "capture_version": MANIFOLD_CAPTURE_VERSION,
-            "fingerprint": model_fingerprint,
-        },
-        sort_keys=True, separators=(",", ":"),
-    ).encode("utf-8"))
-    capture_hash.update(json.dumps(
-        {"node_sizes": [len(rows) for _label, rows in groups]},
-        sort_keys=True, separators=(",", ":"),
-    ).encode("utf-8"))
-    for ids, content_end in prepared_rows:
-        capture_hash.update(repr((ids[0].tolist(), int(content_end))).encode("utf-8"))
     return CaptureIdentity(
         node_groups=groups,
         baseline_prompts=prompts,
@@ -356,9 +415,20 @@ def prepare_manifold_capture_identity(
         node_roles=node_roles,
         node_kinds=mf.kinds,
         model_type=model_type,
-        capture_sha256=capture_hash.hexdigest(),
+        capture_sha256=_core.capture_sha256(render_sha, model_fingerprint),
         capture_render_sha256=render_sha,
         baseline_prompts_sha256=baseline_prompts_sha256(prompts),
+        legacy_model_header={
+            "model_id": handle.model_id,
+            "model_class": (
+                f"{type(base_model).__module__}.{type(base_model).__qualname__}"
+            ),
+            "commit": getattr(config, "_commit_hash", None),
+            "name_or_path": getattr(config, "_name_or_path", None),
+            "model_type": getattr(config, "model_type", None),
+            "capture_version": LEGACY_CAPTURE_VERSION,
+            "fingerprint": model_fingerprint,
+        },
     )
 
 
@@ -547,7 +617,9 @@ class FitInputs:
         if (
             sidecar.nodes_sha256 != self.snapshot.nodes_sha256
             or sidecar.model_fingerprint != self.model_fingerprint
-            or sidecar.capture_sha256 != self.identity.capture_sha256
+            or not self.identity.matches(
+                sidecar.capture_version, sidecar.capture_sha256,
+            )
             or sidecar.fit_policy_version != MANIFOLD_FIT_POLICY_VERSION
             or sidecar.sae_release != release
         ):

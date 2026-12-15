@@ -1445,6 +1445,31 @@ export function affineManifoldPush(manifold, position) {
 }
 
 /**
+ * The digest of the elicitation prompts, in order
+ * (`baseline_prompts_sha256`).
+ * @param {ElicitationPrompt[]} prompts
+ * @returns {string}
+ */
+export function baselinePromptsSha256(prompts) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ret = wasm.baselinePromptsSha256(prompts);
+        var ptr1 = ret[0];
+        var len1 = ret[1];
+        if (ret[3]) {
+            ptr1 = 0; len1 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred2_0 = ptr1;
+        deferred2_1 = len1;
+        return getStringFromWasm0(ptr1, len1);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+
+/**
  * The built-in grammar called `name` (`gemma2`, `gemma3`, `qwen3`,
  * `qwen3_5`, `smollm2`), or `null`.
  * @param {string} name
@@ -1514,6 +1539,82 @@ export function canonicalizeAtom(raw) {
         throw takeFromExternrefTable0(ret[1]);
     }
     return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * The digest of a fit's rendered rows (`capture_render_sha256`):
+ * `nodeSizes[i]` rows belong to node `i`, in order. Throws `ValueError`
+ * when the rows do not fill the partition, a row is empty or a position
+ * falls outside its row.
+ * @param {ArrayLike<number>} node_sizes
+ * @param {PreparedCaptureRow[]} rows
+ * @returns {string}
+ */
+export function captureRenderSha256(node_sizes, rows) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ret = wasm.captureRenderSha256(node_sizes, rows);
+        var ptr1 = ret[0];
+        var len1 = ret[1];
+        if (ret[3]) {
+            ptr1 = 0; len1 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred2_0 = ptr1;
+        deferred2_1 = len1;
+        return getStringFromWasm0(ptr1, len1);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+
+/**
+ * The whole capture identity (`capture_sha256`): the render digest bound
+ * to `modelFingerprint`, exactly the string the fit's sidecar records as
+ * `model_fingerprint`.
+ * @param {string} capture_render_sha256
+ * @param {string} model_fingerprint
+ * @returns {string}
+ */
+export function captureSha256(capture_render_sha256, model_fingerprint) {
+    let deferred4_0;
+    let deferred4_1;
+    try {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(capture_render_sha256, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(model_fingerprint, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.captureSha256(ptr0, len0, ptr1, len1);
+        var ptr3 = ret[0];
+        var len3 = ret[1];
+        if (ret[3]) {
+            ptr3 = 0; len3 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred4_0 = ptr3;
+        deferred4_1 = len3;
+        return getStringFromWasm0(ptr3, len3);
+    } finally {
+        wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+    }
+}
+
+/**
+ * The capture identity's version: what a fitted sidecar's
+ * `capture_version` records beside the digests below.
+ * @returns {number}
+ */
+export function captureVersion() {
+    const ret = wasm.captureVersion();
+    return ret >>> 0;
 }
 
 /**

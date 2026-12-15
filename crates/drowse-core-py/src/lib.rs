@@ -8,6 +8,7 @@
 //! `drowse.errors` class its kind names, keeping `col`, the HTTP status and
 //! the wire `code`. `drowse/_core.pyi` types this module for pyright.
 
+mod capture;
 mod compose;
 mod fit;
 mod melatonin;
@@ -738,5 +739,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     reads::register(m)?;
     melatonin::register(m)?;
     prompt::register(m)?;
+    capture::register(m)?;
     Ok(())
 }

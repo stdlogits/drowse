@@ -572,10 +572,12 @@ class ArtifactRegistry:
             from drowse.store.manifold_folder import ManifoldFolder
 
             folder_mf = ManifoldFolder.load(tensor_path.parent)
-            expected_capture = prepare_manifold_capture_identity(
+            capture = prepare_manifold_capture_identity(
                 self._binding, folder_mf, live_fingerprint,
-            ).capture_sha256
-            if metadata.get("capture_sha256") != expected_capture:
+            )
+            if not capture.matches(
+                metadata.get("capture_version"), metadata.get("capture_sha256"),
+            ):
                 raise ManifoldNotRegisteredError(
                     f"manifold '{key}' capture inputs changed (tokenizer, chat "
                     "template, role framing, or baseline prompts); refit it"

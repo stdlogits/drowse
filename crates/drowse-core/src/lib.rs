@@ -41,11 +41,14 @@
 //! The prompt renderer is [`prompt`]: a chat family's turn grammar as data
 //! (built in for the families drowse.ai runs, derived from a live chat
 //! template in Python), stitched into segments each runtime tokenizes, so
-//! Python and the browser feed a model the same prompt ids.
+//! Python and the browser feed a model the same prompt ids. [`capture`] names
+//! what a fit fed it: the capture identity a fitted sidecar records, so a
+//! fit one runtime made is current in the other.
 
 #![forbid(unsafe_code)]
 
 pub mod bake;
+pub mod capture;
 pub mod compose;
 pub mod curved_wgsl;
 pub mod error;

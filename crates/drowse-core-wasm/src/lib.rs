@@ -34,6 +34,10 @@
 //! Python's template autopsy writes), with `seatStopStrings`,
 //! `validateRole` and `renderRoleLabel`.
 //!
+//! A fit's capture identity is `capture.rs`: `captureRenderSha256`,
+//! `captureSha256`, `baselinePromptsSha256` and `captureVersion()`, the
+//! digests a fitted sidecar records, computed as Python computes them.
+//!
 //! A failure throws an `Error` whose `name` is the Python class
 //! (`SteeringExprError`, `LayerSelectorError`, `UnitRefError`,
 //! `SelectorError`, `AmbiguousSelectorError`, `MergeError`, `RequestError`,
@@ -46,6 +50,7 @@
 
 #![forbid(unsafe_code)]
 
+mod capture;
 mod compose;
 mod fit;
 mod kernel;

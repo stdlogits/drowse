@@ -13,7 +13,7 @@ namespace resolution, the exclusive section and adopt/evict are
 
 | Module | Owns |
 |---|---|
-| `pipeline.py` | `ManifoldExtractionPipeline`, `prepare_manifold_capture_identity`/`CaptureIdentity`, `prepare_capture_rows`, `offline_fit_identity`, `FitInputs.accepts`, `MANIFOLD_CAPTURE_VERSION = 3`, the DLS notes |
+| `pipeline.py` | `ManifoldExtractionPipeline`, `prepare_manifold_capture_identity`/`CaptureIdentity`, `prepare_capture_rows`, `offline_fit_identity`, `FitInputs.accepts`, `MANIFOLD_CAPTURE_VERSION` (drowse-core's) and the version-3 verifier, the DLS notes |
 | `publish.py` | `fit_target_lock`, `take_authoring_snapshot`, `load_published_fit`, `publish_fit_if_current`, `ManifoldAuthoringChangedError` (409) |
 | `preflight.py` | `preflight_manifold_fit_noop`: weight-free proof that a fit is already exact |
 | `capture.py` | pooled residual capture, `_LENGTH_DIRECTIVE`, the prompt/neutral corpus loaders, `compute_neutral_activations` + `ChunkObserver`, `compute_dls_axes` |
@@ -65,13 +65,28 @@ one.
 
 ## Identity and cache keys
 
-`capture_sha256` covers the loaded-model identity (id, class, commit,
-`model_type`, loaded fingerprint, `MANIFOLD_CAPTURE_VERSION`), node sizes, and
-every rendered row's token ids and pool index. It excludes geometry, layer scope
-and folder, so geometry-only refits and identical corpora share a capture. Its
-weight-free half is `capture_render_sha256` + `baseline_prompts_sha256`.
-`prepare_capture_rows` is the one row flattener for the fit, the preflight and
-the registry's steer-time check, so the render must stay deterministic.
+The capture identity is drowse-core's (`crates/drowse-core/src/capture.rs`
+defines the bytes), so drowse.ai computes the same digests through the wasm
+build and a fit either runtime records is current in the other.
+`capture_render_sha256` digests the node sizes and every rendered row's token
+ids and pool index; `capture_sha256` binds it to the loaded fingerprint the
+sidecar records as `model_fingerprint`, and nothing else names the model (no
+torch class, path or id), so two loads that agree on the fingerprint agree on
+the capture. It excludes geometry, layer scope and folder, so geometry-only
+refits and identical corpora share a capture. Its weight-free half is
+`capture_render_sha256` + `baseline_prompts_sha256` (Python's sorted-key JSON
+of the prompts). `prepare_capture_rows` is the one row flattener for the fit,
+the preflight and the registry's steer-time check, so the render must stay
+deterministic; `tests/fixtures/capture_identity.json` pins the digests for
+both bindings (`python -m tests.support.capture_identity` regenerates it).
+
+Fits written by drowse 6.1.4 and earlier record `capture_version` 3,
+Python's own form (a JSON header naming the model id, torch class, config
+path, commit and fingerprint, then each row's `repr`). Nothing writes it;
+`CaptureIdentity.matches`, which the registry and `FitInputs.accepts` call,
+and the preflight's `OfflineFitIdentity.capture_render_sha256_for` still
+verify it, so those fits stay current. Their cached captures sit under the
+old digest, so the first refit that needs a capture recaptures once.
 
 `FitInputs.accepts` matches `nodes_sha256` (`store/AGENTS.md`),
 `model_fingerprint`, `capture_sha256`, `fit_policy_version` and `sae_release`; a
@@ -81,7 +96,7 @@ explicit scope (else `sae_full_coverage`).
 
 | Constant | A bump invalidates |
 |---|---|
-| `MANIFOLD_CAPTURE_VERSION = 3` (`pipeline.py`) | every fitted tensor and cached capture |
+| `MANIFOLD_CAPTURE_VERSION = 4` (drowse-core's `CAPTURE_VERSION`; 4 moved it into the core) | every fitted tensor and cached capture, except version 3, still verified |
 | `MANIFOLD_FIT_POLICY_VERSION = 2` (`geometry/manifold.py`; 2 typed the frames) | fitted tensors |
 | `CAPTURE_CACHE_FORMAT = "5"` (`capture_cache.py`) | capture shards |
 | `NEUTRAL_CAPTURE_VERSION = 2` (`store/neutral.py`; 2 added the mid means) | neutral caches |
