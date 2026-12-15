@@ -110,7 +110,7 @@ probe is one scalar, so a channel suffix after it is a parse error.
 | `α a~b` / `α a\|b` | `ProjectedTerm` under `a~b` / `a\|b` | Mahalanobis LEACE `project_profile`: keep / remove the component of `a` along `b`, then push |
 | `α !x` | `AblationTerm` under `!x` | LEACE toward neutral, `h' = h − α((h − μ)·Σ⁻¹d / d·Σ⁻¹d)·d`: reads with the covector, writes along `d`; bare `!x` is α = 1 |
 | `α neuron/L8n344`, `α attn/L3a165` | `α` / `(α, Trigger)` under `neuron/L8n344` | push along the neuron's (attention neuron's) `+`-pole write at its layer (a one-layer profile, pushed at the layer's output); a negative α pushes along the `−` pole's |
-| `α !neuron/L8n344`, `α !head/L20h17`, `α !attn/L3a165`, `α !expert/L5e12` | `UnitAblationTerm(unit, coeff, trigger)` under `!neuron/L8n344` | a `UnitOp` pre-hook on the down / output projection: the unit's activation (a neuron's `act`, a head's `z_h`, an attention neuron's coordinate) becomes `(1 − α)·x + α·mean`, its neutral mean; a sparse layer's neuron or expert: a `SparseUnitOp` forward hook on its experts adding the change times its write to their output; not a residual direction ablation. `!query/…` parses and is a 422 at composition (not tapped) |
+| `α !neuron/L8n344`, `α !head/L20h17`, `α !attn/L3a165`, `α !expert/L5e12` | `UnitAblationTerm(unit, coeff, trigger)` under `!neuron/L8n344` | a `UnitOp` pre-hook on the down / output projection: the unit's activation (a neuron's `act`, a head's `z_h`, an attention neuron's coordinate) becomes `(1 − α)·x + α·mean`, its neutral mean; a sparse layer's neuron or expert: a `SparseUnitOp` forward hook on its experts adding the change times its write to their output (an expert's keep scaling its own neurons' edits); not a residual direction ablation. `!query/…` parses and is a 422 at composition (not tapped) |
 | `along[,onto] m%pos` | `ManifoldTerm` under `m%pos` | affine fit: push fragment; curved fit: own term |
 | any of these but a unit atom, `+ {L}` | the same value with `layers` set (`LayerScope`), under the key plus the canonical clause (`deceptive{12-20}`, `!jlens/Paris{24-30}`, `m%x{workspace}`); a plain term carries it only in its key | the same, restricted to the selected layers |
 
@@ -452,7 +452,18 @@ forward from the start, `None` on incremental decode steps), and the
 per-row sink columns, so `session/batch.py` sends a batch with a unit ablation
 to the serial loop. A `UnitHook` is a forward pre-hook on the down or output
 projection; unit writes make `static_offsets()` `None`, since the compiled
-graph was not traced with a module pre-hook.
+graph was not traced with a module pre-hook. A sparse layer's groups lower
+to `SparseUnitOp`s on one `SparseUnitHook` over the experts module, a
+forward hook adding `out + Σₙ (keep_e(n)·(keepₙ − 1)·aₙ + biasₙ)·downₙ +
+Σₑ ((keepₑ − 1)·oₑ + biasₑ)` with `a` and `o` recomputed from the experts'
+input and routing: a neuron's keep acts on its activation, scaled by its
+expert's keep (`keep_e(n)`, 1 for a shared neuron) since the expert's
+output is made from it, and each bias adds outside. When groups under
+several controls fire together the hook merges them
+(`SparseUnitOp.merged`, cached per firing set: keeps multiply, biases add),
+which is what melatonin's chained writes run. `expert_neuron_keep(layer,
+e)` gives the units tap the keeps expert `e`'s ablated neurons have this
+forward, so an expert's read sees them.
 
 `SteeringManager.install(plan, …)`: when the session adopted compiled offset
 buffers (`install_persistent_offset_hooks` runs before `torch.compile` on

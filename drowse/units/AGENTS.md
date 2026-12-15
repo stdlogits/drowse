@@ -226,7 +226,10 @@ through the R lens. Details: `drowse/loom/AGENTS.md`.
   A sparse layer's neurons and experts lower to one `SparseUnitOp` per (experts
   module, trigger), a forward hook adding `((keep - 1) a + bias)` times each
   unit's write to the experts' output, `a` recomputed from the model's routing
-  (an expert's whole weighted output). `!query/...` is a 422: its activation is
+  (an expert's whole weighted output). An expert ablated with one of its own
+  neurons scales the neuron's edit by its keep (the neuron acts inside the
+  expert), and triggers that fire together compose the same way.
+  `!query/...` is a 422: its activation is
   inside the recurrence. Position 0 is skipped, since the unit means count
   from position 1 and substituting there would put an out-of-distribution value
   at the sink; every other position is ablated, prefill included. The driver

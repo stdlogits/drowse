@@ -28,7 +28,7 @@ residual.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 import torch
@@ -284,14 +284,24 @@ class UnitOp:
 class SparseUnitOp:
     """A sparse layer's unit writes as one correction to its experts' output.
 
-    Recomputes, at every row of the experts' input, each ablated unit's
-    activation ``a`` from the model's own routing (a routed neuron's ``ρ ·
-    act(g) · u``, a shared one's ``σ(s) · act(g) · u``, an expert's weighted
-    output ``ρ_e W_down^e (act(g) ⊙ u)``) and adds ``((keep − 1)·a + bias)``
-    times its write to the output: the output the MLP would have made had the
-    activation been ``keep·a + bias``.  Gathered rows and columns are built
-    once in the model's dtype; a forward is a few small products, no host
-    sync.
+    Each ablated unit acts where the model computes it.  A neuron's
+    activation ``a`` (a routed neuron's ``ρ · act(g) · u``, a shared one's
+    ``σ(s) · act(g) · u``) is scaled by its ``keep`` inside its expert, and an
+    expert's weighted output (``ρ_e W_down^e (act(g) ⊙ u)``, computed from its
+    neurons) by the expert's; each unit's ``bias`` (its mean contribution) is
+    added to the MLP's output.  So an expert ablated with one of its own
+    neurons scales the neuron's edit too, and the experts' output becomes
+
+        ``out + Σₙ (keep_e(n)·(keepₙ − 1)·aₙ + biasₙ)·downₙ
+              + Σₑ ((keepₑ − 1)·oₑ + biasₑ)``
+
+    with ``keep_e(n)`` the neuron's expert's keep (1 for a shared neuron or an
+    expert this op leaves alone), every activation recomputed from the
+    experts' input at every row and the model's own routing.  This is what
+    melatonin runs: its ``mlp.act`` keeps sync into the expert slots, the
+    ``mlp.expert_norm`` keep rescales the slot's output, and the biases are one
+    ``add`` on ``mlp.out``.  Gathered rows and columns are built once in the
+    model's dtype; a forward is a few small products, no host sync.
     """
 
     def __init__(
@@ -306,16 +316,26 @@ class SparseUnitOp:
     ) -> None:
         self.control = control
         self.mlp = mlp
+        self._spec = (list(neurons), list(experts))
+        self._device, self._dtype = device, dtype
         routed, width = mlp.n_experts * mlp.expert_dim, mlp.expert_dim
         gate_up, down = mlp.gate_up.detach(), mlp.down.detach()
+        expert_keep = {int(e): float(k) for e, k, _b in experts}
         gate, up, write, owner = [], [], [], []
-        for n, _keep, _bias in neurons:
+        #: Per routed expert this op ablates neurons in, their keeps
+        #: ``[expert_dim]`` (1 elsewhere): what the expert's read sees.
+        self.neuron_keep: dict[int, torch.Tensor] = {}
+        for n, keep, _bias in neurons:
             if n < routed:
                 e, i = divmod(n, width)
                 gate.append(gate_up[e, i])
                 up.append(gate_up[e, width + i])
                 write.append(down[e, :, i])
                 owner.append(e)
+                row = self.neuron_keep.get(e)
+                if row is None:
+                    row = self.neuron_keep[e] = torch.ones(width, dtype=torch.float32)
+                row[i] *= keep
             else:
                 assert mlp.shared is not None and mlp.shared.up is not None
                 j = n - routed
@@ -323,6 +343,7 @@ class SparseUnitOp:
                 up.append(mlp.shared.up.weight.detach()[j])
                 write.append(mlp.shared.down.weight.detach()[:, j])
                 owner.append(-1)
+        self.neuron_keep = {e: row.to(device) for e, row in self.neuron_keep.items()}
 
         def stacked(rows: list[torch.Tensor]) -> torch.Tensor:
             return torch.stack(rows).to(device=device, dtype=dtype)
@@ -332,7 +353,13 @@ class SparseUnitOp:
             self.gate, self.up, self.write = stacked(gate), stacked(up), stacked(write)
         self.owner = torch.tensor(owner, dtype=torch.long, device=device)
         self.has_shared = any(o < 0 for o in owner)
-        self.keep_m1 = torch.tensor([k - 1.0 for _n, k, _b in neurons], dtype=torch.float32, device=device)
+        # A neuron's activation term: (keep − 1), times its expert's keep
+        # when this op ablates that expert as well.
+        self.act_coef = torch.tensor(
+            [(k - 1.0) * (expert_keep.get(o, 1.0) if o >= 0 else 1.0)
+             for (_n, k, _b), o in zip(neurons, owner, strict=True)],
+            dtype=torch.float32, device=device,
+        )
         self.bias = torch.tensor([b for _n, _k, b in neurons], dtype=torch.float32, device=device)
         self.experts = [
             (e, k - 1.0, b.to(device=device, dtype=torch.float32)) for e, k, b in experts
@@ -351,6 +378,30 @@ class SparseUnitOp:
             device=device, dtype=dtype, control=int(write["control"]),
         )
 
+    @classmethod
+    def merged(cls, ops: "Sequence[SparseUnitOp]") -> "SparseUnitOp":
+        """One op running ``ops`` (one layer's groups under different
+        controls, all firing) together: each unit's keeps multiply (melatonin
+        chains its ``scale_shift_units`` actions) and its biases add (one
+        ``add`` each on ``mlp.out``)."""
+        neurons: dict[int, tuple[float, float]] = {}
+        experts: dict[int, tuple[float, torch.Tensor]] = {}
+        for op in ops:
+            op_neurons, op_experts = op._spec
+            for n, k, b in op_neurons:
+                keep, bias = neurons.get(n, (1.0, 0.0))
+                neurons[n] = (keep * k, bias + b)
+            for e, k, b in op_experts:
+                held = experts.get(e)
+                experts[e] = (k, b.float()) if held is None else (held[0] * k, held[1] + b.float())
+        first = ops[0]
+        return cls(
+            first.mlp,
+            [(n, k, b) for n, (k, b) in neurons.items()],
+            [(e, k, b) for e, (k, b) in experts.items()],
+            device=first._device, dtype=first._dtype,
+        )
+
     def correction(self, x: torch.Tensor, idx: torch.Tensor, w: torch.Tensor) -> torch.Tensor | None:
         """``[N, d]`` fp32: what the ablations add to the experts' output at
         rows ``x`` ``[N, d]`` routed to ``idx`` with weights ``w`` ``[N, k]``."""
@@ -367,7 +418,7 @@ class SparseUnitOp:
                     else torch.ones(x.shape[0], 1, dtype=torch.float32, device=x.device)
                 )
                 factor = torch.where(self.owner >= 0, factor, shared)
-            delta = act.float() * factor * self.keep_m1 + self.bias
+            delta = act.float() * factor * self.act_coef + self.bias
             corr = (delta.to(self.write.dtype) @ self.write).float()
         for e, keep_m1, bias in self.experts:
             g, u = torch.nn.functional.linear(x, mlp.gate_up[e]).chunk(2, dim=-1)
@@ -614,10 +665,11 @@ class UnitHook:
 
 class SparseUnitHook:
     """A sparse layer's experts carrying unit writes: a forward hook adding
-    its ops' corrections to the experts' output (computed on the
-    activations the model made: ops under different controls do not see
-    each other's ablations), the attention sink's row excepted (the MLP
-    block's input, recorded by a pre-hook, gives the rows' sequence length).
+    the firing ops' correction to the experts' output, the attention sink's
+    row excepted (the MLP block's input, recorded by a pre-hook, gives the
+    rows' sequence length).  One op firing runs as it is; several (groups
+    under different controls) run as their :meth:`SparseUnitOp.merged` op,
+    built the first time that combination fires and kept.
     """
 
     def __init__(self, module: torch.nn.Module, block: torch.nn.Module, state: _Forward) -> None:
@@ -627,6 +679,7 @@ class SparseUnitHook:
         self._state = state
         self._handles: list[Any] = []
         self._seq = 1
+        self._merged: dict[tuple[int, ...], SparseUnitOp] = {}
 
     @property
     def is_static(self) -> bool:
@@ -634,25 +687,46 @@ class SparseUnitHook:
 
     def recompose(self, ops: "tuple[SparseUnitOp, ...]") -> None:
         self.ops = tuple(ops)
+        self._merged = {}
+
+    def active(self) -> SparseUnitOp | None:
+        """The op the coming forward runs: the one firing, the merge of
+        several, or ``None``."""
+        frame = self._state.frame
+        firing = tuple(
+            i for i, op in enumerate(self.ops) if not op.control or frame[op.control]
+        )
+        if not firing:
+            return None
+        if len(firing) == 1:
+            return self.ops[firing[0]]
+        merged = self._merged.get(firing)
+        if merged is None:
+            merged = self._merged[firing] = SparseUnitOp.merged([self.ops[i] for i in firing])
+        return merged
+
+    def neuron_keep(self, expert: int) -> torch.Tensor | None:
+        """The keeps the coming forward's ablations give ``expert``'s
+        neurons at its last row (``None``: none, or the row is the sink)."""
+        sink = self._state.sink_column
+        if sink is not None and self._seq - 1 == sink:
+            return None
+        op = self.active()
+        return None if op is None else op.neuron_keep.get(expert)
 
     def _record(self, _module: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
         x = args[0] if args else kwargs["hidden_states"]
         self._seq = int(x.shape[-2]) if x.dim() >= 3 else 1
 
     def hook_fn(self, _module: Any, args: tuple[Any, ...], kwargs: dict[str, Any], out: Any) -> Any:
-        state = self._state
-        frame = state.frame
+        op = self.active()
+        if op is None:
+            return None
         x, idx, w = experts_call(args, kwargs)
-        corr: torch.Tensor | None = None
-        for op in self.ops:
-            if op.control and not frame[op.control]:
-                continue
-            part = op.correction(x, idx, w)
-            if part is not None:
-                corr = part if corr is None else corr + part
+        corr = op.correction(x, idx, w)
         if corr is None:
             return None
-        sink, seq = state.sink_column, self._seq
+        sink, seq = self._state.sink_column, self._seq
         if sink is not None and seq > sink and corr.shape[0] % seq == 0:
             corr.view(-1, seq, corr.shape[-1])[:, sink] = 0.0
         return out + corr.reshape(out.shape).to(out.dtype)
@@ -729,6 +803,15 @@ class SteeringManager:
         state.frame = plan.program.frame(
             prefill, thinking, gen_step, dict(scores) if scores else None,
         )
+
+    def expert_neuron_keep(self, layer: int, expert: int) -> torch.Tensor | None:
+        """The keeps the coming forward's sparse ablations give ``expert``'s
+        neurons at ``layer`` (``[expert_dim]`` fp32 on the device), or
+        ``None`` when none fires there: what the expert's unit tap applies,
+        since an expert's output is computed from its neurons
+        (:class:`~drowse.units.capture.UnitTap`)."""
+        hook = self.unit_hooks.get((layer, "mlp.experts"))
+        return hook.neuron_keep(expert) if isinstance(hook, SparseUnitHook) else None
 
     def reset(self) -> None:
         """Back to rest: no prefill, response phase, step 0, no scores, the

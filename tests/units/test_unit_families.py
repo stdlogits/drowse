@@ -28,6 +28,7 @@ from drowse.model.units import (
 from drowse.naming import AttnNeuronRef, ExpertRef, HeadRef, NeuronRef
 from drowse.steering.composer import PlanBuilder
 from drowse.steering.hooks import SteeringManager
+from drowse.steering.triggers import Trigger
 from drowse.units.capture import TapUnit, UnitTap
 from drowse.units.runtime import UnitSite
 from drowse.units.stats import UnitStatsAccumulator
@@ -149,11 +150,14 @@ def test_the_tap_reads_each_units_coefficient_of_its_write(family: str) -> None:
         assert raw[ref.qualified] == pytest.approx(float(coeff), rel=1e-4, abs=1e-6)
 
 
+@pytest.mark.parametrize("expert_coeff", [1.0, 0.5])
 @pytest.mark.parametrize("family", SPARSE)
-def test_a_sparse_ablation_is_the_activation_replaced(family: str) -> None:
-    """At a zero mean, ablating an expert zeroes its routing weight and
-    ablating a neuron zeroes its gate row; the attention sink's row keeps
-    the model's own output."""
+def test_a_sparse_ablation_is_the_activation_replaced(family: str, expert_coeff: float) -> None:
+    """At a zero mean, ablating an expert scales its routing weight by
+    ``1 − α`` and ablating a neuron zeroes its gate row; an expert ablated
+    with one of its own neurons scales the neuron's edit too (the neuron is
+    computed inside the expert, as melatonin runs it), and the attention
+    sink's row keeps the model's own output."""
     model = tiny_model(family)
     an = model_anatomy(model)
     lay = an.layers[1]
@@ -172,8 +176,8 @@ def test_a_sparse_ablation_is_the_activation_replaced(family: str) -> None:
     e = int(idx[3, 0])
     n = e * mlp.expert_dim + 2
     builder = PlanBuilder(n_layers=4)
-    for ref in (ExpertRef(1, e), NeuronRef(1, n)):
-        builder.add_unit_ablation(ref.qualified, _site(lay, ref), 1.0)
+    builder.add_unit_ablation(ExpertRef(1, e).qualified, _site(lay, ExpertRef(1, e)), expert_coeff)
+    builder.add_unit_ablation(NeuronRef(1, n).qualified, _site(lay, NeuronRef(1, n)), 1.0)
     plan = builder.build()
     manager = SteeringManager()
     manager.install(plan, torch.nn.ModuleList(), torch.device("cpu"), torch.float32)
@@ -185,23 +189,56 @@ def test_a_sparse_ablation_is_the_activation_replaced(family: str) -> None:
     saved = mlp.gate_up.data[e, 2].clone()
     mlp.gate_up.data[e, 2] = 0
     with torch.no_grad():
-        want = mlp.experts(x, idx, torch.where(idx == e, torch.zeros_like(w), w))
+        want = mlp.experts(x, idx, torch.where(idx == e, (1.0 - expert_coeff) * w, w))
     mlp.gate_up.data[e, 2] = saved
-    # The neuron is the expert's: the expert ablated whole, its neuron's term
-    # rides on the expert's (both corrections are on the model's activations).
     neuron = _site(lay, NeuronRef(1, n))
     assert neuron.sparse
-    torch.testing.assert_close(caps["out"][1:], (want + _neuron_extra(mlp, x, idx, w, e))[1:], rtol=1e-4, atol=1e-5)
+    torch.testing.assert_close(caps["out"][1:], want[1:], rtol=1e-4, atol=1e-5)
     torch.testing.assert_close(caps["out"][0], mlp.experts(x[:1], idx[:1], w[:1])[0], rtol=1e-4, atol=1e-5)
 
 
-def _neuron_extra(mlp: SparseMLP, x: torch.Tensor, idx: torch.Tensor, w: torch.Tensor, e: int) -> torch.Tensor:
-    """The neuron's own correction, ``−a · W_down[:, n]``, beside the expert's
-    (each is computed on the model's activations)."""
-    g, u = torch.nn.functional.linear(x, mlp.gate_up[e]).chunk(2, dim=-1)
-    rho = (w * (idx == e)).sum(-1, keepdim=True)
-    act = (mlp.act(g) * u)[:, 2:3] * rho
-    return -act * mlp.down[e, :, 2]
+@pytest.mark.parametrize("family", SPARSE)
+def test_groups_under_two_controls_compose_as_one(family: str) -> None:
+    """An expert ablated under one control and its own neuron under another
+    run, when both fire, as the two in one group do: keeps multiply along
+    the nesting, biases add."""
+    model = tiny_model(family)
+    an = model_anatomy(model)
+    lay = an.layers[1]
+    mlp = lay.mlp
+    assert isinstance(mlp, SparseMLP)
+    e = 1
+    n = e * mlp.expert_dim + 2
+    mean = torch.linspace(-0.1, 0.1, lay.mixer.out.out_features)
+
+    def site(ref: Any) -> UnitSite:
+        base = _site(lay, ref)
+        return UnitSite(
+            base.ref, base.kind, base.layer, base.module, base.start, base.stop, base.width,
+            mean if isinstance(ref, ExpertRef) else torch.tensor([0.05]),
+            sparse=True, anatomy=lay,
+        )
+
+    def outputs(expert_trigger: Trigger) -> torch.Tensor:
+        builder = PlanBuilder(n_layers=len(an.layers))
+        builder.add_unit_ablation(ExpertRef(1, e).qualified, site(ExpertRef(1, e)), 0.5, trigger=expert_trigger)
+        builder.add_unit_ablation(NeuronRef(1, n).qualified, site(NeuronRef(1, n)), 0.75)
+        plan = builder.build()
+        manager = SteeringManager()
+        manager.install(plan, torch.nn.ModuleList(), torch.device("cpu"), torch.float32)
+        got: list[torch.Tensor] = []
+        handle = mlp.experts.register_forward_hook(lambda _m, _a, out: got.append(out.clone()))
+        try:
+            manager.begin_forward(prefill=False, gen_step=1, sink_column=None)
+            with torch.no_grad():
+                model(_ids())
+        finally:
+            handle.remove()
+            manager.clear_all()
+        assert len(plan.program.controls) == (1 if expert_trigger is Trigger.BOTH else 2)
+        return got[0]
+
+    torch.testing.assert_close(outputs(Trigger.GENERATED_ONLY), outputs(Trigger.BOTH), rtol=1e-5, atol=1e-6)
 
 
 @pytest.mark.parametrize("family", UNIT_FAMILIES)
