@@ -30,6 +30,12 @@
 //! [`reads::GateSource`]s, the geometry probe's attach algebra and f64 host
 //! read, the unit taps' reading scales and the lens family's depth weights
 //! and read raise.
+//!
+//! Stage 5a holds the melatonin executor's side, as data: [`melatonin`]
+//! emits a program as melatonin's hook-program wire v1 (the actions, their
+//! buffers, each action's control and where each read lands) and
+//! [`curved_wgsl`] packs a curved write for the per-row WGSL kernel it
+//! lowers to. drowse-core never links melatonin.
 
 #![forbid(unsafe_code)]
 
@@ -41,6 +47,7 @@ pub mod fit;
 pub mod grammar;
 pub mod ir;
 pub mod layers;
+pub mod melatonin;
 pub mod naming;
 pub mod program;
 pub mod pyfmt;

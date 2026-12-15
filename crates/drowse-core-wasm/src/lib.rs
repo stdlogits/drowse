@@ -119,6 +119,7 @@ fn class_name(kind: ErrorKind) -> &'static str {
         ErrorKind::UnknownManifoldLabel => "UnknownManifoldLabelError",
         ErrorKind::Runtime => "RuntimeError",
         ErrorKind::UnsupportedProbeChannel => "UnsupportedProbeChannelError",
+        ErrorKind::Unexecutable => "UnexecutableProgramError",
     }
 }
 
@@ -144,6 +145,7 @@ fn kind_name(kind: ErrorKind) -> &'static str {
         ErrorKind::UnknownManifoldLabel => "unknown_manifold_label",
         ErrorKind::Runtime => "runtime",
         ErrorKind::UnsupportedProbeChannel => "unsupported_probe_channel",
+        ErrorKind::Unexecutable => "unexecutable",
     }
 }
 

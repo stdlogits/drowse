@@ -60,6 +60,10 @@ pub enum ErrorKind {
     /// A probe gate on a channel its read family never produces
     /// (`UnsupportedProbeChannelError`, a `RequestError`, 400).
     UnsupportedProbeChannel,
+    /// A program the target executor cannot run as written: a write with
+    /// no lowering on melatonin, or a site the model lacks
+    /// (`UnexecutableProgramError`, a `SteeringCompositionError`, 422).
+    Unexecutable,
 }
 
 /// A typed core error: its kind, its text and, for parse errors, the

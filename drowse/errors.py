@@ -303,6 +303,15 @@ class OverlappingManifoldError(SteeringCompositionError):
     """
 
 
+class UnexecutableProgramError(SteeringCompositionError):
+    """Raised when a composed steering program has no lowering on the
+    executor it is handed to: melatonin's wire (drowse-core
+    ``Program.to_melatonin_wire``) cannot run a curved write before the
+    curved kernel lands, a sparse unit write on a model whose MLP output is
+    normed, or a query-neuron tap.  The expression is valid and runs on the
+    torch executor; this target cannot honor it (422)."""
+
+
 class ManifoldNotFoundError(FileNotFoundError, DrowseError):
     """Raised when a manifold folder or its fitted tensor is not found.
 

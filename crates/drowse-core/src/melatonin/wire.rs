@@ -1,0 +1,91 @@
+//! melatonin's hook-program wire format v1, the subset drowse emits.
+//!
+//! These mirror `melatonin_core::wire` (`crates/melatonin-core/src/wire.rs`
+//! in the melatonin repository) field for field: melatonin decodes with
+//! `deny_unknown_fields`, so a misspelled key fails there rather than being
+//! ignored. Array payloads travel out of band as `f32` buffers named by
+//! index. drowse emits every `positions` explicitly and leaves `phase` at its
+//! default (`any`): the host's per-forward active mask, not melatonin's
+//! phase filter, decides when a write runs.
+
+use serde::Serialize;
+
+/// The hook-program wire format version drowse emits (melatonin's
+/// `HOOK_PROGRAM_WIRE_VERSION`).
+pub const HOOK_WIRE_FORMAT: u32 = 1;
+
+/// The envelope: `actions[i]` registers as melatonin action id `i`.
+#[derive(Debug, Serialize)]
+pub(crate) struct Envelope<'a> {
+    pub format: u32,
+    pub actions: &'a [Action],
+}
+
+/// Which positions of a forward an action touches.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum Positions {
+    All,
+    Last,
+    /// Every position whose absolute index is at least `start` (a unit write
+    /// leaves the attention sink, position 0, alone).
+    FromAbs {
+        start: u32,
+    },
+}
+
+/// How a custom kernel dispatches.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum Workgroups {
+    /// One workgroup per selected `(batch, position)` row.
+    PerRow,
+}
+
+/// One action, tagged by `op`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub(crate) enum Action {
+    Read {
+        site: String,
+        tag: String,
+        positions: Positions,
+    },
+    ReadUnits {
+        site: String,
+        tag: String,
+        indices: Vec<u32>,
+        unit_width: u32,
+        positions: Positions,
+    },
+    Add {
+        site: String,
+        buf_idx: usize,
+        positions: Positions,
+    },
+    ProjectOut {
+        site: String,
+        read_buf_idx: usize,
+        write_buf_idx: usize,
+        rank: usize,
+        dim: usize,
+        positions: Positions,
+    },
+    ScaleShiftUnits {
+        site: String,
+        indices: Vec<u32>,
+        scale_buf_idx: usize,
+        shift_buf_idx: usize,
+        unit_width: u32,
+        positions: Positions,
+    },
+    CustomWgsl {
+        site: String,
+        source: &'static str,
+        entry_point: &'static str,
+        params_buf_idx: usize,
+        state_slot: String,
+        workgroups: Workgroups,
+        positions: Positions,
+    },
+}

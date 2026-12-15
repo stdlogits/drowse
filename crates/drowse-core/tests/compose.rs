@@ -892,3 +892,67 @@ fn a_curved_position_is_checked_as_it_registers() {
         err.message
     );
 }
+
+#[test]
+fn a_curved_write_lowers_to_the_curved_kernel_on_melatonin() -> Result<()> {
+    use drowse_core::curved_wgsl::{CURVED_ENTRY_POINT, CURVED_WGSL, pack_curved};
+    use drowse_core::melatonin::{LayerSites, MelatoninSites, WireState};
+    let (w, means) = whitener(12, &[0]);
+    let (domain, nodes) = loop_domain();
+    let manifold = curved_manifold(domain, nodes, &[0], 5.0, Some(&w), 41);
+    let curved_read = manifold.layers[&0].read.clone();
+    let mut rng = Rng(51);
+    let pushed = off_span(rng.vector(D, 1.0), &curved_read);
+    let mut response = Control::BOTH;
+    response.prompt = false;
+    let program = curved_program(
+        manifold,
+        0.5,
+        0.5,
+        |c| {
+            c.add_vector(
+                "v",
+                &layers_of(&[(0, pushed)]),
+                0.01,
+                &response,
+                &LayerScope::Fitted,
+            )
+        },
+        means,
+        Some(Arc::new(w)),
+    )?;
+    let sites = MelatoninSites {
+        n_layers: 2,
+        d_model: D as u32,
+        layers: vec![LayerSites::default(); 2],
+        residual_probes: BTreeMap::new(),
+    };
+    let wire = program.to_melatonin_wire(&sites, &BTreeMap::new())?;
+    let json: serde_json::Value = serde_json::from_str(&wire.json).unwrap();
+    let actions = json["actions"].as_array().unwrap();
+    // Curved before affine at the layer.
+    assert_eq!(actions[0]["op"], "custom_wgsl");
+    assert_eq!(actions[0]["site"], "blocks.0.resid_post");
+    assert_eq!(actions[0]["source"], CURVED_WGSL);
+    assert_eq!(actions[0]["entry_point"], CURVED_ENTRY_POINT);
+    assert_eq!(
+        actions[0]["workgroups"],
+        serde_json::json!({"kind": "per_row"})
+    );
+    assert_eq!(actions[0]["positions"], serde_json::json!({"kind": "all"}));
+    assert_eq!(actions[0]["state_slot"], "drowse.foot.0");
+    assert_eq!(actions.last().unwrap()["op"], "add");
+    let kernel = pack_curved(curved_write(&program))?;
+    let params = actions[0]["params_buf_idx"].as_u64().unwrap() as usize;
+    assert_eq!(wire.buffers[params], kernel.params);
+    assert_eq!(
+        wire.state,
+        vec![WireState {
+            slot: "drowse.foot.0".into(),
+            len: kernel.state_len as u32,
+        }]
+    );
+    assert_eq!(wire.action_controls[0], 0);
+    assert_ne!(*wire.action_controls.last().unwrap(), 0);
+    Ok(())
+}

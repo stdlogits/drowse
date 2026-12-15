@@ -30,6 +30,7 @@ use pyo3::types::{PyDict, PyList, PyTuple};
 use super::fit::{
     Mat, PyManifold, PyWhitener, mat, mat_of, out_mat, out_vec, spec_out, vec_map, vec_of,
 };
+use super::melatonin::{PyMelatoninWire, down_in, emit, sites_in};
 use super::reads::channel_out;
 use super::{TriggerWire, core, layers_in, position_in, trigger_in, trigger_out};
 
@@ -491,6 +492,36 @@ impl PyProgram {
     }
 
     /// `{layer: (D,)}` constant adds when the program is one, else `None`.
+    /// The sparse neurons whose down columns `to_melatonin_wire` needs, by
+    /// layer: `{layer: [neuron, ...]}`.
+    fn melatonin_down_needed(&self) -> BTreeMap<u32, Vec<u32>> {
+        self.inner.sparse_down_needed()
+    }
+
+    /// The program as melatonin hook-program wire v1 on a model of width
+    /// `d_model` whose `layers` hold one `(head_dim, attn_proj, mlp_proj)`
+    /// each (from melatonin's `sites()`); `residual_probes` each residual-reading probe the
+    /// generation serves with its layers, and `sparse_down` the columns
+    /// `melatonin_down_needed` lists (`{layer: {neuron: [D]}}`).
+    #[pyo3(signature = (d_model, layers, residual_probes=None, sparse_down=None))]
+    fn to_melatonin_wire(
+        &self,
+        py: Python<'_>,
+        d_model: u32,
+        layers: Vec<(u32, bool, bool)>,
+        residual_probes: Option<BTreeMap<String, Vec<u32>>>,
+        sparse_down: Option<BTreeMap<u32, BTreeMap<u32, Bound<'_, PyAny>>>>,
+    ) -> PyResult<PyMelatoninWire> {
+        let sites = sites_in(
+            layers.len() as u32,
+            d_model,
+            layers,
+            residual_probes.unwrap_or_default(),
+        );
+        let down = down_in(sparse_down.unwrap_or_default())?;
+        emit(py, &self.inner, &sites, &down)
+    }
+
     fn static_offsets<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyDict>>> {
         let Some(offsets) = self.inner.static_offsets() else {
             return Ok(None);
