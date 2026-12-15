@@ -48,7 +48,7 @@ import torch
 import torch.nn as nn
 
 from drowse import _core
-from drowse.model.anatomy import LayerAnatomy, SparseMLP, experts_call
+from drowse.model.anatomy import LayerAnatomy, SparseMLP, experts_call, proj_out, proj_weight
 from drowse.model.units import head_write_matrix
 from drowse.units.runtime import UnitSite
 from drowse.units.stats import ScaleSource
@@ -260,8 +260,8 @@ class UnitTap:
             else:
                 assert mlp.shared is not None and mlp.shared.up is not None
                 j = n - routed
-                gate_rows.append(mlp.shared.gate.weight.detach()[j])
-                up_rows.append(mlp.shared.up.weight.detach()[j])
+                gate_rows.append(proj_weight(mlp.shared.gate).detach()[j])
+                up_rows.append(proj_weight(mlp.shared.up).detach()[j])
                 expert_of.append(-1)
             neuron_cols.append(unit_cols[i][0])
         d = int(gate_up.shape[2])
@@ -334,7 +334,7 @@ class UnitTap:
             col = unit_norm[i]
             out_norm = units[i].anatomy.mixer_out_norm
             norm_index.append(-1 if col is None else int(col))
-            norm_dim.append(float(units[i].anatomy.mixer.out.out_features))
+            norm_dim.append(float(proj_out(units[i].anatomy.mixer.out)))
             norm_eps.append(0.0 if out_norm is None else float(out_norm.eps))
         return _HeadGroup(
             pos=torch.tensor(members, dtype=torch.long, device=device),

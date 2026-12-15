@@ -43,6 +43,11 @@ AFFINE_CASES = [
     ("gemma3-ablations", "gemma3_text", "!a + !neuron/L1n3 + 0.5 !head/L2h0", False),
     ("gemma3-head-tap-gates", "gemma3_text",
      "2 a@when:head/L1h1>0.5 + !neuron/L2n5@when:neuron/L1n3>0.1 + 0.3 b@after:4", True),
+    # GPT-2 stores its projections transposed (Conv1D) and fuses q, k, v in
+    # one c_attn: units read and ablate at the same sites in both executors.
+    ("gpt2-units", "gpt2", "!b + !neuron/L2n3 + 0.5 !head/L1h2 - 0.35 neuron/L1n7", False),
+    ("gpt2-unit-gates", "gpt2",
+     "2 a@when:head/L1h1>0.5 + !neuron/L2n5@when:neuron/L1n3>0.1 + 0.3 b@after:4", True),
     ("moe-sparse-ablations", "qwen3_moe",
      "!neuron/L1n5 + 0.5 !expert/L2e3 + 0.5 !neuron/L2n40@response + 0.3 a", False),
     # A gate reads a unit before the forward's writes at its site (DESIGN.md

@@ -211,15 +211,24 @@ probe, so the first call is model work):
 
 | Field | Holds |
 |---|---|
-| `mixer_in_norm`, `mixer_out_norm`, `mlp_in_norm`, `mlp_out_norm` | `Norm` (module, `centred` for GPT-NeoX's LayerNorm, `offset`, `gain()`, `rscale(x)`) or `None`, by layout: pre-norm (`input_layernorm`, `post_attention_layernorm` before the MLP), sandwich (`pre_feedforward_layernorm` present), outputs-only (no `input_layernorm`: OLMo 3, Olmo Hybrid's attention layers) |
-| `mixer` (`Mixer`) | `kind` `attention` or `deltanet`, `out` (the output projection, whose input is the heads' outputs side by side), `n_heads` (a DeltaNet's value heads), `head_dim`, `n_kv_heads` (a DeltaNet's key heads), `key_dim`, `gated` (each `out` input coordinate gated: Qwen3.5's attention with the gate in `q_proj`, every DeltaNet), `query_width` |
-| `mlp` | `DenseMLP` (`gate`, `up`, `down`, `act`, `d_ff`; GPT-NeoX's ungated `dense_h_to_4h` has `up=None`, one pole) or `SparseMLP` (`router`, `experts` with `gate_up_proj` `[E, 2I, d]` and `down_proj` `[E, d, I]`, `top_k`, `shared` and `shared_gate`; `d_ff = E·I + I_shared`) |
+| `mixer_in_norm`, `mixer_out_norm`, `mlp_in_norm`, `mlp_out_norm` | `Norm` (module, `centred` for GPT-NeoX's and GPT-2's LayerNorms, `offset`, `gain()`, `rscale(x)`) or `None`, by layout: pre-norm (`input_layernorm`, `post_attention_layernorm` before the MLP; GPT-2's `ln_1`, `ln_2`), sandwich (`pre_feedforward_layernorm` present), outputs-only (no `input_layernorm`: OLMo 3, Olmo Hybrid's attention layers) |
+| `mixer` (`Mixer`) | `kind` `attention` or `deltanet`, `out` (the output projection, whose input is the heads' outputs side by side; GPT-2's `attn.c_proj`), `n_heads` (a DeltaNet's value heads), `head_dim`, `n_kv_heads` (a DeltaNet's key heads), `key_dim`, `gated` (each `out` input coordinate gated: Qwen3.5's attention with the gate in `q_proj`, every DeltaNet), `query_width` |
+| `mlp` | `DenseMLP` (`gate`, `up`, `down`, `act`, `d_ff`; GPT-NeoX's ungated `dense_h_to_4h` and GPT-2's `c_fc` have `up=None`, one pole) or `SparseMLP` (`router`, `experts` with `gate_up_proj` `[E, 2I, d]` and `down_proj` `[E, d, I]`, `top_k`, `shared` and `shared_gate`; `d_ff = E·I + I_shared`) |
 | `scalar`, `parallel` | Gemma 4's `layer_scalar`; GPT-NeoX's parallel residual |
 
 `mid_point` is the module whose input is the residual the MLP reads (its input
 norm, or the MLP where it has none): the lens's `mid` capture, the neutral mid
 means and the units hang off it. A layer with no known mixer, MLP or output
 projection raises `UnsupportedBlockError`.
+
+A projection is an `nn.Linear` or GPT-2's `Conv1D`, which stores its weight
+`[in, out]`: read weights through `proj_weight` (always `[out, in]`, a view)
+and widths through `proj_in` / `proj_out`, never `.weight`, `in_features` or
+`out_features` directly. Hooks on the modules work on both. GPT-2's fused
+`c_attn` is `[q | k | v]`, each `n_heads · head_dim` wide (GPT-NeoX's
+`query_key_value` interleaves them per head); discovery checks its width, and
+nothing reads its rows yet: head OV and input reads need a dense `BlockSpec`,
+which neither family has.
 
 Unit directions (`units.py`) are fp32 CPU tensors with neuron-lens's
 definitions, functions of a layer's `LayerAnatomy` (`layer_anatomy(block,

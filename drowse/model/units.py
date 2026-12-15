@@ -33,7 +33,7 @@ definitions neuron-lens catalogs (``design.md`` "The units",
   stored, so it has no fixed write direction.
 - An **expert** is the sum of its neurons' writes: no single direction.
 
-Where the residual's norms are LayerNorms (GPT-NeoX), a write's mean reaches
+Where the residual's norms are LayerNorms (GPT-NeoX, GPT-2), a write's mean reaches
 no reader, so writes are centred over ``d`` and read rows too.  Indices are
 checked against the layer (:class:`UnitIndexError`, 400); whether a reference
 names a layer of the model is the caller's check.
@@ -46,7 +46,7 @@ from typing import Literal, NamedTuple, cast
 import torch
 
 from drowse.errors import RequestError
-from drowse.model.anatomy import DenseMLP, LayerAnatomy, Norm, SparseMLP
+from drowse.model.anatomy import DenseMLP, LayerAnatomy, Norm, SparseMLP, proj_weight
 from drowse.model.blocks import BlockSpec
 
 Pole = Literal["+", "-"]
@@ -119,7 +119,7 @@ def _down_columns(mlp: DenseMLP | SparseMLP, columns: slice | torch.Tensor) -> t
     """``W_down[:, columns]`` ``[d, k]`` over a dense MLP or a sparse layer's
     neurons (``e·I + i`` routed, then the shared expert's)."""
     if isinstance(mlp, DenseMLP):
-        return _rows(mlp.down.weight.T, columns).T
+        return _rows(proj_weight(mlp.down).T, columns).T
     ids = torch.arange(mlp.d_ff)[columns]
     routed = mlp.n_experts * mlp.expert_dim
     out = torch.empty(int(mlp.down.shape[1]), len(ids), dtype=torch.float32)
@@ -129,7 +129,7 @@ def _down_columns(mlp: DenseMLP | SparseMLP, columns: slice | torch.Tensor) -> t
         out[:, inside] = mlp.down.detach()[e, :, i].to(device="cpu", dtype=torch.float32).T
     if bool((~inside).any()):
         assert mlp.shared is not None
-        out[:, ~inside] = _rows(mlp.shared.down.weight.T, ids[~inside] - routed).T
+        out[:, ~inside] = _rows(proj_weight(mlp.shared.down).T, ids[~inside] - routed).T
     return out
 
 
@@ -150,8 +150,8 @@ def neuron_write(lay: LayerAnatomy, n: int) -> torch.Tensor:
 
 def _gate_up_rows(mlp: DenseMLP | SparseMLP, rows: slice) -> tuple[torch.Tensor, torch.Tensor | None]:
     if isinstance(mlp, DenseMLP):
-        a = _rows(mlp.gate.weight, rows)
-        return a, None if mlp.up is None else _rows(mlp.up.weight, rows)
+        a = _rows(proj_weight(mlp.gate), rows)
+        return a, None if mlp.up is None else _rows(proj_weight(mlp.up), rows)
     ids = torch.arange(mlp.d_ff)[rows]
     routed = mlp.n_experts * mlp.expert_dim
     d = int(mlp.gate_up.shape[2])
@@ -166,8 +166,8 @@ def _gate_up_rows(mlp: DenseMLP | SparseMLP, rows: slice) -> tuple[torch.Tensor,
     if bool((~inside).any()):
         assert mlp.shared is not None and mlp.shared.up is not None
         shared = ids[~inside] - routed
-        a[~inside] = _rows(mlp.shared.gate.weight, shared)
-        b[~inside] = _rows(mlp.shared.up.weight, shared)
+        a[~inside] = _rows(proj_weight(mlp.shared.gate), shared)
+        b[~inside] = _rows(proj_weight(mlp.shared.up), shared)
     return a, b
 
 
@@ -208,13 +208,13 @@ def attn_neuron_writes(lay: LayerAnatomy) -> torch.Tensor:
     """Every output projection input coordinate's write ``γ_mix_out ⊙ W_O[:, n]``,
     ``[d_model, n_heads·head_dim]``, as it lands at ``mid`` (before the
     layer scalar)."""
-    return _as_written(lay, _rows(lay.mixer.out.weight, slice(None)), _gain(lay.mixer_out_norm), scalar=False)
+    return _as_written(lay, _rows(proj_weight(lay.mixer.out), slice(None)), _gain(lay.mixer_out_norm), scalar=False)
 
 
 def attn_neuron_write(lay: LayerAnatomy, n: int) -> torch.Tensor:
     """Attention neuron ``n``'s write ``γ_mix_out ⊙ W_O[:, n]``, ``[d_model]``."""
     n = _check("attention neuron", n, lay.mixer.width, lay.layer)
-    write = _rows(lay.mixer.out.weight.T, slice(n, n + 1)).T
+    write = _rows(proj_weight(lay.mixer.out).T, slice(n, n + 1)).T
     return _as_written(lay, write, _gain(lay.mixer_out_norm), scalar=False)[:, 0]
 
 
@@ -225,7 +225,7 @@ def head_write_matrix(lay: LayerAnatomy, h: int) -> torch.Tensor:
     mixer = lay.mixer
     h = _check("head", h, mixer.n_heads, lay.layer)
     hd = mixer.head_dim
-    write = _rows(mixer.out.weight.T, slice(h * hd, (h + 1) * hd)).T
+    write = _rows(proj_weight(mixer.out).T, slice(h * hd, (h + 1) * hd)).T
     return _as_written(lay, write, _gain(lay.mixer_out_norm), scalar=False).contiguous()
 
 

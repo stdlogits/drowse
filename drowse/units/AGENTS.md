@@ -37,7 +37,8 @@ are neuron-lens.com's. Definitions follow neuron-lens (`design.md` "The units",
 
 - neuron `n` of block `L` is coordinate `n` of the down projection's input,
   `act = act(gate(x^)) * up(x^)`; it takes both signs, so it has two poles (an
-  ungated MLP's, GPT-NeoX's, `act(a . x^)`: neuron-lens catalogs one pole).
+  ungated MLP's, GPT-NeoX's and GPT-2's, `act(a . x^)`: neuron-lens catalogs one
+  pole).
   A sparse layer's neurons are its experts' side by side, then its shared
   expert's: `n = e * I + i`; a routed neuron's activation is `rho * act(g) * u`
   where its expert is chosen (0 elsewhere), a shared one's `sigma(s) * act(g) * u`;

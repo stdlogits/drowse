@@ -74,6 +74,7 @@ def unit_gates(session: "DrowseSession", program: _core.Program) -> dict[str, _c
     that runs the same model on melatonin."""
     import torch
 
+    from drowse.model.anatomy import proj_out
     from drowse.model.units import head_write_matrix
     from drowse.naming import parse_unit_ref
     from drowse.units.instrument import UnitsInstrument
@@ -102,7 +103,7 @@ def unit_gates(session: "DrowseSession", program: _core.Program) -> dict[str, _c
         out[probe] = UnitGate(
             "head", values, gram=gram,
             norm=None if norm is None else (
-                float(lay.mixer.out.out_features), float(norm.eps),
+                float(proj_out(lay.mixer.out)), float(norm.eps),
             ),
         )
     return out

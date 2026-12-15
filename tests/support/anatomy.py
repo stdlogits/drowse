@@ -1,7 +1,8 @@
 """Tiny decoders of every family neuron-lens catalogs that the dense block
 description refuses: hybrids (Gated DeltaNet beside gated or outputs-only
 attention), sparse MLPs (routed experts, a shared expert), outputs-only
-norms and GPT-NeoX's parallel blocks.
+norms, GPT-NeoX's parallel blocks and GPT-2's transposed ``Conv1D``
+projections.
 
 :func:`tiny_model` builds the genuine ``transformers`` architecture from a
 small config (4 layers x 32 wide, eager attention, fp32) and re-draws every
@@ -56,6 +57,8 @@ UNIT_FAMILIES: dict[str, dict[str, Any]] = {
     },
     "olmo_hybrid": dict(_LINEAR),
     "gpt_neox": {"rotary_pct": 0.25, "use_parallel_residual": True},
+    # GPT-2: Conv1D projections, a fused [q | k | v] c_attn, LayerNorms named ln_*.
+    "gpt2": {"n_inner": 48, "activation_function": "gelu_new"},
 }
 
 _ZERO_CENTRED = ("Qwen3_5RMSNorm", "Qwen3_5MoeRMSNorm")
@@ -79,7 +82,7 @@ def tiny_model(model_type: str, *, seed: int = 0, **overrides: Any) -> Any:
             noise = torch.randn(tensor.shape, generator=gen)
             if name in zero_centred:
                 tensor.copy_(0.3 * noise)
-            elif "norm" in name:
+            elif "norm" in name or (".ln_" in name and name.endswith(".weight")):
                 tensor.copy_(0.8 + 0.3 * noise)
             elif name.endswith(("A_log", "dt_bias")):
                 tensor.copy_(0.5 * noise)

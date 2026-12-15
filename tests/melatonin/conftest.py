@@ -11,7 +11,8 @@ a Mac with melatonin-py on the path::
 The checkpoints are the tiny families of :mod:`tests.support.tiny_models`
 (``d = 32``, below melatonin's 256-wide workgroup) with a wider init
 (``initializer_range = 0.2``) so greedy decoding has clear margins, plus a
-``qwen3_moe`` (8 experts, top-2) built on the qwen3 chat format. Sessions
+``qwen3_moe`` (8 experts, top-2) and a ``gpt2`` (``Conv1D`` projections, a
+fused ``c_attn``, learned positions) built on the qwen3 chat format. Sessions
 and models are built once per test session.
 """
 
@@ -35,15 +36,20 @@ _MOE = {
 }
 
 
+#: Parity families that wear qwen3's chat format on another architecture.
+_ON_QWEN3 = ("qwen3_moe", "gpt2")
+
+
 def parity_family(name: str, **overrides: Any) -> ChatFamily:
-    """A tiny chat family for live parity: ``qwen3``, ``gemma3_text`` or
-    ``qwen3_moe`` (qwen3's chat format on the MoE architecture)."""
-    base = FAMILIES["qwen3" if name == "qwen3_moe" else name]
+    """A tiny chat family for live parity: ``qwen3``, ``gemma3_text``,
+    ``qwen3_moe`` or ``gpt2`` (qwen3's chat format on the MoE and GPT-2
+    architectures)."""
+    base = FAMILIES["qwen3" if name in _ON_QWEN3 else name]
     config = {**base.config_overrides, "initializer_range": 0.2}
     if name == "qwen3_moe":
         config.update(_MOE)
     config.update(overrides)
-    model_type = "qwen3_moe" if name == "qwen3_moe" else base.model_type
+    model_type = name if name in _ON_QWEN3 else base.model_type
     return dataclasses.replace(base, name=name, model_type=model_type, config_overrides=config)
 
 
@@ -67,7 +73,7 @@ def parity_checkpoints(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Pa
     root = tmp_path_factory.mktemp("melatonin-parity")
     return {
         name: write_tiny_checkpoint(root / name, parity_family(name))
-        for name in ("qwen3", "gemma3_text", "qwen3_moe")
+        for name in ("qwen3", "gemma3_text", "qwen3_moe", "gpt2")
     }
 
 

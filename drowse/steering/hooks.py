@@ -37,7 +37,7 @@ from drowse import _core
 from drowse.geometry.domains import ManifoldDomain, domain_from_spec
 from drowse.geometry.inject import subspace_inject
 from drowse.geometry.subspace import LayerSubspace
-from drowse.model.anatomy import SparseMLP, experts_call
+from drowse.model.anatomy import SparseMLP, experts_call, proj_weight
 from drowse.steering.triggers import Trigger
 
 if TYPE_CHECKING:
@@ -339,9 +339,9 @@ class SparseUnitOp:
             else:
                 assert mlp.shared is not None and mlp.shared.up is not None
                 j = n - routed
-                gate.append(mlp.shared.gate.weight.detach()[j])
-                up.append(mlp.shared.up.weight.detach()[j])
-                write.append(mlp.shared.down.weight.detach()[:, j])
+                gate.append(proj_weight(mlp.shared.gate).detach()[j])
+                up.append(proj_weight(mlp.shared.up).detach()[j])
+                write.append(proj_weight(mlp.shared.down).detach()[:, j])
                 owner.append(-1)
         self.neuron_keep = {e: row.to(device) for e, row in self.neuron_keep.items()}
 

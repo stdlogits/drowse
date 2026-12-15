@@ -8,7 +8,14 @@ from typing import Any
 import pytest
 import torch
 
-from drowse.model.anatomy import DenseMLP, SparseMLP, model_anatomy
+from drowse.model.anatomy import (
+    DenseMLP,
+    SparseMLP,
+    model_anatomy,
+    proj_in,
+    proj_out,
+    proj_weight,
+)
 from tests.support.anatomy import UNIT_FAMILIES, tiny_model
 from tests.support.blocks import tiny_dense_model
 
@@ -29,6 +36,7 @@ def test_every_family_is_described() -> None:
     assert [k[1] for k in kinds["olmo_hybrid"]] == [True, True, False, True]
     assert {k for k in kinds["qwen3_moe"]} == {("attention", False, "SparseMLP")}
     assert {k for k in kinds["gpt_neox"]} == {("attention", False, "DenseMLP")}
+    assert {k for k in kinds["gpt2"]} == {("attention", False, "DenseMLP")}
 
 
 def test_norm_layouts_and_widths() -> None:
@@ -55,7 +63,35 @@ def test_norm_layouts_and_widths() -> None:
     torch.testing.assert_close(norm.gain(), 1 + weight.float())
 
 
-@pytest.mark.parametrize("model_type", ["qwen3_5_text", "olmo3", "qwen3_moe", "olmo_hybrid"])
+def test_gpt2_reads_through_its_conv1d_projections() -> None:
+    """GPT-2's ``Conv1D`` stores ``W`` as ``[in, out]``: the anatomy finds its
+    parts under GPT-2's names, and ``proj_weight`` turns each projection into
+    the ``[out, in]`` an ``nn.Linear`` would hold, so ``x @ Wᵀ + b`` is the
+    module's own output."""
+    model = tiny_model("gpt2")
+    block = model.transformer.h[1]
+    lay = model_anatomy(model).layers[1]
+    assert lay.mixer_in_norm is not None and lay.mixer_in_norm.module is block.ln_1
+    assert lay.mlp_in_norm is not None and lay.mid_point is block.ln_2
+    assert lay.mixer_in_norm.centred and lay.mixer_out_norm is None and lay.mlp_out_norm is None
+    assert not lay.parallel
+    mixer = lay.mixer
+    assert mixer.out is block.attn.c_proj
+    assert (mixer.n_heads, mixer.head_dim, mixer.n_kv_heads, mixer.gated) == (4, 8, 4, False)
+    assert isinstance(lay.mlp, DenseMLP)
+    assert lay.mlp.gate is block.mlp.c_fc and lay.mlp.up is None and lay.mlp.down is block.mlp.c_proj
+    assert (lay.mlp.d_ff, lay.mlp.poles) == (48, 1)
+    x = torch.randn(5, 48, generator=torch.Generator().manual_seed(0))
+    for module, width in ((block.attn.c_attn, 32), (block.attn.c_proj, 32), (block.mlp.c_fc, 32),
+                          (block.mlp.c_proj, 48)):
+        assert proj_in(module) == width
+        weight = proj_weight(module)
+        assert weight.shape == (proj_out(module), width)
+        torch.testing.assert_close(x[:, :width] @ weight.T + module.bias, module(x[:, :width]))
+    assert proj_out(block.attn.c_attn) == 3 * 32
+
+
+@pytest.mark.parametrize("model_type", ["qwen3_5_text", "olmo3", "qwen3_moe", "olmo_hybrid", "gpt2"])
 def test_the_mid_point_sees_the_residual_the_mlp_reads(model_type: str) -> None:
     """A serial layer's output is its mid residual plus the MLP's write
     (through its output norm), so the mid point's input is what the lens's

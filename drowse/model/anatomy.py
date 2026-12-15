@@ -11,7 +11,7 @@ Three layouts of norms, by which modules a layer has:
 
 - **pre-norm**: the mixer reads ``input_layernorm``, the MLP
   ``post_attention_layernorm`` (Qwen3, Qwen3.5, GPT-NeoX's parallel blocks,
-  Olmo Hybrid's DeltaNet layers);
+  Olmo Hybrid's DeltaNet layers); GPT-2 names them ``ln_1`` and ``ln_2``;
 - **sandwich** (Gemma): ``post_attention_layernorm`` norms the mixer's output,
   ``pre_feedforward_layernorm`` the MLP's input and
   ``post_feedforward_layernorm`` its output, and Gemma 4's ``layer_scalar``
@@ -21,19 +21,28 @@ Three layouts of norms, by which modules a layer has:
   ``post_feedforward_layernorm`` norm the sublayers' outputs, and each sublayer
   reads the residual itself.
 
-The mixer is softmax attention (``self_attn``; GPT-NeoX's ``attention``) or a
-Gated DeltaNet (``linear_attn``).  Either writes through one output projection
-(``o_proj``, ``out_proj``, ``dense``) whose input is its heads' outputs side by
-side: a DeltaNet's heads are its value heads.  A *gated* mixer multiplies each
+The mixer is softmax attention (``self_attn``; GPT-NeoX's ``attention``,
+GPT-2's ``attn``) or a Gated DeltaNet (``linear_attn``).  Either writes through
+one output projection (``o_proj``, ``out_proj``, ``dense``, ``c_proj``) whose
+input is its heads' outputs side by side: a DeltaNet's heads are its value
+heads.  A *gated* mixer multiplies each
 of those coordinates by its own gate (Qwen3.5's attention, whose ``q_proj``
 holds per head the query rows and then the gate's; every DeltaNet's
 ``silu(z)``), so each coordinate is an attention neuron.
 
 The MLP is dense (``gate``/``up``/``down``; GPT-NeoX's ungated
-``dense_h_to_4h``/``dense_4h_to_h``, one pole) or sparse (routed experts in
+``dense_h_to_4h``/``dense_4h_to_h`` and GPT-2's ``c_fc``/``c_proj``, one pole)
+or sparse (routed experts in
 3-D ``gate_up_proj``/``down_proj`` tensors, a top-k router, and Qwen3.5's
 shared expert behind a sigmoid gate): a sparse layer's neurons are its
 experts' side by side, then the shared expert's, ``n = e · I + i``.
+
+A projection is an ``nn.Linear`` or GPT-2's ``Conv1D``, which computes
+``x @ W + b`` with ``W`` stored ``[in, out]``: :func:`proj_weight` gives
+either as ``[out, in]``, and :func:`proj_in` / :func:`proj_out` their widths.
+GPT-2's fused ``c_attn`` holds the query, key and value blocks one after
+another, each ``n_heads · head_dim`` wide (GPT-NeoX's interleaves them per
+head).
 
 Discovery reads module presence and shapes; only norm gains probe (the
 ``1 + w`` convention, :func:`drowse.model.blocks._norm_spec`).  What a
@@ -55,6 +64,38 @@ from drowse.errors import UnsupportedBlockError
 from drowse.model.arch import get_layers
 
 MixerKind = Literal["attention", "deltanet"]
+
+
+def _conv1d() -> type | None:
+    try:
+        from transformers.pytorch_utils import Conv1D
+    except ImportError:  # pragma: no cover - transformers always has it
+        return None
+    return Conv1D
+
+
+_CONV1D = _conv1d()
+
+
+def _is_conv1d(module: Any) -> bool:
+    return _CONV1D is not None and isinstance(module, _CONV1D)
+
+
+def proj_weight(module: nn.Module) -> torch.Tensor:
+    """A projection's weight as ``[out, in]``: an ``nn.Linear``'s own, a
+    ``Conv1D``'s transposed (a view, no copy)."""
+    weight = cast(torch.Tensor, module.weight)
+    return weight.T if _is_conv1d(module) else weight
+
+
+def proj_in(module: nn.Module) -> int:
+    """A projection's input width."""
+    return int(proj_weight(module).shape[1])
+
+
+def proj_out(module: nn.Module) -> int:
+    """A projection's output width."""
+    return int(proj_weight(module).shape[0])
 
 
 @dataclass(frozen=True, eq=False)
@@ -98,8 +139,9 @@ class Mixer:
 
     module: nn.Module
     kind: MixerKind
-    #: The output projection: its input is the heads' outputs side by side.
-    out: nn.Linear
+    #: The output projection (``nn.Linear`` or ``Conv1D``, :func:`proj_weight`):
+    #: its input is the heads' outputs side by side.
+    out: nn.Module
     #: Heads writing through ``out`` (a DeltaNet's value heads).
     n_heads: int
     #: A head's width at ``out``'s input (a DeltaNet's value head size).
@@ -138,9 +180,10 @@ class DenseMLP:
     (GPT-NeoX: ``up`` is ``None``, one pole)."""
 
     module: nn.Module
-    gate: nn.Linear
-    up: nn.Linear | None
-    down: nn.Linear
+    #: Projections, ``nn.Linear`` or ``Conv1D`` (:func:`proj_weight`).
+    gate: nn.Module
+    up: nn.Module | None
+    down: nn.Module
     act: Callable[[torch.Tensor], torch.Tensor]
     d_ff: int
 
@@ -342,6 +385,8 @@ def _layer(index: int, block: nn.Module, d_model: int) -> LayerAnatomy:
     names: tuple[str | None, str | None, str | None, str | None]
     if pre_ffn is not None:
         names = ("input_layernorm", "post_attention_layernorm", pre_ffn, "post_feedforward_layernorm")
+    elif has("ln_1"):  # GPT-2's pre-norm
+        names = ("ln_1", None, "ln_2", None)
     elif not has("input_layernorm"):
         names = (None, "post_attention_layernorm", None, "post_feedforward_layernorm")
     else:
@@ -351,11 +396,11 @@ def _layer(index: int, block: nn.Module, d_model: int) -> LayerAnatomy:
         None if name is None else _norm(_child(block, name), d_model, w, index)
         for name, w in zip(names, where, strict=True)
     )
-    mixer_name = next((m for m in ("linear_attn", "self_attn", "attention") if has(m)), None)
+    mixer_name = next((m for m in ("linear_attn", "self_attn", "attention", "attn") if has(m)), None)
     if mixer_name is None:
         raise UnsupportedBlockError(
             "layer has no attention or Gated DeltaNet mixer ('self_attn', "
-            "'linear_attn', 'attention')",
+            "'linear_attn', 'attention', 'attn')",
             layer=index,
         )
     mlp_module = _child(block, "mlp")
@@ -379,6 +424,15 @@ def _layer(index: int, block: nn.Module, d_model: int) -> LayerAnatomy:
 def _linear(module: Any, what: str, layer: int) -> nn.Linear:
     if not isinstance(module, nn.Linear):
         raise UnsupportedBlockError(f"{what} is missing or not an nn.Linear", layer=layer)
+    return cast(nn.Linear, _projection(module, what, layer))
+
+
+def _projection(module: Any, what: str, layer: int) -> nn.Module:
+    """An ``nn.Linear`` or ``Conv1D`` holding real weights."""
+    if not (isinstance(module, nn.Linear) or _is_conv1d(module)):
+        raise UnsupportedBlockError(
+            f"{what} is missing or not an nn.Linear or Conv1D", layer=layer,
+        )
     if not module.weight.is_floating_point():
         # bitsandbytes' Linear4bit / Linear8bitLt subclass nn.Linear but hold
         # packed integer weights: reading their rows would read bytes.
@@ -391,18 +445,20 @@ def _linear(module: Any, what: str, layer: int) -> nn.Linear:
 
 
 def _mixer(index: int, mix: nn.Module, name: str, d_model: int) -> Mixer:
-    out_name = next((p for p in ("o_proj", "out_proj", "dense") if _child(mix, p) is not None), None)
+    out_name = next(
+        (p for p in ("o_proj", "out_proj", "dense", "c_proj") if _child(mix, p) is not None), None,
+    )
     if out_name is None:
         raise UnsupportedBlockError(f"'{name}' has no output projection", layer=index)
-    out = _linear(_child(mix, out_name), f"{name}.{out_name}", index)
+    out = _projection(_child(mix, out_name), f"{name}.{out_name}", index)
     if name == "linear_attn":
         n_v = int(getattr(mix, "num_v_heads"))
         n_k = int(getattr(mix, "num_k_heads"))
         dv = int(getattr(mix, "head_v_dim"))
         dk = int(getattr(mix, "head_k_dim"))
-        if out.in_features != n_v * dv:
+        if proj_in(out) != n_v * dv:
             raise UnsupportedBlockError(
-                f"DeltaNet output projection takes {out.in_features}, not "
+                f"DeltaNet output projection takes {proj_in(out)}, not "
                 f"{n_v} value heads x {dv}",
                 layer=index,
             )
@@ -413,22 +469,29 @@ def _mixer(index: int, mix: nn.Module, name: str, d_model: int) -> Mixer:
     hd = getattr(mix, "head_dim", None) or getattr(mix, "head_size", None)
     if not isinstance(hd, int) or hd <= 0:
         raise UnsupportedBlockError(f"'{name}' exposes no head size", layer=index)
-    fused = _child(mix, "query_key_value")
-    if fused is not None:  # GPT-NeoX: per head its query, key and value rows
-        heads = int(fused.out_features) // (3 * hd)
+    heads, rem = divmod(proj_in(out), hd)
+    if rem:
+        raise UnsupportedBlockError(
+            f"attention output projection takes {proj_in(out)}, not a "
+            f"multiple of head_dim {hd}",
+            layer=index,
+        )
+    # Fused query, key and value: GPT-NeoX's per head, GPT-2's as three blocks.
+    fused_name = next((p for p in ("query_key_value", "c_attn") if _child(mix, p) is not None), None)
+    if fused_name is not None:
+        fused = _projection(_child(mix, fused_name), f"{name}.{fused_name}", index)
+        if proj_out(fused) != 3 * heads * hd:
+            raise UnsupportedBlockError(
+                f"fused qkv projection has {proj_out(fused)} rows, not query, key and "
+                f"value for {heads} heads of {hd}",
+                layer=index,
+            )
         return Mixer(
             module=mix, kind="attention", out=out, n_heads=heads, head_dim=hd,
             n_kv_heads=heads, key_dim=hd, gated=False, gate_in_q=False,
         )
     q = _linear(_child(mix, "q_proj"), f"{name}.q_proj", index)
     k = _linear(_child(mix, "k_proj"), f"{name}.k_proj", index)
-    heads, rem = divmod(out.in_features, hd)
-    if rem:
-        raise UnsupportedBlockError(
-            f"attention output projection takes {out.in_features}, not a "
-            f"multiple of head_dim {hd}",
-            layer=index,
-        )
     gate_in_q = q.out_features == 2 * heads * hd
     own_gate = _child(mix, "attn_gate") is not None
     if not gate_in_q and q.out_features != heads * hd:
@@ -476,20 +539,23 @@ def _mlp(index: int, mlp: nn.Module, d_model: int) -> MLP:
 
 def _dense(index: int, mlp: nn.Module, d_model: int) -> DenseMLP:
     gate = _child(mlp, "gate_proj")
-    if gate is None:  # GPT-NeoX
-        gate, up = _child(mlp, "dense_h_to_4h"), None
-        down = _child(mlp, "dense_4h_to_h")
-        act = getattr(mlp, "act", None)
-    else:
+    up: nn.Module | None = None
+    if gate is not None:
         up = _linear(_child(mlp, "up_proj"), "mlp.up_proj", index)
         down = _child(mlp, "down_proj")
         act = getattr(mlp, "act_fn", None)
-    gate = _linear(gate, "MLP input projection", index)
-    down = _linear(down, "MLP output projection", index)
+    elif _child(mlp, "c_fc") is not None:  # GPT-2
+        gate, down = _child(mlp, "c_fc"), _child(mlp, "c_proj")
+        act = getattr(mlp, "act", None)
+    else:  # GPT-NeoX
+        gate, down = _child(mlp, "dense_h_to_4h"), _child(mlp, "dense_4h_to_h")
+        act = getattr(mlp, "act", None)
+    gate = _projection(gate, "MLP input projection", index)
+    down = _projection(down, "MLP output projection", index)
     if not callable(act):
         raise UnsupportedBlockError("MLP has no activation", layer=index)
-    d_ff = int(gate.out_features)
-    if down.in_features != d_ff or (up is not None and up.out_features != d_ff):
+    d_ff = proj_out(gate)
+    if proj_in(down) != d_ff or (up is not None and proj_out(up) != d_ff):
         raise UnsupportedBlockError("MLP projections do not chain d→d_ff→d", layer=index)
     return DenseMLP(
         module=mlp, gate=gate, up=up, down=down,
@@ -521,4 +587,7 @@ __all__ = [
     "experts_call",
     "layer_anatomy",
     "model_anatomy",
+    "proj_in",
+    "proj_out",
+    "proj_weight",
 ]

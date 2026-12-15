@@ -78,8 +78,11 @@ class TorchRun:
 
 def run_torch(session: Any, expr: str, *, max_tokens: int = 32, prompt: str = PROMPT) -> TorchRun:
     """Greedy generation under ``expr`` on the torch executor, recorded."""
+    from drowse.model.arch import get_layers
+    from drowse.model.readout import get_final_norm
+
     model = session.model
-    layers = model.model.layers
+    layers = get_layers(model)
     n_layers = len(layers)
     manager = session._steering
     with session.steering(expr):
@@ -107,7 +110,7 @@ def run_torch(session: Any, expr: str, *, max_tokens: int = 32, prompt: str = PR
             layers[i].register_forward_pre_hook(layer_input(i), with_kwargs=True)
             for i in range(1, n_layers)
         ]
-        handles.append(model.model.norm.register_forward_pre_hook(final_norm))
+        handles.append(get_final_norm(model).register_forward_pre_hook(final_norm))
         handles.append(model.register_forward_pre_hook(top_pre, with_kwargs=True))
         handles.append(model.register_forward_hook(top_post, with_kwargs=True))
         begin = manager.begin_forward

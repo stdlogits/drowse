@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 import torch
 
-from drowse.model.anatomy import SparseMLP, experts_call, model_anatomy
+from drowse.model.anatomy import SparseMLP, experts_call, model_anatomy, proj_out, proj_weight
 from drowse.model.units import (
     UnitIndexError,
     attn_neuron_rows,
@@ -51,7 +51,7 @@ def _site(lay: Any, ref: Any) -> UnitSite:
                         ref.index, ref.index + 1, lay.d_ff, torch.zeros(1), sparse=sparse, anatomy=lay)
     if isinstance(ref, ExpertRef):
         return UnitSite(ref, "expert", ref.layer, mlp.experts, ref.index, ref.index + 1,
-                        mlp.n_experts, torch.zeros(lay.mixer.out.out_features), sparse=True, anatomy=lay)
+                        mlp.n_experts, torch.zeros(proj_out(lay.mixer.out)), sparse=True, anatomy=lay)
     if isinstance(ref, AttnNeuronRef):
         return UnitSite(ref, "attn", ref.layer, mixer.out, ref.index, ref.index + 1,
                         mixer.width, torch.zeros(1), anatomy=lay)
@@ -328,7 +328,7 @@ def test_groups_under_two_controls_compose_as_one(family: str) -> None:
     assert isinstance(mlp, SparseMLP)
     e = 1
     n = e * mlp.expert_dim + 2
-    mean = torch.linspace(-0.1, 0.1, lay.mixer.out.out_features)
+    mean = torch.linspace(-0.1, 0.1, proj_out(lay.mixer.out))
 
     def site(ref: Any) -> UnitSite:
         base = _site(lay, ref)
@@ -396,7 +396,7 @@ def test_attention_and_query_neuron_directions(family: str) -> None:
             with pytest.raises(UnitIndexError, match="not gated"):
                 attn_neuron_rows(lay)
         else:
-            out = mixer.out.weight.detach().float()
+            out = proj_weight(mixer.out).detach().float()
             gain = 1.0 if lay.mixer_out_norm is None else lay.mixer_out_norm.gain(device="cpu")[:, None]
             torch.testing.assert_close(attn_neuron_write(lay, 5), (gain * out)[:, 5])
             rows = attn_neuron_rows(lay)
