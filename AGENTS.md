@@ -58,9 +58,14 @@ the fit and metric math; stage 3, composition and lowering into one
 `Program` with per-forward control evaluation and an f64 reference executor;
 stage 4, the read side: the program's reads and typed gate sources, gate
 parsing, the geometry probe's attach algebra and f64 host read, unit reading
-scales and the lens family's depth weights and raise: see
+scales and the lens family's depth weights and raise; stage 5a, the
+melatonin executor's side as data: `Program.to_melatonin_wire` emits
+melatonin's hook-program wire v1 and `curved_wgsl` packs the per-row curved
+kernel, `drowse/generation/melatonin.py` is the reference host loop over
+melatonin-py, and `tests/melatonin/` checks it live against torch: see
 `drowse/steering/AGENTS.md`, `drowse/geometry/AGENTS.md`,
-`drowse/fit/AGENTS.md` and `drowse/readout/AGENTS.md`). The wasm build
+`drowse/fit/AGENTS.md` and `drowse/readout/AGENTS.md`). drowse-core never
+links melatonin. The wasm build
 exports the `_core` surface in camelCase over plain JSON values and typed
 arrays (`crates/drowse-core-wasm/src/lib.rs`, `fit.rs` and the `.d.ts`). Fit
 math is bit-identical between the wheel and wasm: `fit::math` routes every
@@ -124,6 +129,7 @@ drowse unit fetch MODEL [-f] | ls [MODEL] | rm MODEL -y        # neuron-lens cat
 pytest -q -m "not gpu"             # the CI suite (CPU)
 pytest -q -n auto -m "not perf"    # everything this machine can run
 pytest -m perf -p no:xdist         # the throughput gates, serially
+PYTHONPATH=~/Work/melatonin/python:~/Work/melatonin/python/build pytest -q -m melatonin -p no:xdist tests/melatonin   # live melatonin parity (Mac)
 ruff check . && pyright
 python scripts/generate_webui_types.py [--check]          # PYTHONPATH=. in a worktree
 cd webui && npm ci && npm run check && npm run build      # Node 24.x; commit drowse/web/dist

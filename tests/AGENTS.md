@@ -31,6 +31,7 @@ at a scratch directory, so nothing reaches `~/.drowse`.
 |---|---|
 | `gpu` | Needs CUDA or MPS; CI deselects it. `tests/gpu/test_smoke.py` (extract → steer → generate, and the perf gates), plus the `mps` params in `tests/model/test_model_numerics.py` and `tests/generation/test_generation_metadata.py`. |
 | `perf` | Wall-clock throughput, serial only: steered ≥ 85% of vanilla tok/s, ablation ≥ 80%, unit ablation ≥ 80%, the served dashboard ≥ 50% (about 63% on SmolLM2/MPS). |
+| `melatonin` | Live parity on melatonin-py (Metal/WebGPU), every test under `tests/melatonin/` (its conftest adds the marker); skipped when `melatonin_native` isn't importable, deselected in CI. Run with melatonin-py on `PYTHONPATH` (`~/Work/melatonin/python` and its `build/`) and `-p no:xdist`. `test_parity.py` runs torch CPU fp32 against the wire through `drowse/generation/melatonin.py` on tiny qwen3, gemma3_text and qwen3_moe checkpoints (per-layer `resid_post`, logits, 32 greedy tokens, frames, gate scores); `test_moe_prefill.py` the shut-gate MoE prefill at T = 512; `test_wire_roundtrip.py` melatonin's decoder on the emitted wire; `test_curved_kernel.py` the curved kernel against torch and the f64 reference. |
 
 Add a GPU test only for what a CPU run cannot show (device numerics, MPS
 kernels, throughput).

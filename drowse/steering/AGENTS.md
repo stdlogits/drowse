@@ -358,6 +358,37 @@ sums the always-on pure pushes for the compiled path. `SteeringPlan.lower`
 turns writes into ops for a device/dtype (memoized); `Program.residual(L)` /
 `units(L)` show what a plan lowered to.
 
+## The melatonin executor (drowse-core's wire)
+
+`Program.to_melatonin_wire(d_model, layers, residual_probes, sparse_down)`
+emits the same program as melatonin's hook-program wire v1 (DESIGN.md §2.5),
+as data; drowse-core never links melatonin. Per layer, unit writes then
+residual writes, then the reads: a dense unit write is `scale_shift_units`
+(`keep`, `shift`) on `mlp.act` / `attn.z`; a sparse one scales its neurons on
+`mlp.act` and experts on `mlp.expert_norm` and adds `Σ biasₙ·downₙ + Σ biasₑ`
+on `mlp.out` (the down columns `melatonin_down_needed` lists come from the
+host); unit writes start at absolute position 1 (the sink). A curved write is
+`custom_wgsl` running `curved_wgsl::pack_curved`'s kernel, one workgroup per
+row, its foot and warm flag in state slot `drowse.foot.{state}`. An affine
+write is `project_out{diag(s)·P, B}` (reading the pre-push residual) then one
+`add{push + (s⊙μP)·B}`. A gate read is `read_units` at the last position (a
+head behind a normed mixer also reads `attn.proj`), or a shared `resid_post`
+read per layer for a residual probe; a read nothing on the target serves is
+unbound and its gates stay shut. `MelatoninWire` carries each action's
+control, `mask(frame)` (melatonin's active mask) and where each read lands.
+What melatonin can't run raises `UnexecutableProgramError` (422): a sparse
+write behind a normed MLP output (`mlp.proj`), a query-neuron tap, a curved
+write past the kernel's limits. `drowse/generation/melatonin.py` drives it.
+
+Two places the executors disagree by construction, both on sparse layers: a
+sparse unit tap reads the unablated activation in torch (the tap recomputes
+it from the experts' input) but the written one on melatonin (reads follow
+writes), so a gate on a sparse unit whose own layer ablates it, or ablates
+one of its neurons, reads differently; and ablating an expert and one of its
+own neurons together compounds on melatonin (the expert's `keep` scales the
+neuron's edit) where torch adds both corrections from the unablated
+activations. Dense taps read the written activation on both.
+
 ### Gains
 
 `_normalize_shares_mean1` makes `Σ_L share_L = n_layers`, so a 1-layer or
