@@ -41,7 +41,7 @@ are robust, so a quiet layer is truly quiet: Qwen3-8B's L1 and L2 medians are
 0.009 and 0.014).  Over the neutral statistics ``m`` is the larger of the
 layer's and the model's typical scale, a floor that cannot collapse with the
 layer: Qwen3-8B's neutral L2 median is 0.0024 with 4,856 of 24,576 poles at
-0, and a quarter of it read an ordinary firing in the hundreds (``L2n7950+``
+0, and a quarter of it read an ordinary firing in the hundreds (``L2 mlp7950 +``
 at 849, 0.59x its catalog ``act_top``).  It is soft: no unit is cut, a pole
 with no scale at all reads over ``c · m``, and a unit at the median reads 3%
 lower than over its own scale.  ``activation_over_scale`` divides by it
@@ -103,7 +103,7 @@ ScaleSource = Literal["catalog", "neutral"]
 #: 0.33 and 0.47 (heads 0.13, 0.24, 0.45); 0.24% of neuron poles and 1.25% of
 #: heads sit below a quarter of the median.  A quarter leaves a typical unit
 #: within 3% of its own scale (11% at half the median) and holds the far tail
-#: (``L31n2394+`` at 0.024 of the median) to about four times the floor's
+#: (``L31 mlp2394 +`` at 0.024 of the median) to about four times the floor's
 #: reading instead of forty.
 SCALE_FLOOR_SHARE: float = _core.SCALE_FLOOR_SHARE
 

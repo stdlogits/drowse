@@ -17,18 +17,23 @@ from drowse import _core
 
 BIPOLAR_SEP = "."
 
-#: The reserved namespaces whose names are model units, the kinds
-#: neuron-lens catalogs: MLP neurons (:class:`NeuronRef`), attention heads
-#: (:class:`HeadRef`), OV neurons (:class:`AttnNeuronRef`), QK
-#: neurons (:class:`QueryNeuronRef`) and experts (:class:`ExpertRef`).  A unit
-#: name carries its layer.
-UNIT_NAMESPACES = frozenset(_core.UNIT_NAMESPACES)
-
 #: Instrument namespaces: atoms under them name instrument units (J-/S-lens
-#: tokens, SAE features, the model's units), not fitted concepts.  Their
-#: names skip slug canonicalization and take no variant, and no manifold may
-#: be authored under them.
+#: tokens, SAE features), not fitted concepts.  Their names skip slug
+#: canonicalization and take no variant, and no manifold may be authored
+#: under them.  A unit's layer (``L8/``) is reserved too:
+#: :func:`is_reserved_namespace`.
 RESERVED_NAMESPACES = frozenset(_core.RESERVED_NAMESPACES)
+
+
+def is_unit_namespace(namespace: str) -> bool:
+    """Whether ``namespace`` is a unit's layer, ``L<digits>`` (``L8``)."""
+    return _core.is_unit_namespace(namespace)
+
+
+def is_reserved_namespace(namespace: str) -> bool:
+    """Whether atoms under ``namespace`` name instrument units: one of
+    :data:`RESERVED_NAMESPACES`, or a unit's layer."""
+    return _core.is_reserved_namespace(namespace)
 
 
 def _slug(s: str) -> str:
@@ -56,6 +61,11 @@ def canonical_concept_name(concept: str, baseline: str | None = None) -> str:
 
 
 # -- unit references ----------------------------------------------------------
+#
+# A unit is written as neuron-lens.com addresses it, ``L<layer>/<id>``: a
+# neuron's id in lower case, its kind and index (``L8/mlp344``), a block's in
+# capitals, named by the weights it owns (a head ``L20/Q17``, an expert
+# ``L24/MLP17``).  ``str(ref)`` is that canonical name.
 
 
 @dataclass(frozen=True, order=True)
@@ -63,101 +73,107 @@ class _Unit:
     layer: int
     index: int
 
-    namespace: ClassVar[str]
-    letter: ClassVar[str]
+    kind: ClassVar[str]
     example: ClassVar[str]
-
-    def __str__(self) -> str:
-        return f"L{self.layer}{self.letter}{self.index}"
+    _token: ClassVar[str] = ""
 
     @property
-    def qualified(self) -> str:
-        """The namespaced atom, ``<namespace>/L<layer><letter><index>``."""
-        return f"{self.namespace}/{self}"
+    def token(self) -> str:
+        """The id's kind token (``mlp``, ``ov``, ``qk``, ``Q``/``V``, ``MLP``)."""
+        return self._token
+
+    def __str__(self) -> str:
+        return f"L{self.layer}/{self.token}{self.index}"
 
 
 @dataclass(frozen=True, order=True)
-class NeuronRef(_Unit):
+class MlpNeuronRef(_Unit):
     """MLP neuron ``index`` of block ``layer``: coordinate ``index`` of the
     down projection's input.  In a mixture-of-experts MLP the index runs
     over the experts' neurons, ``e·I + i`` for neuron ``i`` of expert ``e``
-    (the shared expert's last).  ``str(ref)`` is the canonical ``L8n344``."""
+    (the shared expert's last).  ``str(ref)`` is ``L8/mlp344``."""
 
-    namespace: ClassVar[str] = "neuron"
-    letter: ClassVar[str] = "n"
-    example: ClassVar[str] = "L8n344"
+    kind: ClassVar[str] = "mlp"
+    example: ClassVar[str] = "L8/mlp344"
+    _token: ClassVar[str] = "mlp"
 
 
 @dataclass(frozen=True, order=True)
 class HeadRef(_Unit):
-    """Head ``index`` of block ``layer``'s token mixer: a query head of its
-    attention, a value head of a linear-attention (Gated DeltaNet) layer.
-    ``str(ref)`` is the canonical ``L20h17``."""
+    """Head ``index`` of block ``layer``'s token mixer: an attention layer's
+    Q head (``L20/Q17``), or with ``deltanet`` a Gated DeltaNet's V head
+    (``L21/V19``), each named by the weights it owns."""
 
-    namespace: ClassVar[str] = "head"
-    letter: ClassVar[str] = "h"
-    example: ClassVar[str] = "L20h17"
+    deltanet: bool = False
 
+    kind: ClassVar[str] = "head"
+    example: ClassVar[str] = "L20/Q17"
 
-@dataclass(frozen=True, order=True)
-class AttnNeuronRef(_Unit):
-    """OV neuron ``index`` of block ``layer``: coordinate ``index`` of
-    a gated mixer's output projection's input, gate applied, so ``index =
-    h·d_head + c`` is channel ``c`` of head ``h``.  ``str(ref)`` is the
-    canonical ``L3a165`` (neuron-lens.com's ``/L3/ov165``)."""
-
-    namespace: ClassVar[str] = "attn"
-    letter: ClassVar[str] = "a"
-    example: ClassVar[str] = "L3a165"
+    @property
+    def token(self) -> str:
+        return "V" if self.deltanet else "Q"
 
 
 @dataclass(frozen=True, order=True)
-class QueryNeuronRef(_Unit):
-    """QK neuron ``index`` of a Gated DeltaNet layer ``layer``: key
-    channel ``c`` of key head ``h``, ``index = h·d_k + c``, a slot of the
-    layer's recurrent state, written on its key side and read on its query
-    side.  ``str(ref)`` is the canonical ``L7q440``."""
+class OvNeuronRef(_Unit):
+    """OV neuron ``index`` of block ``layer``: coordinate ``index`` of a
+    gated mixer's output projection's input, gate applied, so ``index =
+    h·d_head + c`` is channel ``c`` of head ``h``.  ``str(ref)`` is
+    ``L3/ov165``."""
 
-    namespace: ClassVar[str] = "query"
-    letter: ClassVar[str] = "q"
-    example: ClassVar[str] = "L7q440"
+    kind: ClassVar[str] = "ov"
+    example: ClassVar[str] = "L3/ov165"
+    _token: ClassVar[str] = "ov"
+
+
+@dataclass(frozen=True, order=True)
+class QkNeuronRef(_Unit):
+    """QK neuron ``index`` of a Gated DeltaNet layer ``layer``: key channel
+    ``c`` of key head ``h``, ``index = h·d_k + c``, a slot of the layer's
+    recurrent state, written on its key side and read on its query side.
+    ``str(ref)`` is ``L7/qk440``."""
+
+    kind: ClassVar[str] = "qk"
+    example: ClassVar[str] = "L7/qk440"
+    _token: ClassVar[str] = "qk"
 
 
 @dataclass(frozen=True, order=True)
 class ExpertRef(_Unit):
-    """Routed expert ``index`` of block ``layer``'s mixture-of-experts MLP
-    (a unit as a head is: its neurons are the MLP's).  ``str(ref)`` is the
-    canonical ``L5e12``."""
+    """Routed expert ``index`` of block ``layer``'s mixture-of-experts MLP,
+    an MLP of its own (a unit as a head is: its neurons are the MLP
+    layer's).  ``str(ref)`` is ``L24/MLP17``."""
 
-    namespace: ClassVar[str] = "expert"
-    letter: ClassVar[str] = "e"
-    example: ClassVar[str] = "L5e12"
+    kind: ClassVar[str] = "expert"
+    example: ClassVar[str] = "L24/MLP17"
+    _token: ClassVar[str] = "MLP"
 
 
-UnitRef = NeuronRef | HeadRef | AttnNeuronRef | QueryNeuronRef | ExpertRef
+UnitRef = MlpNeuronRef | HeadRef | OvNeuronRef | QkNeuronRef | ExpertRef
 
-#: The unit kinds with two poles, by the activation's sign (neurons,
-#: OV neurons, QK neurons); a head's or an expert's activation is a
-#: norm, one-signed.
-POLED_NAMESPACES = frozenset({"neuron", "attn", "query"})
+#: The unit kinds with two poles, by the activation's sign (MLP, OV and QK
+#: neurons); a head's or an expert's activation is a norm, one-signed.
+POLED_KINDS = frozenset({"mlp", "ov", "qk"})
 
 UNIT_TYPES: dict[str, type[UnitRef]] = {
-    cls.namespace: cls
-    for cls in (NeuronRef, HeadRef, AttnNeuronRef, QueryNeuronRef, ExpertRef)
+    cls.kind: cls
+    for cls in (MlpNeuronRef, HeadRef, OvNeuronRef, QkNeuronRef, ExpertRef)
 }
-assert set(UNIT_TYPES) == UNIT_NAMESPACES
+
+#: The unit kinds neuron-lens catalogs.
+UNIT_KINDS = frozenset(UNIT_TYPES)
 
 
-def parse_unit_ref(namespace: str, text: str) -> UnitRef:
-    """Parse the name after a unit namespace into its reference.
-
-    Accepts ``L8n344``, ``L20h17``, ``L3a165``, ``L7q440`` or ``L5e12`` in
-    any letter case (``l8N344``); leading zeros are dropped, so ``str`` of
-    the result is the canonical form.  The letter must match the namespace
-    (``neuron/`` ``n``, ``head/`` ``h``, ``attn/`` ``a``, ``query/`` ``q``,
-    ``expert/`` ``e``).  Raises :class:`~drowse.errors.UnitRefError` (400)
-    otherwise.  Whether the layer and index exist is checked against the
+def parse_unit_ref(text: str) -> UnitRef:
+    """Parse a unit's name, ``L<layer>/<id>``: ``L8/mlp344``, ``L3/ov165``,
+    ``L7/qk440``, ``L20/Q17`` or ``L21/V19``, ``L24/MLP17``.  The kind
+    token's case is exact (``mlp`` an MLP neuron, ``MLP`` an expert); leading
+    zeros are dropped, so ``str`` of the result is canonical.  Raises
+    :class:`~drowse.errors.UnitRefError` (400) otherwise.  Whether the unit
+    exists, and a head's letter matches its layer, is checked against the
     model, not here.  A layer or index past 2**32 counts as malformed.
     """
-    kind, layer, index = _core.parse_unit_ref(namespace, text)
+    kind, layer, index, deltanet = _core.parse_unit_ref(text)
+    if kind == "head":
+        return HeadRef(layer, index, deltanet)
     return UNIT_TYPES[kind](layer, index)

@@ -145,7 +145,7 @@ class _HeadGroup:
 
 def _signed(unit: TapUnit) -> bool:
     """Whether the unit's activation is signed with a scale per pole."""
-    return unit.site.kind in ("neuron", "attn")
+    return unit.site.kind in ("mlp", "ov")
 
 
 class UnitTap:

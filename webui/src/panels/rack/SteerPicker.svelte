@@ -108,7 +108,7 @@
    *  other kinds' indices). */
   function exists(ref: UnitRef): boolean {
     if (!architecture) return true;
-    const per = ref.kind === "neuron" ? architecture.neurons_per_layer : ref.kind === "head" ? architecture.heads_per_layer : null;
+    const per = ref.kind === "mlp" ? architecture.neurons_per_layer : ref.kind === "head" ? architecture.heads_per_layer : null;
     return ref.layer < architecture.layers && (per === null || ref.index < per);
   }
   const reply = $derived(uq?.mode === "active" && unitActivityAvailable() ? latestReply() : null);
@@ -144,11 +144,11 @@
     if (uq.mode === "word") {
       return (writers?.value?.hits ?? []).slice(0, 8).map((h) => {
         const pole = h.pole === "-" ? "-" : "+";
-        return { id: h.unit, kind: "neuron", pole, label: labelOf(h.unit, pole, h.label), value: signedValue(h.score) };
+        return { id: h.unit, kind: "mlp", pole, label: labelOf(h.unit, pole, h.label), value: signedValue(h.score) };
       });
     }
     return (active?.value?.top ?? []).slice(0, 8).map((t) => {
-      const pole = t.kind === "neuron" && t.peak < 0 ? "-" : "+";
+      const pole = t.kind === "mlp" && t.peak < 0 ? "-" : "+";
       return { id: t.unit, kind: t.kind, pole, label: labelOf(t.unit, pole, t.label), value: signedValue(t.peak) };
     });
   });

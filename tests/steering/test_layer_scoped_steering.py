@@ -478,8 +478,8 @@ def test_term_layers_refuse_a_clause_composition_refuses() -> None:
 
 @pytest.mark.usefixtures("isolated_home")
 def test_term_layers_place_a_unit_at_its_layer(tiny_session: Any) -> None:
-    where = tiny_session.steering("0.5 !neuron/L1n3 + !head/L2h0").term_layers()
+    where = tiny_session.steering("0.5 !L1/mlp3 + !L2/Q0").term_layers()
     assert where == {
-        "!neuron/L1n3": TermLayers((1,), (1.0,), (1,)),
-        "!head/L2h0": TermLayers((2,), (1.0,), (2,)),
+        "!L1/mlp3": TermLayers((1,), (1.0,), (1,)),
+        "!L2/Q0": TermLayers((2,), (1.0,), (2,)),
     }

@@ -85,8 +85,7 @@ def test_parsed_presets_are_the_preset_objects(name: str, preset: str) -> None:
     assert term.trigger is getattr(Trigger, preset)
 
 
-def test_unit_letters_agree_with_the_core() -> None:
-    for namespace, cls in UNIT_TYPES.items():
-        unit = parse_unit_ref(namespace, f"l12{cls.letter.upper()}34")
-        assert type(unit) is cls and str(unit) == f"L12{cls.letter}34"
-        assert unit.qualified == f"{namespace}/L12{cls.letter}34"
+def test_unit_kinds_agree_with_the_core() -> None:
+    for kind, cls in UNIT_TYPES.items():
+        unit = parse_unit_ref(cls.example)
+        assert type(unit) is cls and unit.kind == kind and str(unit) == cls.example

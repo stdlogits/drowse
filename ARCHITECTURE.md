@@ -214,8 +214,8 @@ Python, YAML `vectors:`, HTTP, CLI and recipes parse through
 `steering/grammar.py::parse_expr`, and `format_expr` round-trips it, so every
 stamped `str(steering)` replays. Terms are pushes, Mahalanobis projections
 (`a~b`, `a|b`), LEACE ablations (`!a`), manifold positions (`M%label`),
-instrument atoms (`jlens/`, `slens/`, `sae/`) and units (`neuron/`, `attn/`,
-`!head/`, `!expert/`),
+instrument atoms (`jlens/`, `slens/`, `sae/`) and units (`L8/mlp344`, `L3/ov165`,
+`!L20/Q17`, `!L24/MLP17`),
 each with an optional layer clause and trigger. The authoritative grammar is
 in `drowse/steering/AGENTS.md`.
 

@@ -46,7 +46,7 @@ function atomMode(target: string): "jlens" | "slens" | "sae" | null {
 }
 
 function isUnit(target: string): boolean {
-  return /^(?:neuron|head|attn|query|expert)\//u.test(target);
+  return /^L\d+\//u.test(target);
 }
 
 /** A catalog row by the name a term writes (``ns/name`` or a bare name). */

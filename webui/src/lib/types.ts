@@ -18,7 +18,7 @@
 export * from "./types.gen";
 
 import type {
-  AttnReadJSON,
+  OvNeuronReadJSON,
   CastMemberJSON,
   ExpertReadJSON,
   GeometryProbeInfo,
@@ -30,9 +30,9 @@ import type {
   LensReadoutLayerJSON,
   LoomNodeJSON,
   MeasurementsEnvelopeJSON,
-  NeuronReadJSON,
+  MlpNeuronReadJSON,
   ProbeReadingJSON,
-  QueryReadJSON,
+  QkNeuronReadJSON,
   SaeFeatureJSON,
   SaeLiveState,
   SaeProbeInfo,
@@ -442,7 +442,7 @@ export interface ExtractRequest {
 export type ProbeInfo = GeometryProbeInfo | LensProbeInfo | SaeProbeInfo | UnitsProbeInfo;
 
 /** One unit read from its weights (``units/read``), by its ``kind``. */
-export type UnitReadJSON = NeuronReadJSON | HeadReadJSON | AttnReadJSON | QueryReadJSON | ExpertReadJSON;
+export type UnitReadJSON = MlpNeuronReadJSON | HeadReadJSON | OvNeuronReadJSON | QkNeuronReadJSON | ExpertReadJSON;
 
 /** Body for ``POST /drowse/v1/sessions/{id}/probes`` — attach any probe
  *  shape by selector (the same ``[ns/]name[:variant]`` the ``%`` steering
@@ -1015,7 +1015,7 @@ export interface SaeSteerEntry extends SteerTiming {
   enabled: boolean;
 }
 
-/** One MLP neuron or attention head (``neuron/L31n4410``, ``head/L28h12``: the rack key).  A
+/** One MLP neuron or attention head (``L31/mlp4410``, ``L28/Q12``: the rack key).  A
  *  unit carries its own layer, so it takes no layer clause.  A neuron pushes along its write (the
  *  sign of ``alpha`` picks the pole) or is silenced; a head has no single write direction and is
  *  only ever silenced (``ablate`` is always true).  Silencing replaces the unit's activation by

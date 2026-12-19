@@ -17,7 +17,7 @@ catalogs. Unit ablation's hooks (`UnitOp`, `SparseUnitOp`) live in
 | `runtime.py` | `UnitsRuntime` (the anatomy once, `check`, `count`, `site`, `write_profile`, `stats`, `scales`; the dense `spec`/`block` for head reads), `UnitSite`, `UnitsUnavailableError` (422), `unit_ref` |
 | `capture.py` | `UnitTap` (one forward hook per touched module, a device ring, post-forward values), `TapUnit`, `SCALE_FLOOR` |
 | `instrument.py` | `UnitsInstrument` (`session.units`), `UnitsRun` |
-| `reads.py` | `UnitReader` (static reads, `top`, `find`, `stats`), the result types (`NeuronRead`, `HeadRead`, `AttnRead`, `QueryRead`, `ExpertRead`, `Firing`, `TopResult`, `FindResult`, ...), `ContrastCache`/`ContrastStats`, `own_token_z`, `copy_score`, `token_logits` |
+| `reads.py` | `UnitReader` (static reads, `top`, `find`, `stats`), the result types (`MlpNeuronRead`, `HeadRead`, `OvNeuronRead`, `QkNeuronRead`, `ExpertRead`, `Firing`, `TopResult`, `FindResult`, ...), `ContrastCache`/`ContrastStats`, `own_token_z`, `copy_score`, `token_logits` |
 | `catalog.py` | the neuron-lens catalog: `fetch_catalog`, `catalog_status`, `list_catalogs`, `remove_catalog`, `UnitCatalog`, `CatalogBinding` (the session's view), `unit_url`, `LABEL_CREDIT` |
 
 Layer 7, beside `lens` and `sae`: imports `model`, `store`, `readout`, `lens` and
@@ -29,13 +29,16 @@ drowse.ai's offline unit packs call `UnitReader.population_artifacts`,
 
 ## The units
 
-A unit reference is a `naming` ref: `NeuronRef` (`neuron/L8n344`), `HeadRef`
-(`head/L20h17`), `AttnNeuronRef` (`attn/L3a165`), `QueryNeuronRef`
-(`query/L7q440`), `ExpertRef` (`expert/L5e12`); `parse_unit_ref`. The
-namespaces and letters are drowse's (neuron-lens.com's before it renamed its
-kinds MLP, OV and QK neurons; drowse kept them rather than change the steering
-grammar, its recipes and drowse.ai), and `catalog.unit_url` maps each to the
-site's address. Definitions follow neuron-lens (`design.md` "The units",
+A unit reference is a `naming` ref: `MlpNeuronRef` (`L8/mlp344`), `HeadRef`
+(`L20/Q17`, or `L21/V19` with `deltanet` set), `OvNeuronRef` (`L3/ov165`),
+`QkNeuronRef` (`L7/qk440`), `ExpertRef` (`L5/MLP12`); `parse_unit_ref`, and
+`str` of a ref is its canonical name. The name is neuron-lens.com's address
+for the unit: units in lower case (`mlp`, `ov`, `qk` neurons), blocks in
+capitals named by the weights they own (an attention layer's Q head, a Gated
+DeltaNet's V head, an expert's `MLP`), so `catalog.unit_url` is the site, a
+slash and the name. A head's letter says its layer's mixer, which only the
+model knows: `UnitsRuntime.ref` names a head by its layer, and `check` refuses
+the wrong letter and names the right one. Definitions follow neuron-lens (`design.md` "The units",
 `ov_neurons.py`, `qk_neurons.py`, `experts.py`):
 
 - neuron `n` of block `L` is coordinate `n` of the down projection's input,
@@ -162,7 +165,7 @@ the lens and SAE do.
 **The tap.** A bound run owns a `UnitTap` only while something reads it: the
 attached probes when a per-token consumer (`ReadRequest.live`) or the final
 aggregate reads them, plus every unit a gate names. A gate needs no attached
-probe: `@when:neuron/L8n344 > 2` reads the unit for the gate alone, and an
+probe: `@when:L8/mlp344 > 2` reads the unit for the gate alone, and an
 unknown unit there is a 400 at generation preflight (`ReadPlane.resolve_gates`).
 A gate reads the model's state, not our intervention's echo, so the tap
 reads each unit before the forward's writes at its site (`drowse-core/DESIGN.md`
@@ -220,15 +223,15 @@ through the R lens. Details: `drowse/loom/AGENTS.md`.
 
 ## Steering
 
-- **Push.** `alpha neuron/L8n344` and `alpha attn/L3a165` resolve through the
-  registry's `neuron` / `attn` atom resolvers to `register_direction`: the `+`
+- **Push.** `alpha L8/mlp344` and `alpha L3/ov165` resolve through the
+  registry's unit resolver to `register_direction`: the `+`
   pole's write (`neuron_write`, `attn_neuron_write`) at layer `L`, registered as
-  profile `neuron/L8n344`, then folded, normalized and pushed like a one-layer
+  profile `L8/mlp344`, then folded, normalized and pushed like a one-layer
   `jlens/` atom at the layer's output (the one kernel, the affine fast path). A
   negative alpha pushes along the `-` pole's write. Heads, experts and QK
   neurons have no single write direction, so they have no push (the grammar
   says so).
-- **Ablation.** `alpha !neuron/...`, `!head/...`, `!attn/...`, `!expert/...`
+- **Ablation.** `alpha !L8/mlp344`, `!L20/Q17` (`!L21/V19`), `!L3/ov165`, `!L24/MLP17`
   (`UnitAblationTerm`) compose via `UnitsRuntime.site` into
   `SteeringPlan.add_unit_ablation`. A dense site lowers to one `UnitOp` per
   (module, trigger): `x <- x (.) keep + bias` on the projection's input,
@@ -240,7 +243,7 @@ through the R lens. Details: `drowse/loom/AGENTS.md`.
   (an expert's whole weighted output). An expert ablated with one of its own
   neurons scales the neuron's edit by its keep (the neuron acts inside the
   expert), and triggers that fire together compose the same way.
-  `!query/...` is a 422: its activation is
+  `!L7/qk440` is a 422: its activation is
   inside the recurrence. Position 0 is skipped, since the unit means count
   from position 1 and substituting there would put an out-of-distribution value
   at the sink; every other position is ablated, prefill included. The driver
@@ -288,14 +291,14 @@ reads are uncentred (only residual reads centre on the neutral mean).
   sparse MLPs): firing and label, its OV and inputs absent with why (a DeltaNet
   value head's write is filled from its memory, so it has no OV map; the
   softmax heads of such models wait on an anatomy-based OV read).
-- **attn** (`AttnRead`): per pole the write `+-W_O[:, n]` at `mid` and the
+- **attn** (`OvNeuronRead`): per pole the write `+-W_O[:, n]` at `mid` and the
   value row (its KV head's `W_V` row; a DeltaNet's own, the convolution's taps
   summed) at `L-1` out, and the gate row (`q_proj`'s gate half; a DeltaNet's
   `z`) with the head's shared gate direction projected out (`gate_shared` the
   full row's cosine with it; neuron-lens projects in its metric, drowse in the
   plain one). At L0 the input reads rank tokens by `r^ . e~_v` (S) and the R
   half is absent.
-- **query** (`QueryRead`): per pole the key and query rows (each times its
+- **query** (`QkNeuronRead`): per pole the key and query rows (each times its
   convolution's taps summed and the input norm's gain) at `L-1` out; firing
   from the catalog (`k_*`/`q_*` columns), no neutral statistics.
 - **expert** (`ExpertRead`): its neurons' range, firing (neutral `out_top`,
@@ -369,11 +372,10 @@ another format, repository or commit is not read (fetch again with `-f`).
 `pole_tops(kind, layer, column)` and `expert_tops()` give the per-kind
 `act_top`/`out_top` a reading scale divides by. Every label carries
 `LABEL_CREDIT` ("Labels by Claude Haiku 5.5") and the unit's page,
-`https://neuron-lens.com/<slug>/L<layer>/<address><index>` (`unit_url`): units
-in lower case, `mlp344`, `ov165`, `qk440`; blocks in capitals, named by the
-weights they own, an expert `MLP12` and a head `Q17`, or `V17` on a Gated
-DeltaNet layer (a value head), the binding's QK neuron tables marking those
-layers (`UnitCatalog.deltanet_layers`). An uncatalogued model is `NoUnitCatalogError` (404); reading
+`https://neuron-lens.com/<slug>/<unit>` (`unit_url`): a unit's drowse name is
+its address on the site, so `L8/mlp344` is `…/qwen3-8b/L8/mlp344`, and a
+DeltaNet layer's head, which the runtime names `L21/V19`, lands on its V head's
+page. An uncatalogued model is `NoUnitCatalogError` (404); reading
 or fetching needs pyarrow (`drowse.ai[hf]`), else `UnitCatalogDependencyError`
 (503).
 `CatalogBinding` opens lazily and checks `catalog.json`'s on-disk identity (inode,

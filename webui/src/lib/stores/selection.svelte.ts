@@ -1,6 +1,6 @@
 // What the workbench's Inspector shows: whatever is selected. Nothing selected shows the
 // instruments; a token its drilldown; a probe its trace and geometry; a unit (a neuron or a head,
-// ``{ kind: "unit", id: "neuron/L8n344" }``) its view. The steering term whose editor is open
+// ``{ kind: "unit", id: "L8/mlp344" }``) its view. The steering term whose editor is open
 // under the recipe's chips (``termOpen``) is apart from the selection: opening one (a chip, or a
 // Push or Silence on an instrument's row) keeps the view the Inspector shows.
 //

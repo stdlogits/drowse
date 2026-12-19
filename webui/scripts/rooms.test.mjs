@@ -200,7 +200,7 @@ try {
   assert.match(read("panels/rooms/UnitsRoom.svelte"), />No reply yet<[^]*?goto\("workbench"\)\}>Workbench</);
   // A search by ID chooses its unit: the detail never keeps an earlier pick beside the searched row
   // (a neuron or head also turns the atlas to its kind; the other kinds keep the atlas as it is).
-  assert.match(read("panels/rooms/UnitsRoom.svelte"), /const ref = q\.mode === "id" \? q\.ref : null;\s*if \(ref\) untrack\(\(\) => \{[^}]*sel = ref\.id; layer = ref\.layer; if \(ref\.kind === "neuron" \|\| ref\.kind === "head"\) kind = ref\.kind;/);
+  assert.match(read("panels/rooms/UnitsRoom.svelte"), /const ref = q\.mode === "id" \? q\.ref : null;\s*if \(ref\) untrack\(\(\) => \{[^}]*sel = ref\.id; layer = ref\.layer; if \(ref\.kind === "mlp" \|\| ref\.kind === "head"\) kind = ref\.kind;/);
   assert.doesNotMatch(read("panels/rooms/LensRoom.svelte"), /The lenses read here once/);
   assert.match(read("panels/rooms/LensRoom.svelte"), />No reply yet<[^]*?goto\("workbench"\)\}>Workbench</);
   assert.doesNotMatch(read("panels/manifold/ProbeGeometryPlot.svelte"), /the trail draws while a reply streams/);

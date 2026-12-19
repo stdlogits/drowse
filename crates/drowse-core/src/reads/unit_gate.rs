@@ -82,20 +82,20 @@ impl UnitGate {
                 Ok(())
             } else {
                 Err(value(format!(
-                    "a {} gate takes {n} scale value(s), got {}",
-                    kind.namespace(),
+                    "{} gates take {n} scale value(s), got {}",
+                    kind.noun(),
                     scale.len()
                 )))
             }
         };
         if kind != UnitKind::Head && (gram.is_some() || norm.is_some()) {
             return Err(value(format!(
-                "only a head gate takes a gram and a norm, not a {}",
-                kind.namespace()
+                "only a head gate takes a gram and a norm, not {} gates",
+                kind.noun()
             )));
         }
         match kind {
-            UnitKind::Neuron | UnitKind::Attn => {
+            UnitKind::Mlp | UnitKind::Ov => {
                 arity(2)?;
                 Ok(UnitGate::Pole {
                     kind,
@@ -124,7 +124,7 @@ impl UnitGate {
                     norm,
                 })
             }
-            UnitKind::Query => Err(value("no gate reading for a query unit")),
+            UnitKind::Qk => Err(value("no gate reading for a QK neuron")),
         }
     }
 
@@ -205,11 +205,11 @@ mod tests {
 
     #[test]
     fn poles_pick_by_sign_and_floor() {
-        let neuron = gate(UnitKind::Neuron, &[2.0, 4.0]);
+        let neuron = gate(UnitKind::Mlp, &[2.0, 4.0]);
         assert_eq!(neuron.score(&[1.0], None).unwrap(), 0.5);
         assert_eq!(neuron.score(&[-2.0], None).unwrap(), -0.5);
         assert_eq!(neuron.score(&[0.0], None).unwrap(), 0.0);
-        let attn = gate(UnitKind::Attn, &[0.0, 1.0]);
+        let attn = gate(UnitKind::Ov, &[0.0, 1.0]);
         assert_eq!(attn.score(&[3e-6], None).unwrap(), 3e-6 / UNIT_SCALE_FLOOR);
         // A NaN activation takes the minus pole, as `x >= 0` is false.
         assert!(neuron.score(&[f64::NAN], None).unwrap().is_nan());
@@ -245,13 +245,13 @@ mod tests {
         let err = |kind, scale: &[f64], gram: Option<Vec<f64>>| {
             UnitGate::new(kind, scale, gram, None).unwrap_err().message
         };
-        assert!(err(UnitKind::Neuron, &[1.0], None).contains("takes 2 scale"));
+        assert!(err(UnitKind::Mlp, &[1.0], None).contains("take 2 scale"));
         assert!(err(UnitKind::Head, &[1.0], None).contains("write gram"));
         assert!(err(UnitKind::Head, &[1.0], Some(vec![1.0; 3])).contains("square"));
         assert!(err(UnitKind::Expert, &[1.0], Some(vec![1.0])).contains("only a head"));
-        assert!(err(UnitKind::Query, &[1.0, 1.0], None).contains("query"));
-        let g = gate(UnitKind::Neuron, &[2.0, 4.0]);
-        assert_eq!((g.kind(), g.scale()), (UnitKind::Neuron, vec![2.0, 4.0]));
+        assert!(err(UnitKind::Qk, &[1.0, 1.0], None).contains("QK neuron"));
+        let g = gate(UnitKind::Mlp, &[2.0, 4.0]);
+        assert_eq!((g.kind(), g.scale()), (UnitKind::Mlp, vec![2.0, 4.0]));
         assert!(g.score(&[], None).is_err());
     }
 }

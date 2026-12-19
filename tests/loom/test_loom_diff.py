@@ -229,6 +229,6 @@ def test_steering_delta_manifold_label_term():
 
 
 def test_steering_delta_unit_ablation_term():
-    # ``!neuron/…`` lands as a UnitAblationTerm; the label reads its .coeff.
-    label = steering_delta("!neuron/L1n2", "0.5 !neuron/L1n2")
-    assert "-0.5" in label and "neuron/L1n2" in label
+    # ``!L8/mlp344`` lands as a UnitAblationTerm; the label reads its .coeff.
+    label = steering_delta("!L1/mlp2", "0.5 !L1/mlp2")
+    assert "-0.5" in label and "L1/mlp2" in label

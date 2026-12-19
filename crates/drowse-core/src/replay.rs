@@ -43,6 +43,7 @@ use crate::melatonin::wire::{Action, Envelope, HOOK_WIRE_FORMAT, Positions, Work
 use crate::melatonin::{
     MelatoninSites, SparseDownRows, WireRead, WireState, action_active, emit_program_into,
 };
+use crate::naming::{UnitKind, UnitRef};
 use crate::program::{ControlId, Fire, Program};
 use crate::reads::UNIT_SCALE_FLOOR;
 
@@ -265,22 +266,19 @@ pub struct ActivitySpan {
 /// Which unit kind an activity entry addresses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ActivityKind {
-    Neuron,
+    Mlp,
     Head,
 }
 
 impl ActivityKind {
     pub fn as_str(self) -> &'static str {
-        match self {
-            ActivityKind::Neuron => "neuron",
-            ActivityKind::Head => "head",
-        }
+        self.unit_kind().name()
     }
 
-    pub fn unit_name(self, layer: u32, index: u32) -> String {
+    pub fn unit_kind(self) -> UnitKind {
         match self {
-            ActivityKind::Neuron => format!("neuron/L{layer}n{index}"),
-            ActivityKind::Head => format!("head/L{layer}h{index}"),
+            ActivityKind::Mlp => UnitKind::Mlp,
+            ActivityKind::Head => UnitKind::Head,
         }
     }
 }
@@ -296,6 +294,8 @@ pub struct ActivityTrace {
 /// Per-layer inputs for unit activity reduction.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActivityLayer {
+    /// A Gated DeltaNet layer: its heads are V heads (`L21/V19`), not Q heads.
+    pub deltanet: bool,
     pub d_ff: u32,
     pub n_heads: u32,
     pub head_dim: u32,
@@ -335,14 +335,21 @@ pub struct ActivityPeak {
     pub kind: ActivityKind,
     pub layer: u32,
     pub index: u32,
+    /// A V head's peak (its layer is a Gated DeltaNet's).
+    pub deltanet: bool,
     pub peak: f32,
     pub raw_index: u32,
     pub rank: f32,
 }
 
 impl ActivityPeak {
-    pub fn unit_name(&self) -> String {
-        self.kind.unit_name(self.layer, self.index)
+    pub fn unit(&self) -> UnitRef {
+        UnitRef {
+            kind: self.kind.unit_kind(),
+            layer: self.layer,
+            index: self.index,
+            deltanet: self.deltanet,
+        }
     }
 }
 
@@ -383,6 +390,7 @@ pub struct ActivityLayout {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActivityLayerLayout {
     pub layer: u32,
+    pub deltanet: bool,
     pub d_ff: u32,
     pub n_heads: u32,
     pub neuron_peak_off: u32,
@@ -643,7 +651,7 @@ pub fn build_activity_wire_with_steering(
             return Err(request_err("units names a unit twice"));
         }
         match tr.kind {
-            ActivityKind::Neuron => {
+            ActivityKind::Mlp => {
                 if tr.index >= plan.layers[l].d_ff {
                     return Err(value_err(format!(
                         "trace neuron {} out of range at layer {} (d_ff={})",
@@ -758,6 +766,7 @@ pub fn build_activity_wire_with_steering(
     for (l, layer) in plan.layers.iter().enumerate() {
         layer_layouts.push(ActivityLayerLayout {
             layer: l as u32,
+            deltanet: layer.deltanet,
             d_ff: layer.d_ff,
             n_heads: layer.n_heads,
             neuron_peak_off: neuron_peak_offs[l],
@@ -1131,9 +1140,10 @@ pub fn decode_activity(
                 if rp1 > 0.0 {
                     let peak = vals[idx];
                     neuron_heap.push(ActivityPeak {
-                        kind: ActivityKind::Neuron,
+                        kind: ActivityKind::Mlp,
                         layer: ll.layer,
                         index: idx as u32,
+                        deltanet: false,
                         peak,
                         raw_index: (rp1 as u32) - 1,
                         rank: peak.abs(),
@@ -1154,6 +1164,7 @@ pub fn decode_activity(
                         kind: ActivityKind::Head,
                         layer: ll.layer,
                         index: idx as u32,
+                        deltanet: ll.deltanet,
                         peak,
                         raw_index: (rp1 as u32) - 1,
                         rank: peak.abs(),
@@ -1284,6 +1295,7 @@ mod tests {
         let plan = ActivityPlan {
             layers: vec![
                 ActivityLayer {
+                    deltanet: false,
                     d_ff: 3,
                     n_heads: 2,
                     head_dim: 4,
@@ -1294,6 +1306,7 @@ mod tests {
                     head_grams: vec![0.0; 2 * 4 * 4],
                 },
                 ActivityLayer {
+                    deltanet: true,
                     d_ff: 2,
                     n_heads: 1,
                     head_dim: 4,
@@ -1312,7 +1325,7 @@ mod tests {
             }],
             traces: vec![
                 ActivityTrace {
-                    kind: ActivityKind::Neuron,
+                    kind: ActivityKind::Mlp,
                     layer: 0,
                     index: 2,
                 },
@@ -1337,7 +1350,7 @@ mod tests {
         let mut st = vec![0.0f32; wire.state_len];
         let l0 = &wire.layout.layers[0];
         let l1 = &wire.layout.layers[1];
-        // L0 neurons: n0=-2.0 @ row 1, n1=2.0 @ row 3 (tie in |val| -> L0n0 wins!), n2=never seen
+        // L0 neurons: n0=-2.0 @ row 1, n1=2.0 @ row 3 (tie in |val| -> L0/mlp0 wins!), n2=never seen
         st[l0.neuron_peak_off as usize] = -2.0;
         st[l0.neuron_peak_off as usize + 3] = 2.0; // row 1 + 1
         st[l0.neuron_peak_off as usize + 1] = 2.0;
@@ -1347,7 +1360,7 @@ mod tests {
         st[l1.neuron_peak_off as usize + 2] = 1.0; // row 0 + 1
         st[l1.neuron_peak_off as usize + 1] = 3.5;
         st[l1.neuron_peak_off as usize + 3] = 5.0; // row 4 + 1
-        // Heads: L0h0=1.5 @ row 2, L0h1=never seen, L1h0=1.5 @ row 0 (tie -> L0h0 wins!)
+        // Heads: L0/Q0=1.5 @ row 2, L0/Q1=never seen, L1/V0=1.5 @ row 0 (tie -> L0/Q0 wins!; layer 1 is a DeltaNet)
         st[l0.head_peak_off as usize] = 1.5;
         st[l0.head_peak_off as usize + 2] = 3.0;
         st[l1.head_peak_off as usize] = 1.5;
@@ -1368,17 +1381,17 @@ mod tests {
         let summary: Vec<_> = res
             .top
             .iter()
-            .map(|p| (p.unit_name(), p.peak, p.raw_index))
+            .map(|p| (p.unit().to_string(), p.peak, p.raw_index))
             .collect();
         assert_eq!(
             summary,
             vec![
-                ("neuron/L1n1".to_owned(), 3.5, 4),
-                ("neuron/L0n0".to_owned(), -2.0, 1),
-                ("neuron/L0n1".to_owned(), 2.0, 3),
-                ("neuron/L1n0".to_owned(), 0.0, 0),
-                ("head/L0h0".to_owned(), 1.5, 2),
-                ("head/L1h0".to_owned(), 1.5, 0),
+                ("L1/mlp1".to_owned(), 3.5, 4),
+                ("L0/mlp0".to_owned(), -2.0, 1),
+                ("L0/mlp1".to_owned(), 2.0, 3),
+                ("L1/mlp0".to_owned(), 0.0, 0),
+                ("L0/Q0".to_owned(), 1.5, 2),
+                ("L1/V0".to_owned(), 1.5, 0),
             ]
         );
         assert_eq!(res.traces[0], vec![0.0, 0.0, -0.75, 0.0, 0.0]);
@@ -1393,6 +1406,7 @@ mod tests {
     #[test]
     fn activity_plan_rejects_invalid_inputs() {
         let good_layer = ActivityLayer {
+            deltanet: false,
             d_ff: 2,
             n_heads: 1,
             head_dim: 4,
@@ -1413,12 +1427,12 @@ mod tests {
             }],
             traces: vec![
                 ActivityTrace {
-                    kind: ActivityKind::Neuron,
+                    kind: ActivityKind::Mlp,
                     layer: 0,
                     index: 0,
                 },
                 ActivityTrace {
-                    kind: ActivityKind::Neuron,
+                    kind: ActivityKind::Mlp,
                     layer: 0,
                     index: 0,
                 },
@@ -1477,6 +1491,7 @@ mod tests {
         // head_dim > MAX_HEAD_DIM -> Unexecutable error.
         let huge_hd = ActivityPlan {
             layers: vec![ActivityLayer {
+                deltanet: false,
                 d_ff: 0,
                 n_heads: 1,
                 head_dim: MAX_HEAD_DIM + 1,

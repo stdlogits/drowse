@@ -11,7 +11,7 @@ import torch
 
 from drowse.model.blocks import model_spec
 from drowse.model.units import neuron_write
-from drowse.naming import NeuronRef
+from drowse.naming import MlpNeuronRef
 from tests.support.anatomy import lay
 
 pytestmark = pytest.mark.usefixtures("isolated_home")
@@ -21,17 +21,17 @@ _BASE = "/drowse/v1/sessions/default/instruments/units"
 
 def test_read_answers_the_unit_view(tiny_session: Any, app_client: Any) -> None:
     client = app_client(tiny_session)
-    resp = client.get(f"{_BASE}/read", params={"unit": "neuron/L1n3", "k": 3})
+    resp = client.get(f"{_BASE}/read", params={"unit": "L1/mlp3", "k": 3})
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body == tiny_session.units.read("neuron/L1n3", k=3).to_dict()
-    assert body["kind"] == "neuron" and len(body["poles"]) == 2
-    head = client.get(f"{_BASE}/read", params={"unit": "head/L2h1", "hide_hubs": "true"}).json()
+    assert body == tiny_session.units.read("L1/mlp3", k=3).to_dict()
+    assert body["kind"] == "mlp" and len(body["poles"]) == 2
+    head = client.get(f"{_BASE}/read", params={"unit": "L2/Q1", "hide_hubs": "true"}).json()
     assert head["kind"] == "head" and set(head["inputs"]) == {"query", "key", "value"}
-    bad = client.get(f"{_BASE}/read", params={"unit": "neuron/L1n9999"})
+    bad = client.get(f"{_BASE}/read", params={"unit": "L1/mlp9999"})
     assert bad.status_code == 400 and "outside block 1" in bad.json()["detail"]
     assert client.get(f"{_BASE}/read", params={"unit": "honest"}).status_code == 400
-    assert client.get(f"{_BASE}/read", params={"unit": "neuron/L1n1", "k": 0}).status_code == 400
+    assert client.get(f"{_BASE}/read", params={"unit": "L1/mlp1", "k": 0}).status_code == 400
 
 
 def test_top_and_find(tiny_session: Any, app_client: Any) -> None:
@@ -47,9 +47,9 @@ def test_top_and_find(tiny_session: Any, app_client: Any) -> None:
     found = client.post(f"{_BASE}/find", json={"vector": w.tolist(), "layer": 2, "k": 2})
     assert found.status_code == 200, found.text
     row = found.json()["layers"]["2"]
-    assert row["neurons"][0]["unit"] == "neuron/L2n5" and row["neurons"][0]["pole"] == "+"
-    by_selector = client.post(f"{_BASE}/find", json={"selector": "neuron/L1n7", "k": 1}).json()
-    assert by_selector["layers"]["1"]["neurons"][0]["unit"] == "neuron/L1n7"
+    assert row["neurons"][0]["unit"] == "L2/mlp5" and row["neurons"][0]["pole"] == "+"
+    by_selector = client.post(f"{_BASE}/find", json={"selector": "L1/mlp7", "k": 1}).json()
+    assert by_selector["layers"]["1"]["neurons"][0]["unit"] == "L1/mlp7"
     for bad in ({}, {"selector": "x", "vector": [1.0]}, {"vector": [1.0, 2.0]},
                 {"vector": [1.0, 2.0], "layer": 1}, {"selector": "x", "extra": 1}):
         assert client.post(f"{_BASE}/find", json=bad).status_code == 400, bad
@@ -93,10 +93,10 @@ def test_catalog_status_and_fetch_preparation(
 
 
 def test_find_on_a_whitened_selector_matches_lens_decompose(tiny_session: Any) -> None:
-    out = tiny_session.lens.decompose("neuron/L1n4", dictionary="neurons", k=2)
-    assert out[1][1][0][0] == NeuronRef(layer=1, index=4).qualified
+    out = tiny_session.lens.decompose("L1/mlp4", dictionary="neurons", k=2)
+    assert out[1][1][0][0] == str(MlpNeuronRef(layer=1, index=4))
     assert out[1][0] == pytest.approx(1.0, abs=1e-4)
-    find = tiny_session.units.find("neuron/L1n4", k=2).to_dict()
+    find = tiny_session.units.find("L1/mlp4", k=2).to_dict()
     assert find["layers"]["1"]["neurons"][0]["coeff"] == pytest.approx(out[1][1][0][1], rel=1e-5)
     with pytest.raises(Exception, match="residual-width"):
         tiny_session.units.find(torch.ones(3), layer=1)
@@ -106,14 +106,14 @@ def test_labels_route_answers_the_binding_and_refuses_bad_units(
     tiny_session: Any, app_client: Any,
 ) -> None:
     client = app_client(tiny_session)
-    resp = client.get(f"{_BASE}/labels", params={"units": "neuron/L1n3, head/L2h1"})
+    resp = client.get(f"{_BASE}/labels", params={"units": "L1/mlp3, L2/Q1"})
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body == tiny_session.units.labels(["neuron/L1n3", "head/L2h1"])
+    assert body == tiny_session.units.labels(["L1/mlp3", "L2/Q1"])
     assert body["labels"] == [] and body["catalog"]["bound"] is False
     assert "no neuron-lens catalog" in body["catalog"]["reason"]
-    bad = client.get(f"{_BASE}/labels", params={"units": "neuron/L1n9999"})
+    bad = client.get(f"{_BASE}/labels", params={"units": "L1/mlp9999"})
     assert bad.status_code == 400 and "outside block 1" in bad.json()["detail"]
     assert client.get(f"{_BASE}/labels", params={"units": " , "}).status_code == 400
-    many = ",".join(f"neuron/L1n{i % 8}" for i in range(129))
+    many = ",".join(f"L1/mlp{i % 8}" for i in range(129))
     assert client.get(f"{_BASE}/labels", params={"units": many}).status_code == 400

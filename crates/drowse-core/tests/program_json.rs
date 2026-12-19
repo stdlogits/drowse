@@ -88,7 +88,7 @@ fn curved(control: u32, domain: Domain, foot: u32, sigma: bool, phase: f32) -> R
 
 /// Every write kind, three domains, gates on two reads.
 fn full() -> Program {
-    let gate_keys: Vec<String> = ["curve[0]", "curve@n1", "neuron/L1n3"]
+    let gate_keys: Vec<String> = ["curve[0]", "curve@n1", "L1/mlp3"]
         .map(str::to_owned)
         .to_vec();
     let (reads, gate_sources) = lower_reads(&gate_keys);
@@ -98,7 +98,7 @@ fn full() -> Program {
         gated("curve[0]", Cmp::Gt, 0.1),
         Control {
             after_n: Some(2),
-            ..gated("neuron/L1n3", Cmp::Le, -2.5e-7)
+            ..gated("L1/mlp3", Cmp::Le, -2.5e-7)
         },
         gated("curve@n1", Cmp::Ge, 1.0 / 3.0),
         Control::THINKING_ONLY,
@@ -409,8 +409,8 @@ fn the_reader_refuses_what_it_cannot_trust() {
             "names read 5 of 2",
         ),
         (
-            edited(|v| v["gate_keys"][2] = "neuron/L1n4".into()),
-            "a control gates on \"neuron/L1n3\", which is not a gate key",
+            edited(|v| v["gate_keys"][2] = "L1/mlp4".into()),
+            "a control gates on \"L1/mlp3\", which is not a gate key",
         ),
         (
             edited(|v| v["layers"][1]["residual"][0]["along"] = 1e300.into()),

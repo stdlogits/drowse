@@ -1196,8 +1196,8 @@ def test_dtype_reaches_the_loader_and_the_fit_identity(
     ["template", "score", "t", "-m", "m"],
     ["lens", "top", "m", "p"],
     ["sae", "train", "m", "n"],
-    ["unit", "read", "neuron/L1n2", "-m", "m"],
-    ["unit", "stats", "neuron/L1n2", "-m", "m"],
+    ["unit", "read", "L1/mlp2", "-m", "m"],
+    ["unit", "stats", "L1/mlp2", "-m", "m"],
     ["experiment", "fan", "m", "p", "-g", "a=0,1"],
 ])
 def test_every_weight_loading_verb_takes_dtype(argv: list[str]) -> None:

@@ -192,7 +192,7 @@ impl Alphas {
     }
 
     fn merge_unit_ablation(&mut self, unit: UnitRef, coeff: f64, control: Control) -> Result<()> {
-        let key = format!("!{}", unit.qualified());
+        let key = format!("!{unit}");
         let Some(existing) = self.get_mut(&key) else {
             self.insert(
                 key,

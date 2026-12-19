@@ -6,7 +6,7 @@ use super::{DEFAULT_ABLATION_COEFF, DEFAULT_COEFF, MANIFOLD_COMPOSE_MSG, UNIT_CO
 use crate::error::{CoreError, Result};
 use crate::ir::{Cmp, Control, Position, ProjOp};
 use crate::layers::{LayerSelection, parse_layer_selector};
-use crate::naming::{UnitKind, is_reserved_namespace, is_unit_namespace, parse_unit_ref};
+use crate::naming::{UNIT_FORM, is_reserved_namespace, is_unit_namespace, parse_unit_ref};
 use crate::pyfmt::int_text;
 
 /// Every trigger preset, by its grammar names.
@@ -141,14 +141,14 @@ impl Parser {
             }
         }
         let selector = self.selector()?;
-        let unpushable = selector
-            .base
+        let base = &selector.base;
+        let unpushable = base
             .namespace
             .as_deref()
-            .and_then(UnitKind::from_namespace)
-            .and_then(UnitKind::unpushable_reason);
+            .filter(|ns| is_unit_namespace(ns))
+            .and_then(|ns| parse_unit_ref(ns, &base.concept).ok())
+            .and_then(|unit| unit.kind.unpushable_reason());
         if let (Some(why), false) = (unpushable, ablation) {
-            let base = &selector.base;
             return Err(CoreError::expr_at(
                 format!(
                     "{why}; silence it with !{}/{}",
@@ -189,7 +189,7 @@ impl Parser {
         for atom in std::iter::once(&selector.base).chain(selector.onto()) {
             if let Some(ns) = atom.namespace.as_deref().filter(|ns| is_unit_namespace(ns)) {
                 return Err(CoreError::expr_at(
-                    format!("'{ns}/' atoms carry their own layer and take no layer clause"),
+                    format!("a unit ('{ns}/…') carries its own layer and takes no layer clause"),
                     tok.col,
                 ));
             }
@@ -327,8 +327,8 @@ impl Parser {
         let mut probe = probe_tok.text.clone();
         if self.peek_kind() == Kind::Slash {
             self.consume();
-            let namespace = probe;
-            probe = format!("{namespace}/{}", self.namespaced_name(&namespace)?);
+            let (namespace, name) = self.namespaced(probe)?;
+            probe = format!("{namespace}/{name}");
             if is_unit_namespace(&namespace)
                 && matches!(
                     self.peek_kind(),
@@ -488,13 +488,19 @@ impl Parser {
         }
     }
 
-    /// The name after `<namespace>/`: a feature id after `sae/`, a vocab id
-    /// `#<int>` after `jlens/`/`slens/`, a canonical unit after a unit
-    /// namespace, else an identifier.
-    fn namespaced_name(&mut self, namespace: &str) -> Result<String> {
-        if is_unit_namespace(namespace) {
-            return self.unit_name(namespace);
+    /// The namespace and the name after `<namespace>/`: a feature id after
+    /// `sae/`, a vocab id `#<int>` after `jlens/`/`slens/`, a unit's id after
+    /// its layer (both canonical: `L08/mlp0344` is `L8/mlp344`), else an
+    /// identifier.
+    fn namespaced(&mut self, namespace: String) -> Result<(String, String)> {
+        if is_unit_namespace(&namespace) {
+            return self.unit(&namespace);
         }
+        let name = self.namespaced_name(&namespace)?;
+        Ok((namespace, name))
+    }
+
+    fn namespaced_name(&mut self, namespace: &str) -> Result<String> {
         if namespace == "sae" && self.peek_kind() == Kind::Num {
             return self.non_negative_int("SAE feature id");
         }
@@ -511,28 +517,27 @@ impl Parser {
         Ok(self.expect(Kind::Ident)?.text)
     }
 
-    fn unit_name(&mut self, namespace: &str) -> Result<String> {
+    fn unit(&mut self, namespace: &str) -> Result<(String, String)> {
         let tok = self.peek().clone();
         if tok.kind != Kind::Ident {
-            let example = UnitKind::from_namespace(namespace)
-                .map(UnitKind::example)
-                .unwrap_or_default();
             return Err(CoreError::expr_at(
-                format!("'{namespace}/' takes a unit, e.g. '{namespace}/{example}'"),
+                format!("'{namespace}/' takes a unit, e.g. '{namespace}/mlp344'; {UNIT_FORM}"),
                 tok.col,
             ));
         }
         self.consume();
         let unit = parse_unit_ref(namespace, &tok.text)
-            .map_err(|e| CoreError::expr_at(e.message, tok.col))?
-            .to_string();
+            .map_err(|e| CoreError::expr_at(e.message, tok.col))?;
         if self.peek_kind() == Kind::Dot {
             return Err(CoreError::expr_at(
-                format!("'{namespace}/{unit}' is a whole unit and takes no '.'"),
+                format!("'{unit}' is a whole unit and takes no '.'"),
                 self.peek().col,
             ));
         }
-        Ok(unit)
+        Ok((
+            format!("L{}", unit.layer),
+            format!("{}{}", unit.token(), unit.index),
+        ))
     }
 
     fn non_negative_int(&mut self, what: &str) -> Result<String> {
@@ -553,8 +558,9 @@ impl Parser {
         let mut concept = first.text;
         if self.peek_kind() == Kind::Slash {
             self.consume();
-            let name = self.namespaced_name(&concept)?;
-            namespace = Some(std::mem::replace(&mut concept, name));
+            let (ns, name) = self.namespaced(concept)?;
+            namespace = Some(ns);
+            concept = name;
         }
         if self.peek_kind() == Kind::Dot {
             self.consume();

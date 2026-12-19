@@ -460,7 +460,7 @@ fn reads_follow_the_writes_and_share_residual_rows() {
     let mut p = program(
         vec![
             Control::BOTH,
-            gated("neuron/L1n5"),
+            gated("L1/mlp5"),
             gated("local/mood:fraction"),
         ],
         BTreeMap::from([(
@@ -472,18 +472,18 @@ fn reads_follow_the_writes_and_share_residual_rows() {
         )]),
     );
     p.gate_keys = vec![
-        "neuron/L1n5".into(),
+        "L1/mlp5".into(),
         "local/mood:fraction".into(),
-        "head/L2h1".into(),
-        "expert/L3e0".into(),
+        "L2/Q1".into(),
+        "L3/MLP0".into(),
         "jlens/none".into(),
         "local/other".into(),
     ];
     let probes = [
-        "neuron/L1n5",
+        "L1/mlp5",
         "local/mood",
-        "head/L2h1",
-        "expert/L3e0",
+        "L2/Q1",
+        "L3/MLP0",
         "jlens/none",
         "local/other",
     ];
@@ -545,9 +545,10 @@ fn reads_follow_the_writes_and_share_residual_rows() {
         vec![
             WireRead::Unit {
                 unit: UnitRef {
-                    kind: UnitKind::Neuron,
+                    kind: UnitKind::Mlp,
                     layer: 1,
-                    index: 5
+                    index: 5,
+                    deltanet: false,
                 },
                 tag: "drowse.read.0".into(),
                 proj_tag: None,
@@ -562,7 +563,8 @@ fn reads_follow_the_writes_and_share_residual_rows() {
                 unit: UnitRef {
                     kind: UnitKind::Head,
                     layer: 2,
-                    index: 1
+                    index: 1,
+                    deltanet: false,
                 },
                 tag: "drowse.read.2".into(),
                 proj_tag: Some("drowse.attn.proj.2".into()),
@@ -571,7 +573,8 @@ fn reads_follow_the_writes_and_share_residual_rows() {
                 unit: UnitRef {
                     kind: UnitKind::Expert,
                     layer: 3,
-                    index: 0
+                    index: 0,
+                    deltanet: false,
                 },
                 tag: "drowse.read.3".into(),
                 proj_tag: None,
@@ -602,7 +605,7 @@ fn reads_follow_the_writes_and_share_residual_rows() {
 fn unexecutable_programs_say_why() {
     let mut p = program(vec![Control::BOTH], BTreeMap::new());
     p.reads = vec![ReadOp {
-        probe: "query/L1q2".into(),
+        probe: "L1/qk2".into(),
         channels: vec![Channel::Axis { index: 0 }],
     }];
     let err = p.to_melatonin_wire(&sites(), &BTreeMap::new()).unwrap_err();

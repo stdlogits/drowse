@@ -314,7 +314,7 @@ try {
   assert.match(limit, /64 MiB autosave limit/);
   assert.doesNotMatch(limit, /free space|smaller model/);
   assert.match(userFacingError({ code: "QUOTA_EXCEEDED" }), /not enough free space/, "a full disk still says so");
-  const refused = { type: "error", code: "SteeringExprError", status: 400, message: "a head has no single write direction; silence it with !head/L20h3" };
+  const refused = { type: "error", code: "SteeringExprError", status: 400, message: "a head has no single write direction; silence it with !L20/Q3" };
   assert.equal(userFacingError(refused, "Generation stopped."), refused.message, "a request error reads as the server wrote it");
   assert.equal(userFacingError({ code: "InternalError", status: 500, message: "boom" }, "Generation stopped."), "Generation stopped.");
   // Regression: a unit read on a model without unit sites (GPT-2, Pythia, Qwen3.5 base) read as

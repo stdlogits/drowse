@@ -52,7 +52,7 @@ from drowse.store.manifold_schema import (
     validate_node_role,
 )
 # No manifold may be authored under an instrument namespace (it would shadow it).
-from drowse.naming import RESERVED_NAMESPACES
+from drowse.naming import RESERVED_NAMESPACES, is_reserved_namespace
 # Every authoring entry point that changes the installed manifold roster drops
 # the resolver's memoized walks itself — callers carry no invalidation duty.
 from drowse.store.selectors import invalidate as invalidate_selector_index
@@ -130,11 +130,11 @@ def _validate_ns_name(namespace: str, name: str) -> None:
         raise ManifoldFormatError(
             f"manifold namespace {namespace!r} invalid; must match {NAME_REGEX.pattern}"
         )
-    if namespace in RESERVED_NAMESPACES:
+    if is_reserved_namespace(namespace):
         raise ManifoldFormatError(
             f"manifold namespace {namespace!r} is reserved for instrument "
-            f"atoms ({', '.join(sorted(RESERVED_NAMESPACES))}), not "
-            f"manifold folders"
+            f"atoms ({', '.join(sorted(RESERVED_NAMESPACES))} and a unit's layer, "
+            f"L<layer>), not manifold folders"
         )
 
 

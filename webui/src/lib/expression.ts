@@ -8,7 +8,7 @@
 //   selector := atom (("~" | "|") atom | "%" coord_list)?
 //   coord_list := signed_num ("," signed_num)*
 //   atom     := [ns "/"] NAME ["." NAME] [":" variant]
-//             | ("neuron" | "head") "/" UNIT                     (no clause: a unit has its layer)
+//             | "L" INT "/" UNIT                                (L8/mlp344, L20/Q17; no clause: a unit has its layer)
 //   trigger  := phase ["&" gate] | gate
 //   phase    := before|after|both|thinking|response|prompt|generated | (first|after) ":" INT
 //   gate     := "when:" probe (">" | ">=" | "<" | "<=") signed_num
@@ -233,9 +233,9 @@ function formatAtomTerm(name: string, entry: JLensSteerEntry | SLensSteerEntry |
   return `${entry.ablate ? formatBang(target, entry.alpha) : `${formatCoeff(entry.alpha)} ${target}`}${triggerClause(entry)}`;
 }
 
-/** Render one unit term — ``<alpha> neuron/L31n4410`` (a push; a negative α takes the other pole)
- *  or ``!neuron/…`` / ``!head/…`` (mean-ablated: α 1, written bare like every full ablation;
- *  ``0.5 !head/…`` blends halfway).  A unit carries its own layer, so it never writes a clause
+/** Render one unit term — ``<alpha> L31/mlp4410`` (a push; a negative α takes the other pole)
+ *  or ``!L31/mlp4410`` / ``!L28/Q12`` (mean-ablated: α 1, written bare like every full ablation;
+ *  ``0.5 !L28/Q12`` blends halfway).  A unit carries its own layer, so it never writes a clause
  *  (the grammar refuses one); which terms a unit takes is lib/unitTerms.ts's rule, held by the
  *  rack. */
 export function formatUnitTerm(name: string, entry: UnitSteerEntry): string {

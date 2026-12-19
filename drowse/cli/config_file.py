@@ -246,7 +246,7 @@ def ensure_vectors_installed(
     from drowse.base.paths import manifold_dir
     from drowse.steering.grammar import referenced_selectors
     from drowse.store.bundled import materialize_bundled_artifacts
-    from drowse.naming import RESERVED_NAMESPACES
+    from drowse.naming import is_reserved_namespace
 
     if not expression:
         return []
@@ -262,7 +262,7 @@ def ensure_vectors_installed(
         missing.append(ref)
 
     for ns, concept, _variant in referenced_selectors(expression):
-        if ns in RESERVED_NAMESPACES:
+        if ns is not None and is_reserved_namespace(ns):
             continue
         if ns is None:
             if not _bare_reference_resolves(concept):

@@ -674,7 +674,7 @@ export interface TokenAnatomyOptions {
 export interface UnitActivityOptions {
   /** Units across the node by peak |value| (1-1024, default 32). */
   top?: number;
-  /** Units to trace token by token (`neuron/L8n344`, `head/L20h3`). */
+  /** Units to trace token by token (`L8/mlp344`, `L20/Q3`). */
   units?: string[];
   /** One token whose whole population to return (packed float16). */
   rawIndex?: number;

@@ -177,9 +177,9 @@ class TestSessions:
         scope = session.steering.return_value.__enter__.return_value
         scope.term_layers.return_value = {}
         expression = (
-            "0.3 jlens/storm{2-4} - !slens/#12@response + 0.5 !head/L3h1"
+            "0.3 jlens/storm{2-4} - !slens/#12@response + 0.5 !L3/Q1"
             " + 0.5,0.2 emotions%0.3,-0.8{workspace} + 0.4 a~b@when:jlens/x>0.1"
-            " + 0.2 neuron/L5n7 + 0.1 jlens/a@after:3&when:a.b[1]<=-2"
+            " + 0.2 L5/mlp7 + 0.1 jlens/a@after:3&when:a.b[1]<=-2"
         )
         resp = client.post(
             "/drowse/v1/sessions/default/steering/validate",
@@ -196,7 +196,7 @@ class TestSessions:
             {"text": "-!slens/#12@response", "op": "ablate", "target": "slens/#12",
              "coeff": -1.0, "onto": 0.0, "position": None, "layers": None, "trigger": "response",
              **both, "phase": "response"},
-            {"text": "0.5 !head/L3h1", "op": "ablate", "target": "head/L3h1",
+            {"text": "0.5 !L3/Q1", "op": "ablate", "target": "L3/Q1",
              "coeff": 0.5, "onto": 0.0, "position": None, "layers": None, "trigger": None, **both},
             {"text": "0.5,0.2 emotions%0.3,-0.8{workspace}", "op": "position", "target": "emotions",
              "coeff": 0.5, "onto": 0.2, "position": [0.3, -0.8], "layers": "workspace", "trigger": None,
@@ -206,7 +206,7 @@ class TestSessions:
              **both, "phase": "response",
              "gate": {"probe": "jlens/x", "op": ">", "threshold": 0.1},
              "projection": {"base": "a", "operator": "~", "onto": "b"}},
-            {"text": "0.2 neuron/L5n7", "op": "push", "target": "neuron/L5n7",
+            {"text": "0.2 L5/mlp7", "op": "push", "target": "L5/mlp7",
              "coeff": 0.2, "onto": 0.0, "position": None, "layers": None, "trigger": None, **both},
             {"text": "0.1 jlens/a@after:3&when:a.b[1]<=-2", "op": "push", "target": "jlens/a",
              "coeff": 0.1, "onto": 0.0, "position": None, "layers": None,

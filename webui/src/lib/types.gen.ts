@@ -31,7 +31,7 @@ export interface ActivePathJSON {
  */
 export interface ActivityPeak {
   unit: string;
-  kind: "neuron" | "head";
+  kind: "mlp" | "head";
   layer: number;
   index: number;
   peak: number;
@@ -115,44 +115,12 @@ export interface AnatomyToken {
  */
 export interface AnatomyUnit {
   unit: string;
-  kind: "neuron" | "head";
+  kind: "mlp" | "head";
   layer: number;
   index: number;
   contribution: number;
   activation: number | null;
   activation_over_scale: number | null;
-}
-
-/**
- * One pole of an OV neuron: its write read at ``mid`` and its
- * value row read at ``L − 1`` out, its firing and label.
- */
-export interface AttnPoleJSON {
-  pole: "+" | "-";
-  writes: UnitPlaceJSON;
-  value: UnitPlaceJSON;
-  firing: UnitFiringJSON;
-  label: UnitLabelJSON | null;
-}
-
-export interface AttnReadJSON {
-  unit: string;
-  kind: "attn";
-  layer: number;
-  index: number;
-  head: number;
-  channel: number;
-  depth: number;
-  scalars: AttnScalarsJSON;
-  gate: UnitPlaceJSON;
-  poles: AttnPoleJSON[];
-  catalog: UnitCatalogBlockJSON;
-}
-
-export interface AttnScalarsJSON {
-  w_norm: number;
-  gate_shared: number;
-  mean_act: number | null;
 }
 
 /** ``CastMember.to_dict()`` plus the server-derived ``origin``. */
@@ -708,6 +676,31 @@ export interface MeasurementsReplayJSON {
 }
 
 /**
+ * One pole: its write read at ``out`` (writes) and its read direction at
+ * ``mid`` (fires on), its logit-lens shape, firing and label.
+ */
+export interface MlpNeuronPoleJSON {
+  pole: "+" | "-";
+  writes: UnitPlaceJSON;
+  fires_on: UnitPlaceJSON;
+  vocab_skew: number;
+  vocab_kurt: number;
+  firing: UnitFiringJSON;
+  label: UnitLabelJSON | null;
+}
+
+export interface MlpNeuronReadJSON {
+  unit: string;
+  kind: "mlp";
+  layer: number;
+  index: number;
+  depth: number;
+  scalars: UnitScalarsJSON;
+  poles: MlpNeuronPoleJSON[];
+  catalog: UnitCatalogBlockJSON;
+}
+
+/**
  * The loaded model's shape, for the Model room: its decoder layers, residual
  * width, neurons and attention heads per layer (``None`` when the config does
  * not name them; the widest when it varies by layer) and parameter count.
@@ -719,31 +712,6 @@ export interface ModelArchitectureJSON {
   neurons_per_layer: number | null;
   heads_per_layer: number | null;
   parameters: number;
-}
-
-/**
- * One pole: its write read at ``out`` (writes) and its read direction at
- * ``mid`` (fires on), its logit-lens shape, firing and label.
- */
-export interface NeuronPoleJSON {
-  pole: "+" | "-";
-  writes: UnitPlaceJSON;
-  fires_on: UnitPlaceJSON;
-  vocab_skew: number;
-  vocab_kurt: number;
-  firing: UnitFiringJSON;
-  label: UnitLabelJSON | null;
-}
-
-export interface NeuronReadJSON {
-  unit: string;
-  kind: "neuron";
-  layer: number;
-  index: number;
-  depth: number;
-  scalars: UnitScalarsJSON;
-  poles: NeuronPoleJSON[];
-  catalog: UnitCatalogBlockJSON;
 }
 
 export interface NodeDiffJSON {
@@ -761,6 +729,38 @@ export interface NodeDiffJSON {
   text: DiffTextSpanJSON[];
   readings: DiffReadingDeltaJSON[];
   per_token: DiffTokenSpanJSON[];
+}
+
+/**
+ * One pole of an OV neuron: its write read at ``mid`` and its
+ * value row read at ``L − 1`` out, its firing and label.
+ */
+export interface OvNeuronPoleJSON {
+  pole: "+" | "-";
+  writes: UnitPlaceJSON;
+  value: UnitPlaceJSON;
+  firing: UnitFiringJSON;
+  label: UnitLabelJSON | null;
+}
+
+export interface OvNeuronReadJSON {
+  unit: string;
+  kind: "ov";
+  layer: number;
+  index: number;
+  head: number;
+  channel: number;
+  depth: number;
+  scalars: OvNeuronScalarsJSON;
+  gate: UnitPlaceJSON;
+  poles: OvNeuronPoleJSON[];
+  catalog: UnitCatalogBlockJSON;
+}
+
+export interface OvNeuronScalarsJSON {
+  w_norm: number;
+  gate_shared: number;
+  mean_act: number | null;
 }
 
 /** Cross-layer whitened cosine matrix between two named profiles/probes. */
@@ -906,7 +906,7 @@ export interface PromptCaptureJSON {
  * One pole of a QK neuron: its key and query rows read at ``L − 1``
  * out, its firing (the catalog's ``k_*`` / ``q_*`` columns) and label.
  */
-export interface QueryPoleJSON {
+export interface QkNeuronPoleJSON {
   pole: "+" | "-";
   key: UnitPlaceJSON;
   query: UnitPlaceJSON;
@@ -914,15 +914,15 @@ export interface QueryPoleJSON {
   label: UnitLabelJSON | null;
 }
 
-export interface QueryReadJSON {
+export interface QkNeuronReadJSON {
   unit: string;
-  kind: "query";
+  kind: "qk";
   layer: number;
   index: number;
   head: number;
   channel: number;
   depth: number;
-  poles: QueryPoleJSON[];
+  poles: QkNeuronPoleJSON[];
   catalog: UnitCatalogBlockJSON;
 }
 
@@ -1626,7 +1626,7 @@ export interface UnitTopLayerJSON {
 }
 
 /**
- * The units family: attached ``neuron/…`` / ``head/…`` probe readings.
+ * The units family: attached unit probe readings (``L8/mlp344``, ``L20/Q17``).
  * ``binding.source`` is always ``None`` (units are the model's own parts);
  * each reading's ``meta.scale`` names its reading scale's source
  * (``"catalog"``: the bound neuron-lens catalog's ``act_top``;
@@ -1648,7 +1648,7 @@ export interface UnitsProbeInfo {
   family: "units";
   name: string;
   unit: string;
-  kind: "neuron" | "head" | "attn" | "expert";
+  kind: "mlp" | "head" | "ov" | "expert";
   layer: number;
   index: number;
   layers: number[];

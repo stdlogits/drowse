@@ -708,8 +708,8 @@ def register_instrument_routes(app: FastAPI) -> None:
         raw: bool = False,
     ) -> UnitActivityJSON:
         """Every unit's activity over a node's tokens: the ``top`` units by
-        peak, the traces of ``units`` (comma-separated ``neuron/…``,
-        ``head/…``) and, with ``raw_index``, that token's population at
+        peak, the traces of ``units`` (comma-separated ``L8/mlp344``,
+        ``L20/Q17``) and, with ``raw_index``, that token's population at
         ``layers``."""
         names = [name.strip() for name in (units or "").split(",") if name.strip()]
         async with session_lock(app):

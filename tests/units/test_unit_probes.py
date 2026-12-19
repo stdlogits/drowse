@@ -19,7 +19,7 @@ import torch
 from drowse.generation.sampling import SamplingConfig
 from drowse.model.blocks import model_spec
 from drowse.model.units import UnitIndexError, head_write_matrix
-from drowse.naming import HeadRef, NeuronRef
+from drowse.naming import HeadRef, MlpNeuronRef
 from drowse.readout.types import UNIT_ACTIVATION_OVER_SCALE
 from drowse.units.capture import TapUnit, UnitTap
 from drowse.units.runtime import UnitSite
@@ -33,9 +33,9 @@ from tests.support.anatomy import lay
 def _site(spec: Any, ref: Any, stats: Any) -> UnitSite:
     block = spec.blocks[ref.layer]
     layer = stats.layer(ref.layer)
-    if isinstance(ref, NeuronRef):
+    if isinstance(ref, MlpNeuronRef):
         return UnitSite(
-            ref=ref, kind="neuron", layer=ref.layer, module=block.mlp.down,
+            ref=ref, kind="mlp", layer=ref.layer, module=block.mlp.down,
             start=ref.index, stop=ref.index + 1, width=block.d_ff,
             mean=layer.neuron_mean[ref.index : ref.index + 1], anatomy=lay(block),
         )
@@ -47,7 +47,7 @@ def _site(spec: Any, ref: Any, stats: Any) -> UnitSite:
     )
 
 
-_TAP_REFS = [NeuronRef(1, 3), NeuronRef(1, 40), NeuronRef(2, 5), HeadRef(0, 1)]
+_TAP_REFS = [MlpNeuronRef(1, 3), MlpNeuronRef(1, 40), MlpNeuronRef(2, 5), HeadRef(0, 1)]
 
 
 @pytest.mark.parametrize(("family", "refs"), [
@@ -69,10 +69,10 @@ def test_the_tap_reads_activation_over_scale(family: str, refs: list[Any]) -> No
     for ref in refs:
         layer = stats.layer(ref.layer)
         scale = (
-            layer.neuron_scale[:, ref.index] if isinstance(ref, NeuronRef)
+            layer.neuron_scale[:, ref.index] if isinstance(ref, MlpNeuronRef)
             else layer.head_scale[ref.index]
         )
-        units.append(TapUnit(name=ref.qualified, site=_site(spec, ref, stats), scale=scale))
+        units.append(TapUnit(name=str(ref), site=_site(spec, ref, stats), scale=scale))
     tap = UnitTap(
         units, device=torch.device("cpu"), dtype=torch.float32, depth=4, scale_source="neutral",
     )
@@ -103,7 +103,7 @@ def test_the_tap_reads_activation_over_scale(family: str, refs: list[Any]) -> No
     for i, ref in enumerate(refs):
         block = spec.blocks[ref.layer]
         layer = stats.layer(ref.layer)
-        if isinstance(ref, NeuronRef):
+        if isinstance(ref, MlpNeuronRef):
             act = captured[("act", ref.layer)][ref.index]
             scale = layer.neuron_scale[0 if act >= 0 else 1, ref.index]
             expected_raw = act
@@ -129,13 +129,13 @@ def test_probes_and_gates_read_heads_of_both_gemma4_sizes(tmp_path: Path) -> Non
         session = factory()
         blocks = session.units.runtime.spec().blocks
         assert [block.attn.head_dim for block in blocks] == [8, 16, 8, 16]
-        session.add_probe("head/L0h1")
-        session.add_probe("head/L1h2")
-        session.add_probe("neuron/L2n3")
+        session.add_probe("L0/Q1")
+        session.add_probe("L1/Q2")
+        session.add_probe("L2/mlp3")
         result = session.generate("hello", sampling=_sampling()).first
         readings = _units_channel(result.measurements)["readings"]
-        assert set(readings) == {"head/L0h1", "head/L1h2", "neuron/L2n3"}
-        assert readings["head/L0h1"]["value"] > 0 and readings["head/L1h2"]["value"] > 0
+        assert set(readings) == {"L0/Q1", "L1/Q2", "L2/mlp3"}
+        assert readings["L0/Q1"]["value"] > 0 and readings["L1/Q2"]["value"] > 0
         node = session.tree.nodes[session.tree.active_node_id]
         replay = session.units.token_readout(node.id, int(node.tokens[0]["raw_index"]))
         replayed = replay["measurements"]["instruments"]["units"]["readings"]
@@ -155,7 +155,7 @@ def test_probes_and_gates_read_heads_of_both_gemma4_sizes(tmp_path: Path) -> Non
 
         # An always-true gate steers every generated token but the first,
         # which no score precedes.
-        assert tokens("2.0 v@when:head/L3h0>=0") == tokens("2.0 v@after:1")
+        assert tokens("2.0 v@when:L3/Q0>=0") == tokens("2.0 v@after:1")
     finally:
         factory.close()
 
@@ -170,18 +170,18 @@ def _units_channel(envelope: Any) -> Any:
 
 def test_unit_probes_ride_the_generation(tiny_session: Any) -> None:
     session = tiny_session
-    assert session.add_probe("neuron/l1N03") == "neuron/L1n3"
-    assert session.add_probe("head/L2h1", as_name="h") == "h"
-    assert session.units.names == ["neuron/L1n3", "h"]
+    assert session.add_probe("L01/mlp03") == "L1/mlp3"
+    assert session.add_probe("L2/Q1", as_name="h") == "h"
+    assert session.units.names == ["L1/mlp3", "h"]
     assert session.units.specs()["h"] == {
-        "unit": "head/L2h1", "kind": "head", "layer": 2, "index": 1,
+        "unit": "L2/Q1", "kind": "head", "layer": 2, "index": 1,
     }
     result = session.generate("hello", sampling=_sampling()).first
     channel = _units_channel(result.measurements)
     assert channel is not None and channel["binding"]["source"] is None
     readings = channel["readings"]
-    assert set(readings) == {"neuron/L1n3", "h"}
-    neuron, head = readings["neuron/L1n3"], readings["h"]
+    assert set(readings) == {"L1/mlp3", "h"}
+    neuron, head = readings["L1/mlp3"], readings["h"]
     assert neuron["unit"] == head["unit"] == UNIT_ACTIVATION_OVER_SCALE
     assert neuron["per_layer"] == {"1": neuron["value"]}
     assert neuron["depth"] == {
@@ -201,7 +201,7 @@ def test_unit_probes_ride_the_generation(tiny_session: Any) -> None:
     assert all("units" not in row["measurements"]["instruments"] for row in node.tokens)
     assert any(
         abs(row["h"] - head["value"]) < 6e-5
-        and abs(row["neuron/L1n3"] - neuron["value"]) < 6e-5
+        and abs(row["L1/mlp3"] - neuron["value"]) < 6e-5
         for row in rows
     )
     # The node keeps the aggregate reading whole (the rack's after a reload).
@@ -213,7 +213,7 @@ def test_unit_probes_ride_the_generation(tiny_session: Any) -> None:
     envelope = replay["measurements"]
     assert envelope["scope"] == "replay" and envelope["provenance"] == "replayed"
     replayed = envelope["instruments"]["units"]["readings"]
-    for name in ("neuron/L1n3", "h"):
+    for name in ("L1/mlp3", "h"):
         assert replayed[name]["value"] == pytest.approx(rows[0][name], abs=6e-5)
     # Hooks existed only while the generation read them.
     assert not session.units.hooks_attached
@@ -236,21 +236,21 @@ def test_the_tap_leaves_the_model_when_decode_ends(
         seen.append((before, tiny_session.units.hooks_attached))
 
     monkeypatch.setattr(plane, "end", spy)
-    tiny_session.add_probe("neuron/L1n3")
+    tiny_session.add_probe("L1/mlp3")
     result = tiny_session.generate("hello", stateless=True, sampling=_sampling()).first
     assert seen[0] == (True, False)  # the decode's end; teardown may end again
-    assert "neuron/L1n3" in _units_channel(result.measurements)["readings"]
+    assert "L1/mlp3" in _units_channel(result.measurements)["readings"]
 
 
 def test_the_units_live_switch_drops_per_token_readings_only(tiny_session: Any) -> None:
     session = tiny_session
-    session.add_probe("neuron/L1n3")
+    session.add_probe("L1/mlp3")
     assert session.units.set_live(False).to_dict() == {"enabled": False}
     result = session.generate("hello", sampling=_sampling()).first
     assert _units_channel(result.measurements) is not None
     node = session.tree.nodes[session.tree.active_node_id]
     assert all(
-        "neuron/L1n3" not in (row.get("measurements") or {}).get("scores", {})
+        "L1/mlp3" not in (row.get("measurements") or {}).get("scores", {})
         for row in node.tokens
     )
     with pytest.raises(TypeError):
@@ -263,7 +263,7 @@ def test_a_stateless_generation_without_consumers_reads_only_the_aggregate(
     from drowse.units.instrument import UnitsRun
 
     session = tiny_session
-    session.add_probe("neuron/L1n3")
+    session.add_probe("L1/mlp3")
     reads: list[int | None] = []
     aggregate_at = UnitsRun.aggregate_at
 
@@ -274,7 +274,7 @@ def test_a_stateless_generation_without_consumers_reads_only_the_aggregate(
     monkeypatch.setattr(UnitsRun, "aggregate_at", spy)
     result = session.generate("hello", stateless=True, sampling=_sampling()).first
     assert len(reads) == 1 and reads[0] is not None
-    assert _units_channel(result.measurements)["readings"]["neuron/L1n3"]["unit"] == (
+    assert _units_channel(result.measurements)["readings"]["L1/mlp3"]["unit"] == (
         UNIT_ACTIVATION_OVER_SCALE
     )
 
@@ -286,7 +286,7 @@ def test_unit_gates_fire_with_or_without_an_attached_probe(
     session = tiny_session
     register_vectors(session, "v")
     if attach:
-        session.add_probe("neuron/L1n3")
+        session.add_probe("L1/mlp3")
 
     def tokens(steering: str | None) -> list[int]:
         return list(session.generate(
@@ -299,9 +299,9 @@ def test_unit_gates_fire_with_or_without_an_attached_probe(
     always = tokens("2.0 v@after:1")
     never = tokens(None)
     assert always != never  # the push changes the sample
-    assert tokens("2.0 v@when:neuron/L1n3>-1e9") == always
-    assert tokens("2.0 v@when:neuron/L1n3<-1e9") == never
-    assert tokens("2.0 v@when:head/L2h1>=0") == always  # a write norm is never negative
+    assert tokens("2.0 v@when:L1/mlp3>-1e9") == always
+    assert tokens("2.0 v@when:L1/mlp3<-1e9") == never
+    assert tokens("2.0 v@when:L2/Q1>=0") == always  # a write norm is never negative
     assert not session.units.hooks_attached
 
 
@@ -309,15 +309,15 @@ def test_a_gate_on_an_unknown_unit_is_a_400_at_preflight(tiny_session: Any) -> N
     register_vectors(tiny_session, "v")
     with pytest.raises(UnitIndexError, match=r"MLP neuron 64 is outside block 1 \(64 MLP neurons, 0..63\)"):
         tiny_session.generate(
-            "hello", stateless=True, steering="0.5 v@when:neuron/L1n64>1",
+            "hello", stateless=True, steering="0.5 v@when:L1/mlp64>1",
             sampling=_sampling(),
         )
     assert not tiny_session.units.hooks_attached
 
 
 @pytest.mark.parametrize(("selector", "fragment"), [
-    ("neuron/L1n64", "MLP neuron 64 is outside block 1 (64 MLP neurons, 0..63)"),
-    ("head/L9h0", "layer 9 is outside the model (4 blocks, 0..3)"),
+    ("L1/mlp64", "MLP neuron 64 is outside block 1 (64 MLP neurons, 0..63)"),
+    ("L9/Q0", "layer 9 is outside the model (4 blocks, 0..3)"),
 ])
 def test_attaching_an_unknown_unit_is_a_400(
     tiny_session: Any, selector: str, fragment: str,
@@ -330,15 +330,15 @@ def test_attaching_an_unknown_unit_is_a_400(
 
 def test_unit_probe_hashes_track_the_scale(tiny_session: Any) -> None:
     session = tiny_session
-    session.add_probe("neuron/L1n3")
-    session.add_probe("neuron/L1n4")
-    first = session.units.probe_hash("neuron/L1n3")
-    assert first is not None and first == session.units.probe_hash("neuron/L1n3")
-    assert first != session.units.probe_hash("neuron/L1n4")
+    session.add_probe("L1/mlp3")
+    session.add_probe("L1/mlp4")
+    first = session.units.probe_hash("L1/mlp3")
+    assert first is not None and first == session.units.probe_hash("L1/mlp3")
+    assert first != session.units.probe_hash("L1/mlp4")
     assert session.units.probe_hash("ghost") is None
-    assert session.probe_hashes()["neuron/L1n3"] == first
-    session.remove_probe("neuron/L1n3")
-    assert session.units.names == ["neuron/L1n4"]
+    assert session.probe_hashes()["L1/mlp3"] == first
+    session.remove_probe("L1/mlp3")
+    assert session.units.names == ["L1/mlp4"]
 
 
 def test_token_readout_refuses_knobs_it_cannot_honor(tiny_session: Any) -> None:
@@ -352,21 +352,21 @@ def test_token_readout_refuses_knobs_it_cannot_honor(tiny_session: Any) -> None:
 
 
 def test_batched_generation_with_unit_probes_runs_serially(tiny_session: Any) -> None:
-    tiny_session.add_probe("head/L1h0")
+    tiny_session.add_probe("L1/Q0")
     runs = tiny_session.generate_batch(["one", "two"], sampling=_sampling(max_tokens=3))
     for result in runs:
-        assert "head/L1h0" in _units_channel(result.measurements)["readings"]
+        assert "L1/Q0" in _units_channel(result.measurements)["readings"]
 
 
 def test_the_instruments_route_lists_the_units_family(
     tiny_session: Any, app_client: Any,
 ) -> None:
     client = app_client(tiny_session)
-    tiny_session.add_probe("neuron/L1n3")
+    tiny_session.add_probe("L1/mlp3")
     info = client.get("/drowse/v1/sessions/default").json()
     families = {row["family"]: row for row in info["instruments"]}
     units = families["units"]
-    assert units["probes"] == ["neuron/L1n3"]
+    assert units["probes"] == ["L1/mlp3"]
     assert units["source"] is None
     assert units["live"] == {"enabled": True}
     assert units["capabilities"] == {
@@ -389,30 +389,30 @@ def test_the_probe_routes_attach_list_and_detach_units(
     client = app_client(tiny_session)
     probes = "/drowse/v1/sessions/default/probes"
     row = {
-        "family": "units", "name": "neuron/L1n3", "unit": "neuron/L1n3",
-        "kind": "neuron", "layer": 1, "index": 3, "layers": [1],
+        "family": "units", "name": "L1/mlp3", "unit": "L1/mlp3",
+        "kind": "mlp", "layer": 1, "index": 3, "layers": [1],
         "intrinsic_dim": 1, "feature_space": "unit-readout",
     }
-    posted = client.post(probes, json={"selector": "neuron/L1n3"})
+    posted = client.post(probes, json={"selector": "L1/mlp3"})
     assert posted.status_code == 201, posted.text
     assert posted.json() == row
-    head = client.post(probes, json={"selector": "head/L2h1", "name": "h"})
+    head = client.post(probes, json={"selector": "L2/Q1", "name": "h"})
     assert head.status_code == 201, head.text
-    assert head.json()["kind"] == "head" and head.json()["unit"] == "head/L2h1"
+    assert head.json()["kind"] == "head" and head.json()["unit"] == "L2/Q1"
     listed = client.get(probes)
     assert listed.status_code == 200
-    assert [r["name"] for r in listed.json()["probes"]] == ["neuron/L1n3", "h"]
+    assert [r["name"] for r in listed.json()["probes"]] == ["L1/mlp3", "h"]
     assert listed.json()["probes"][0] == row
-    assert client.delete(f"{probes}/neuron%2FL1n3").status_code == 204
+    assert client.delete(f"{probes}/L1%2Fmlp3").status_code == 204
     assert tiny_session.units.names == ["h"]
-    assert client.delete(f"{probes}/neuron%2FL1n3").status_code == 404
+    assert client.delete(f"{probes}/L1%2Fmlp3").status_code == 404
 
 
 def test_compat_responses_carry_unit_probe_readings(
     tiny_session: Any, app_client: Any,
 ) -> None:
     client = app_client(tiny_session)
-    tiny_session.add_probe("neuron/L1n3")
+    tiny_session.add_probe("L1/mlp3")
     body = {
         "messages": [{"role": "user", "content": "hello"}],
         "max_tokens": 3, "seed": 0,
@@ -420,7 +420,7 @@ def test_compat_responses_carry_unit_probe_readings(
     resp = client.post("/v1/chat/completions", json=body)
     assert resp.status_code == 200, resp.text
     ext = resp.json()["choices"][0]["x-drowse-probe-readings"]
-    assert len(ext["neuron/L1n3"]["coords"]) == 1  # the one strength axis
+    assert len(ext["L1/mlp3"]["coords"]) == 1  # the one strength axis
     streamed = client.post("/v1/chat/completions", json={**body, "stream": True})
     assert streamed.status_code == 200
     chunks = [
@@ -432,11 +432,11 @@ def test_compat_responses_carry_unit_probe_readings(
         chunk["choices"][0]["x-drowse-probe-readings"] for chunk in chunks
         if chunk.get("choices") and "x-drowse-probe-readings" in chunk["choices"][0]
     ]
-    assert finals and "neuron/L1n3" in finals[-1]
+    assert finals and "L1/mlp3" in finals[-1]
     ollama = client.post("/api/chat", json={
         "model": tiny_session.model_id, "stream": False,
         "messages": [{"role": "user", "content": "hello"}],
         "options": {"num_predict": 3, "seed": 0},
     })
     assert ollama.status_code == 200, ollama.text
-    assert "neuron/L1n3" in ollama.json()["x-drowse-probe-readings"]
+    assert "L1/mlp3" in ollama.json()["x-drowse-probe-readings"]

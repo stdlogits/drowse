@@ -123,7 +123,7 @@
           "enabled": true
         },
         {
-          "name": "neuron/L8n344",
+          "name": "L8/mlp344",
           "mode": "unit",
           "ablate": true,
           "alpha": 1,
@@ -131,7 +131,7 @@
           "enabled": true
         },
         {
-          "name": "head/L20h3",
+          "name": "L20/Q3",
           "mode": "unit",
           "ablate": true,
           "alpha": 1,
@@ -139,7 +139,7 @@
           "enabled": true
         }
       ],
-      "expression": "!default/verbose.concise + !jlens/storm{20-30} + !slens/#12 + !sae/7@response + !neuron/L8n344 + !head/L20h3",
+      "expression": "!default/verbose.concise + !jlens/storm{20-30} + !slens/#12 + !sae/7@response + !L8/mlp344 + !L20/Q3",
       "parts": [
         {
           "text": "!default/verbose.concise",
@@ -214,9 +214,9 @@
           "projection": null
         },
         {
-          "text": "!neuron/L8n344",
+          "text": "!L8/mlp344",
           "op": "ablate",
-          "target": "neuron/L8n344",
+          "target": "L8/mlp344",
           "coeff": 1.0,
           "onto": 0.0,
           "position": null,
@@ -229,9 +229,9 @@
           "projection": null
         },
         {
-          "text": "!head/L20h3",
+          "text": "!L20/Q3",
           "op": "ablate",
-          "target": "head/L20h3",
+          "target": "L20/Q3",
           "coeff": 1.0,
           "onto": 0.0,
           "position": null,
@@ -290,7 +290,7 @@
           "enabled": true
         },
         {
-          "name": "head/L20h3",
+          "name": "L20/Q3",
           "mode": "unit",
           "ablate": true,
           "alpha": 0.5,
@@ -298,7 +298,7 @@
           "enabled": true
         }
       ],
-      "expression": "0.5 !default/verbose.concise{3-5}@before + 0.25 !jlens/storm{workspace} + 0.5 !slens/tower + 0.75 !sae/7 + 0.5 !head/L20h3@response",
+      "expression": "0.5 !default/verbose.concise{3-5}@before + 0.25 !jlens/storm{workspace} + 0.5 !slens/tower + 0.75 !sae/7 + 0.5 !L20/Q3@response",
       "parts": [
         {
           "text": "0.5 !default/verbose.concise{3-5}@before",
@@ -365,9 +365,9 @@
           "projection": null
         },
         {
-          "text": "0.5 !head/L20h3@response",
+          "text": "0.5 !L20/Q3@response",
           "op": "ablate",
-          "target": "head/L20h3",
+          "target": "L20/Q3",
           "coeff": 0.5,
           "onto": 0.0,
           "position": null,
@@ -427,7 +427,7 @@
           "enabled": true
         },
         {
-          "name": "neuron/L31n4410",
+          "name": "L31/mlp4410",
           "mode": "unit",
           "ablate": false,
           "alpha": -0.35,
@@ -475,7 +475,7 @@
           "enabled": true
         }
       ],
-      "expression": "0.5 default/verbose.concise%verbose + 0.3 jlens/storm{20-22} - 0.2 slens/tower + 0.4 sae/7@response - 0.35 neuron/L31n4410 + 0.35 default/emotions%wonder{14-24}@response + 0.5,0.2 default/months_loop%6",
+      "expression": "0.5 default/verbose.concise%verbose + 0.3 jlens/storm{20-22} - 0.2 slens/tower + 0.4 sae/7@response - 0.35 L31/mlp4410 + 0.35 default/emotions%wonder{14-24}@response + 0.5,0.2 default/months_loop%6",
       "parts": [
         {
           "text": "0.5 default/verbose.concise%verbose",
@@ -542,9 +542,9 @@
           "projection": null
         },
         {
-          "text": "-0.35 neuron/L31n4410",
+          "text": "-0.35 L31/mlp4410",
           "op": "push",
-          "target": "neuron/L31n4410",
+          "target": "L31/mlp4410",
           "coeff": -0.35,
           "onto": 0.0,
           "position": null,
@@ -994,20 +994,20 @@
           "enabled": true
         },
         {
-          "name": "neuron/L31n4410",
+          "name": "L31/mlp4410",
           "mode": "unit",
           "ablate": false,
           "alpha": 0.2,
           "trigger": "BOTH",
           "gate": {
-            "probe": "neuron/L8n344",
+            "probe": "L8/mlp344",
             "op": ">=",
             "threshold": -0.5
           },
           "enabled": true
         },
         {
-          "name": "head/L20h3",
+          "name": "L20/Q3",
           "mode": "unit",
           "ablate": true,
           "alpha": 1,
@@ -1040,7 +1040,7 @@
           "enabled": true
         }
       ],
-      "expression": "0.5 default/calm.anxious%calm{3-5}@when:default/calm.anxious<0 + 0.3 jlens/storm@when:default/verbose.concise>1 + 0.2 slens/tower@after:4 + 0.4 sae/7@first:16&when:jlens/storm<=0.05 + 0.2 neuron/L31n4410@both&when:neuron/L8n344>=-0.5 + !head/L20h3@thinking&when:default/emotions:fraction>0.3 + 0.35 default/emotions%wonder@after:2&when:default/emotions@wonder>-1",
+      "expression": "0.5 default/calm.anxious%calm{3-5}@when:default/calm.anxious<0 + 0.3 jlens/storm@when:default/verbose.concise>1 + 0.2 slens/tower@after:4 + 0.4 sae/7@first:16&when:jlens/storm<=0.05 + 0.2 L31/mlp4410@both&when:L8/mlp344>=-0.5 + !L20/Q3@thinking&when:default/emotions:fraction>0.3 + 0.35 default/emotions%wonder@after:2&when:default/emotions@wonder>-1",
       "parts": [
         {
           "text": "0.5 default/calm.anxious%calm{3-5}@when:default/calm.anxious<0",
@@ -1119,28 +1119,28 @@
           "projection": null
         },
         {
-          "text": "0.2 neuron/L31n4410@both&when:neuron/L8n344>=-0.5",
+          "text": "0.2 L31/mlp4410@both&when:L8/mlp344>=-0.5",
           "op": "push",
-          "target": "neuron/L31n4410",
+          "target": "L31/mlp4410",
           "coeff": 0.2,
           "onto": 0.0,
           "position": null,
           "layers": null,
-          "trigger": "both&when:neuron/L8n344>=-0.5",
+          "trigger": "both&when:L8/mlp344>=-0.5",
           "phase": "both",
           "first_n": null,
           "after_n": null,
           "gate": {
-            "probe": "neuron/L8n344",
+            "probe": "L8/mlp344",
             "op": ">=",
             "threshold": -0.5
           },
           "projection": null
         },
         {
-          "text": "!head/L20h3@thinking&when:default/emotions:fraction>0.3",
+          "text": "!L20/Q3@thinking&when:default/emotions:fraction>0.3",
           "op": "ablate",
-          "target": "head/L20h3",
+          "target": "L20/Q3",
           "coeff": 1.0,
           "onto": 0.0,
           "position": null,
@@ -1302,13 +1302,13 @@
       ]
     },
     {
-      "expression": "-!neuron/L8n344",
+      "expression": "-!L8/mlp344",
       "problem": "negative",
       "parts": [
         {
-          "text": "-!neuron/L8n344",
+          "text": "-!L8/mlp344",
           "op": "ablate",
-          "target": "neuron/L8n344",
+          "target": "L8/mlp344",
           "coeff": -1.0,
           "onto": 0.0,
           "position": null,

@@ -6,45 +6,46 @@
 
 export type UnitTerm = "plus" | "minus" | "silence";
 
-/** The unit kinds, each with its letter in a reference (drowse's: ``neuron/L31n4410``,
- *  ``head/L28h12``, ``attn/L3a165``, ``query/L7q440``, ``expert/L5e12``). */
-export const UNIT_LETTERS = { neuron: "n", head: "h", attn: "a", query: "q", expert: "e" } as const;
-export type UnitKind = keyof typeof UNIT_LETTERS;
-export const UNIT_KINDS = Object.keys(UNIT_LETTERS) as UnitKind[];
+/** The unit kinds. A unit's name is its neuron-lens.com address (``L31/mlp4410``): units in lower
+ *  case, ``mlp``, ``ov`` and ``qk`` neurons; blocks in capitals, named by the weights they own, a
+ *  head ``Q`` (an attention layer's) or ``V`` (a Gated DeltaNet layer's) and an expert ``MLP``. */
+export type UnitKind = "mlp" | "head" | "ov" | "qk" | "expert";
+export const UNIT_KINDS: readonly UnitKind[] = ["mlp", "head", "ov", "qk", "expert"];
+
+/** Each name token's kind; the case is exact (``mlp`` a neuron, ``MLP`` an expert). */
+export const UNIT_TOKENS: Readonly<Record<string, UnitKind>> = { mlp: "mlp", ov: "ov", qk: "qk", Q: "head", V: "head", MLP: "expert" };
 
 /** What a kind is, in a view's words. */
 export const UNIT_NOUNS: Record<UnitKind, string> = {
-  neuron: "MLP neuron",
+  mlp: "MLP neuron",
   head: "attention head",
-  attn: "OV neuron",
-  query: "QK neuron",
+  ov: "OV neuron",
+  qk: "QK neuron",
   expert: "expert",
 };
 
 /** The kinds with two poles (a signed activation): an MLP, OV or QK neuron. */
 export function isPoled(kind: UnitKind): boolean {
-  return kind === "neuron" || kind === "attn" || kind === "query";
+  return kind === "mlp" || kind === "ov" || kind === "qk";
 }
 
 /** The kinds with one write direction to push along: an MLP neuron and an OV neuron. */
 export function canPush(kind: UnitKind): boolean {
-  return kind === "neuron" || kind === "attn";
+  return kind === "mlp" || kind === "ov";
 }
 
 /** The kinds the engine taps (probes, gates, ablation): all but a QK neuron, whose activation
  *  lives inside its DeltaNet's recurrence. */
 export function isTapped(kind: UnitKind): boolean {
-  return kind !== "query";
+  return kind !== "qk";
 }
 
-const REF = /^(neuron|head|attn|query|expert)\/L(?:0|[1-9]\d*)([nhaqe])(?:0|[1-9]\d*)$/u;
+const REF = /^L(?:0|[1-9]\d*)\/(mlp|ov|qk|Q|V|MLP)(?:0|[1-9]\d*)$/u;
 
-/** A canonical reference's kind (``attn/L3a165`` → ``attn``), or null when it names no unit. */
+/** A canonical name's kind (``L3/ov165`` → ``ov``), or null when it names no unit. */
 export function unitKindOf(name: string): UnitKind | null {
   const m = REF.exec(name);
-  if (!m) return null;
-  const kind = m[1] as UnitKind;
-  return UNIT_LETTERS[kind] === m[2] ? kind : null;
+  return m ? UNIT_TOKENS[m[1]] : null;
 }
 
 /** The default push strength. A neuron pushes at its one layer, where a lens atom or a concept

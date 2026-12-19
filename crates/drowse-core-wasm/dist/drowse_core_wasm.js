@@ -1364,7 +1364,7 @@ export class UnitGate {
         }
     }
     /**
-     * `kind` a unit namespace; `scale` `[plus, minus]` for a neuron or an
+     * `kind` a unit kind (`mlp`, `head`, `ov`, `expert`); `scale` `[plus, minus]` for an MLP neuron or an
      * OV neuron, `[scale]` for an expert or a head; a head's square
      * `gram` (row-major, or its rows) and its normed mixer output's
      * `[dim, eps]`.
@@ -2212,25 +2212,15 @@ export function parseLayerSelector(text, allow_sample) {
 }
 
 /**
- * `{namespace, layer, index, name, qualified}` of a unit name
- * (`neuron`, `l8N0344` is `neuron/L8n344`).
- * @param {string} namespace
+ * `{kind, layer, index, deltanet, name}` of a unit's name (`L08/mlp0344`
+ * is `L8/mlp344`).
  * @param {string} text
  * @returns {UnitRef}
  */
-export function parseUnitRef(namespace, text) {
-    let ptr0, len0, ptr1, len1;
-    try {
-        ptr0 = passStringToWasm0(namespace, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        len0 = WASM_VECTOR_LEN;
-        ptr1 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        len1 = WASM_VECTOR_LEN;
-    } catch (e) {
-        if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
-        if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-        throw e;
-    }
-    const ret = wasm.parseUnitRef(ptr0, len0, ptr1, len1);
+export function parseUnitRef(text) {
+    const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.parseUnitRef(ptr0, len0);
     if (ret[2]) {
         throw takeFromExternrefTable0(ret[1]);
     }

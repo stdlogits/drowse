@@ -235,9 +235,9 @@ def test_dense_unit_writes_match_the_reference() -> None:
     composer = _core.Composer(4, {})
     rng = np.random.default_rng(2)
     width = 16
-    composer.add_unit("!neuron/L1n3", 1, "mlp.act", 3, 4, width, rng.normal(size=1), 1.0)
+    composer.add_unit("!L1/mlp3", 1, "mlp.act", 3, 4, width, rng.normal(size=1), 1.0)
     composer.add_unit(
-        "!head/L1h1", 1, "mlp.act", 8, 12, width, rng.normal(size=4), 0.6,
+        "!L1/Q1", 1, "mlp.act", 8, 12, width, rng.normal(size=4), 0.6,
         Trigger.GENERATED_ONLY.wire(),
     )
     program = composer.finish()

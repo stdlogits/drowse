@@ -84,7 +84,7 @@ def test_reserved_namespace_atoms_preserve_case() -> None:
     assert key == "jlens/Paris"
     assert _sole_trigger(steering).gate.probe == key
     assert format_expr(steering) == "0.3 jlens/Paris@when:jlens/Paris>0.01"
-    assert "neuron/L8n344" in parse_expr("0.2 neuron/L8n344").alphas
+    assert "L8/mlp344" in parse_expr("0.2 L8/mlp344").alphas
     assert "!jlens/Fake" in parse_expr("!jlens/Fake").alphas
 
 
@@ -125,9 +125,9 @@ def test_reserved_but_unsteerable_namespaces_refuse_to_resolve(
 
     session = make_tiny_session(warm=False)
     # ``slens/`` atoms resolve through the S family (tests/lens/test_slens.py)
-    # and ``neuron/`` atoms through the units family (tests/units/); a head
-    # has no single write direction, so ``head/`` never steers.
-    for key in ("head/L20h17",):
+    # and MLP and OV neurons through the units family (tests/units/); a head,
+    # a QK neuron and an expert have no single write direction, so never steer.
+    for key in ("L1/Q2", "L1/qk2", "L1/MLP2"):
         with pytest.raises(ProfileNotRegisteredError, match="reserved"):
             session.registry.ensure_profile_registered(key)
 
@@ -448,7 +448,7 @@ def test_lens_gate_scalar_scores_only_referenced_probe(
 # -------------------------------------------------------------- ns reservation
 
 
-@pytest.mark.parametrize("namespace", ["jlens", "slens", "sae", "neuron", "head"])
+@pytest.mark.parametrize("namespace", ["jlens", "slens", "sae"])
 def test_manifold_authoring_rejects_reserved_runtime_namespace(
     namespace: str,
 ) -> None:

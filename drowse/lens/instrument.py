@@ -1303,7 +1303,7 @@ class LensInstrument:
                 dec = sparse_decompose(directions[layer], atoms, layer=layer, k=k)
                 out[layer] = (
                     dec.share,
-                    [(f"neuron/L{layer}n{index}", coeff) for index, coeff in dec.atoms],
+                    [(f"L{layer}/mlp{index}", coeff) for index, coeff in dec.atoms],
                 )
         return out
 

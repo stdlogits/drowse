@@ -82,12 +82,12 @@ try {
   assert.match(currentSteeringExpression(), /^0\.5 default\/formal\.casual%formal@when:default\/formal\.casual<-0\.5 \+/);
   setSteerTiming("default/formal.casual", { trigger: "BOTH", gate: null });
   assert.ok(!("gate" in steerRack.entries.get("default/formal.casual")), "no gate leaves no field");
-  setUnitTerm("neuron/L3n4", { ablate: false, alpha: 0.2 });
-  setSteerTiming("neuron/L3n4", { trigger: "FIRST_N", tokens: 3, gate: { probe: "neuron/L3n4", op: ">", threshold: 1 } });
-  setUnitTerm("neuron/L3n4", { ablate: true, alpha: 1 });
-  assert.deepEqual(steerRack.entries.get("neuron/L3n4"),
-    { mode: "unit", ablate: true, alpha: 1, trigger: "FIRST_N", tokens: 3, gate: { probe: "neuron/L3n4", op: ">", threshold: 1 }, enabled: true });
-  removeSteerEntry("neuron/L3n4");
+  setUnitTerm("L3/mlp4", { ablate: false, alpha: 0.2 });
+  setSteerTiming("L3/mlp4", { trigger: "FIRST_N", tokens: 3, gate: { probe: "L3/mlp4", op: ">", threshold: 1 } });
+  setUnitTerm("L3/mlp4", { ablate: true, alpha: 1 });
+  assert.deepEqual(steerRack.entries.get("L3/mlp4"),
+    { mode: "unit", ablate: true, alpha: 1, trigger: "FIRST_N", tokens: 3, gate: { probe: "L3/mlp4", op: ">", threshold: 1 }, enabled: true });
+  removeSteerEntry("L3/mlp4");
 
   // A relation re-keys a flat concept as a projection at its own signed strength (its pole's sign
   // on the shared one), keeping its timing, layers and switch; all of it again puts it back on the

@@ -11,7 +11,7 @@
 //! position   := signed_num ("," signed_num)* | IDENT
 //! atom       := ("jlens" | "slens") "/" "#" INT
 //!             | "sae" "/" INT
-//!             | ("neuron" | "head" | "attn" | "query" | "expert") "/" UNIT
+//!             | LAYER "/" UNIT                  # L8/mlp344, L20/Q17
 //!             | [IDENT "/"] IDENT ["." IDENT] [":" IDENT]
 //! trigger    := phase ["&" gate] | gate
 //! phase      := preset | ("first" | "after") ":" INT
@@ -52,8 +52,8 @@ pub const DEFAULT_ABLATION_COEFF: f64 = 1.0;
 pub const MANIFOLD_COMPOSE_MSG: &str =
     "a manifold term does not compose with projection ('~'/'|') or ablation ('!')";
 
-pub const UNIT_COMPOSE_MSG: &str = "a unit atom ('neuron/…', 'head/…', 'attn/…', 'query/…', \
-     'expert/…') does not compose with projection ('~'/'|') or a manifold position ('%')";
+pub const UNIT_COMPOSE_MSG: &str = "a unit ('L8/mlp344', 'L20/Q17', …) does not compose with \
+     projection ('~'/'|') or a manifold position ('%')";
 
 /// Lex and parse `text` into its terms as written.
 pub fn parse_terms(text: &str) -> Result<Vec<SyntaxTerm>> {

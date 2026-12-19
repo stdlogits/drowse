@@ -115,7 +115,7 @@ def steering_always_on(steering: Steering | None) -> bool:
 
 
 def has_unit_ablation(steering: Steering | None) -> bool:
-    """Whether ``steering`` carries a ``!neuron/…`` or ``!head/…`` term."""
+    """Whether ``steering`` carries a unit ablation (``!L8/mlp344``, ``!L20/Q17``)."""
     from drowse.steering.grammar import UnitAblationTerm
 
     return steering is not None and any(

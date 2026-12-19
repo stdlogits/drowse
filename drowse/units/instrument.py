@@ -2,9 +2,9 @@
 
 A unit probe reads one model part on the same forward the generation runs:
 
-- ``neuron/L8n344`` — the neuron's activation (coordinate 344 of block 8's
+- ``L8/mlp344`` — the neuron's activation (coordinate 344 of block 8's
   down projection input) over its pole's reading scale, signed;
-- ``head/L20h17`` — the head's write norm ``‖W_O^h z_h‖`` (Gemma's sandwich
+- ``L20/Q17`` — the head's write norm ``‖W_O^h z_h‖`` (Gemma's sandwich
   scale included) over its reading scale.
 
 The reading scale is the soft one (:class:`~drowse.units.stats.UnitScales`):
@@ -17,12 +17,12 @@ Both are :class:`~drowse.readout.types.ScalarReading`\\ s in the
 with the raw firing in ``meta``.  Nothing reads the residual capture: a bound
 run owns a :class:`~drowse.units.capture.UnitTap` whose hooks exist only while
 a probe or gate consumes them (an attached probe with a per-token consumer or
-a final aggregate, or a ``@when:neuron/…`` gate).  A gate needs no attached
+a final aggregate, or a ``@when:L8/mlp344`` gate).  A gate needs no attached
 probe: any unit the steering gates on is read for the gate alone (and appears
 in no reading).
 
 One channel, like the lens and SAE: ``<name>`` / ``<name>[0]``.  The family
-also resolves ``neuron/`` steering atoms (:meth:`UnitsInstrument.register_direction`).
+also resolves MLP and OV neuron steering atoms (``L8/mlp344``) (:meth:`UnitsInstrument.register_direction`).
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING, Any
 import torch
 
 from drowse.errors import RequestError
-from drowse.naming import AttnNeuronRef, ExpertRef, NeuronRef, UnitRef, parse_unit_ref
+from drowse.naming import OvNeuronRef, ExpertRef, MlpNeuronRef, UnitRef, parse_unit_ref
 from drowse.readout.replay import TokenReplay
 from drowse.readout.types import (
     AGG_TAIL_DEPTH,
@@ -64,8 +64,8 @@ if TYPE_CHECKING:
 
 def _spec(ref: UnitRef) -> dict[str, Any]:
     return {
-        "unit": ref.qualified,
-        "kind": ref.namespace,
+        "unit": str(ref),
+        "kind": ref.kind,
         "layer": int(ref.layer),
         "index": int(ref.index),
     }
@@ -73,13 +73,13 @@ def _spec(ref: UnitRef) -> dict[str, Any]:
 
 #: A reading's raw-firing meta key per unit kind.
 _RAW_KEY = {
-    "neuron": "activation", "attn": "activation", "head": "write_norm",
-    "expert": "output_norm", "query": "activation",
+    "mlp": "activation", "ov": "activation", "head": "write_norm",
+    "expert": "output_norm", "qk": "activation",
 }
 
 
 def _ref(spec: Mapping[str, Any]) -> UnitRef:
-    return parse_unit_ref(str(spec["kind"]), str(spec["unit"]).split("/", 1)[1])
+    return parse_unit_ref(str(spec["unit"]))
 
 
 class UnitsRun:
@@ -248,8 +248,8 @@ class UnitsInstrument:
     # ------------------------------------------------------------- registry
 
     def attach(self, selector: str, *, as_name: str | None = None) -> str:
-        """Attach a unit (``neuron/L8n344``, ``head/L20h17``,
-        ``attn/L3a165``, ``expert/L5e12``) as a probe.
+        """Attach a unit (``L8/mlp344``, ``L20/Q17``,
+        ``L3/ov165``, ``L5/MLP12``) as a probe.
 
         The unit is checked against the model (400 with the valid range) and
         needs the neutral unit statistics (422 on a model without them; a
@@ -258,8 +258,8 @@ class UnitsInstrument:
         ref = unit_ref(selector)
         if ref is None:
             raise RequestError(
-                f"{selector!r} is not a unit (write neuron/L<layer>n<index>, "
-                "head/L<layer>h<index>, attn/L<layer>a<index> or expert/L<layer>e<index>)"
+                f"{selector!r} is not a unit (write L<layer>/ then mlp or ov and a neuron's "
+                "index, L8/mlp344; Q or V and a head's, L20/Q17; MLP and an expert's, L24/MLP17)"
             )
         with self._exclusive(
             "add_probe called while another model operation is in flight; retry shortly"
@@ -269,7 +269,7 @@ class UnitsInstrument:
             self.runtime.site(ref, stats=stats)
             scales = self.runtime.scales(stats=stats)
             scale = self._scale(scales, ref)
-            name = as_name if as_name is not None else ref.qualified
+            name = as_name if as_name is not None else str(ref)
             with self.state_lock:
                 self.probes[name] = _spec(ref)
                 self._scales[name] = _scale_identity(scales, scale)
@@ -490,9 +490,9 @@ class UnitsInstrument:
     @staticmethod
     def _scale(scales: UnitScales, ref: UnitRef) -> torch.Tensor:
         layer = scales.layer(ref.layer)
-        if isinstance(ref, NeuronRef):
+        if isinstance(ref, MlpNeuronRef):
             return layer.neuron[:, ref.index].clone()
-        if isinstance(ref, AttnNeuronRef):
+        if isinstance(ref, OvNeuronRef):
             return layer.attn[:, ref.index].clone()
         if isinstance(ref, ExpertRef):
             return layer.expert[ref.index].reshape(()).clone()
@@ -537,16 +537,16 @@ class UnitsInstrument:
 
     # ------------------------------------------------------------ steering
 
-    def register_direction(self, atom: str, namespace: str = NeuronRef.namespace) -> str:
+    def register_direction(self, unit: str) -> str:
         """Register an MLP neuron's or an OV neuron's ``+``-pole write at
-        its layer as the profile ``neuron/<atom>`` / ``attn/<atom>`` (the
-        resolver behind those steering atoms; the push's sign picks the
-        pole).  Idempotent."""
-        ref = parse_unit_ref(namespace, atom)
-        name = ref.qualified
+        its layer as the profile named by the unit (``L8/mlp344``,
+        ``L3/ov165``: the resolver behind those steering atoms; the push's
+        sign picks the pole).  Idempotent."""
+        ref = self.runtime.check(parse_unit_ref(unit))
+        name = str(ref)
         if self._has_direction(name):
             return name
-        if not isinstance(ref, NeuronRef | AttnNeuronRef):
+        if not isinstance(ref, MlpNeuronRef | OvNeuronRef):
             raise ValueError(f"{name}: only MLP and OV neurons have a write to push along")
         self._put_direction(name, self.runtime.write_profile(ref))
         return name

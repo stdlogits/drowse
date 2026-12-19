@@ -45,7 +45,7 @@ from drowse.errors import ManifoldNotRegisteredError, ProfileNotRegisteredError
 from drowse.geometry.fold import folded_directions, is_foldable_vector_manifold
 from drowse.geometry.manifold import Manifold
 from drowse.geometry.profile import Profile
-from drowse.naming import RESERVED_NAMESPACES
+from drowse.naming import is_reserved_namespace, is_unit_namespace, parse_unit_ref
 
 Tensors = dict[int, torch.Tensor]
 
@@ -119,6 +119,7 @@ class ArtifactRegistry:
         self._manifolds: dict[str, Manifold] = {}
         self._on_swap: list[Callable[[Swaps], None]] = []
         self._atom_resolvers: dict[str, Callable[[str], str]] = {}
+        self._unit_resolver: Callable[[str], str] | None = None
         # Probe folds handed out per registry key, so an eviction or re-fit of
         # the artifact the key names reaches probes that never held a loaded
         # manifold.  Weak (keyed by ``id``, since a Manifold is unhashable):
@@ -164,6 +165,13 @@ class ArtifactRegistry:
         and returns its registry key.
         """
         self._atom_resolvers[namespace] = resolver
+
+    def set_unit_resolver(self, resolver: Callable[[str], str]) -> None:
+        """Route an MLP or OV neuron's profile key (``L8/mlp344``, under its
+        layer's namespace) to ``resolver``, which takes the unit's whole
+        name, registers its direction and returns its registry key. The
+        other kinds have no write to push along and stay unresolved."""
+        self._unit_resolver = resolver
 
     def _changed(self) -> None:
         self.invalidate_analytics()
@@ -601,7 +609,16 @@ class ArtifactRegistry:
         if profile is not None:
             return profile
         ns, atom, variant = split_key(name)
-        if ns in RESERVED_NAMESPACES and variant == "raw":
+        if ns is not None and is_reserved_namespace(ns) and variant == "raw":
+            if is_unit_namespace(ns):
+                unit = parse_unit_ref(f"{ns}/{atom}")
+                if self._unit_resolver is None or unit.kind not in ("mlp", "ov"):
+                    raise ProfileNotRegisteredError(
+                        f"'{unit}' is reserved and not steerable: only an MLP or OV "
+                        "neuron has a write to push along"
+                    )
+                with self._section(f"resolving '{name}'"):
+                    return self._profiles[self._unit_resolver(str(unit))]
             resolver = self._atom_resolvers.get(ns)
             if resolver is None:
                 raise ProfileNotRegisteredError(

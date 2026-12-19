@@ -169,6 +169,7 @@ def test_neuron_and_head_reducers_edge_cases_standalone() -> None:
     eps = 1e-5
     grams = np.stack([np.eye(head_dim, dtype=np.float32), 2.0 * np.eye(head_dim, dtype=np.float32)])
     layer_cfg = [{
+        "deltanet": False,
         "d_ff": d_ff,
         "n_heads": n_heads,
         "head_dim": head_dim,
@@ -184,7 +185,7 @@ def test_neuron_and_head_reducers_edge_cases_standalone() -> None:
     spans = [(0, 3, -1), (3, 3, 4)]
     wire = _core.build_activity_wire(
         layer_cfg, 6, spans,
-        traces=[("neuron", 0, 0), ("neuron", 0, 2), ("head", 0, 1)],
+        traces=[("mlp", 0, 0), ("mlp", 0, 2), ("head", 0, 1)],
         population_row=3,
     )
     body = json.loads(wire.json)
@@ -227,7 +228,7 @@ def test_neuron_and_head_reducers_edge_cases_standalone() -> None:
         state = _run_wire_action_standalone(actions[3], wire.buffers, act[start:stop], state, pos_offset=start)
 
     res = wire.decode(state, top=10)
-    neurons = {p["index"]: p for p in res["top"] if p["kind"] == "neuron"}
+    neurons = {p["index"]: p for p in res["top"] if p["kind"] == "mlp"}
     heads = {p["index"]: p for p in res["top"] if p["kind"] == "head"}
 
     # Neuron tie-breaking & clamping:
@@ -261,13 +262,14 @@ def test_all_sink_node_drops_every_unit_from_top() -> None:
     """When every node row is sink/unproduced (abs_pos < 1), decode drops all units."""
     wire = _core.build_activity_wire(
         [{
+            "deltanet": False,
             "d_ff": 4, "n_heads": 2, "head_dim": 4, "attn_out_norm_eps": None,
             "neuron_scale_plus": np.ones(4, dtype=np.float32),
             "neuron_scale_minus": np.ones(4, dtype=np.float32),
             "head_scale": np.ones(2, dtype=np.float32),
             "head_grams": np.zeros(2 * 4 * 4, dtype=np.float32),
         }],
-        2, [(0, 2, -1)], traces=[("neuron", 0, 1)], population_row=1,
+        2, [(0, 2, -1)], traces=[("mlp", 0, 1)], population_row=1,
     )
     body = json.loads(wire.json)
     state = np.zeros(wire.state_len, dtype=np.float32)
@@ -297,6 +299,7 @@ def _build_session_activity_layers(session: Any, m_model: Any) -> list[dict[str,
     for layer in range(n_layers):
         ls = scales.layer(layer)
         out.append({
+            "deltanet": False,
             "d_ff": d_ff,
             "n_heads": n_heads,
             "head_dim": head_dim,
@@ -348,13 +351,13 @@ def _score_wire_reads(
     "family,expr",
     [
         ("qwen3", None),
-        ("qwen3", "!neuron/L1n3 + !head/L2h0 + 0.4 a"),
-        ("qwen3", "0.5 a@after:2 + !neuron/L1n3@when:neuron/L1n3>0.1 + 0.4 b@when:head/L1h1>0.3"),
+        ("qwen3", "!L1/mlp3 + !L2/Q0 + 0.4 a"),
+        ("qwen3", "0.5 a@after:2 + !L1/mlp3@when:L1/mlp3>0.1 + 0.4 b@when:L1/Q1>0.3"),
         ("gemma3_text", None),
-        ("gemma3_text", "!neuron/L1n3 + 0.5 !head/L1h1 + !a"),
-        ("gemma3_text", "0.6 a@when:head/L1h1>0.3 + !neuron/L2n5@when:neuron/L1n3>0.1 + 0.3 b@after:3"),
+        ("gemma3_text", "!L1/mlp3 + 0.5 !L1/Q1 + !a"),
+        ("gemma3_text", "0.6 a@when:L1/Q1>0.3 + !L2/mlp5@when:L1/mlp3>0.1 + 0.3 b@after:3"),
         ("gpt2", None),
-        ("gpt2", "!neuron/L1n3 + !head/L1h1 + 0.4 a"),
+        ("gpt2", "!L1/mlp3 + !L1/Q1 + 0.4 a"),
     ],
 )
 def test_live_steered_replay_matches_native_unit_activity(
@@ -372,7 +375,7 @@ def test_live_steered_replay_matches_native_unit_activity(
     node_id = session.tree.active_node_id
     assert node_id is not None
 
-    trace_units = ["neuron/L1n3", "head/L1h1", "neuron/L2n5"]
+    trace_units = ["L1/mlp3", "L1/Q1", "L2/mlp5"]
     pop_row = 4
     native = session.unit_activity(
         node_id, top=16, units=trace_units, raw_index=pop_row, apply_steering=True, raw=True,
@@ -397,7 +400,7 @@ def test_live_steered_replay_matches_native_unit_activity(
     prompt_len = captured["prompt_length"]
     spans = captured["spans"]
     layers_cfg = _build_session_activity_layers(session, m_model)
-    trace_specs = [("neuron", 1, 3), ("head", 1, 1), ("neuron", 2, 5)]
+    trace_specs = [("mlp", 1, 3), ("head", 1, 1), ("mlp", 2, 5)]
 
     if expr is None:
         wire = _core.build_activity_wire(
@@ -501,11 +504,11 @@ def test_gpt2_steered_replay_matches_torch_hooks(parity_rigs: dict[str, Any]) ->
     """Steered GPT-2 replay (Conv1D projections + LayerNorm-centred head grams
     + self-ablated pre-write unit reads) matches torch hooks."""
     session, m_model = parity_rigs["gpt2"]
-    expr = "!neuron/L1n3 + !head/L1h1 + 0.4 a"
+    expr = "!L1/mlp3 + !L1/Q1 + 0.4 a"
     ids = [1, 5, 12, 19, 24, 31, 42, 7, 15, 28, 33, 9]
     spans = [(0, len(ids), 0)]
     pop_row = 5
-    trace_specs = [("neuron", 1, 3), ("head", 1, 1), ("neuron", 2, 5)]
+    trace_specs = [("mlp", 1, 3), ("head", 1, 1), ("mlp", 2, 5)]
 
     specs = _torch_layer_specs(session.model, is_mlc=False)
     n_layers = len(specs)
@@ -530,6 +533,7 @@ def test_gpt2_steered_replay_matches_torch_hooks(parity_rigs: dict[str, Any]) ->
     grams, eps_list = _compute_gpu_head_grams(m_model)
     layers_cfg = [
         {
+            "deltanet": False,
             "d_ff": d_ff,
             "n_heads": n_heads,
             "head_dim": head_dim,
@@ -587,7 +591,7 @@ def _assert_top_parity(
         ],
         key=lambda e: (-e[0], e[1], e[2]),
     )[:top]
-    m_n_top = [p for p in m_top if p["kind"] == "neuron"]
+    m_n_top = [p for p in m_top if p["kind"] == "mlp"]
     m_h_top = [p for p in m_top if p["kind"] == "head"]
     assert [(p["layer"], p["index"], p["raw_index"]) for p in m_n_top] == [
         (e[1], e[2], e[4]) for e in t_n_top
@@ -695,7 +699,7 @@ def _torch_activity_reference(
                     br = np.where(better, row, br)
                     brk = np.where(better, rk, brk)
                     for tr in traces:
-                        if tr[0] == "neuron" and tr[1] == L:
+                        if tr[0] == "mlp" and tr[1] == L:
                             trace_vals[tr][row] = val[tr[2]]
                     if row == pop_row:
                         pop_neurons[L] = val.copy()
@@ -816,14 +820,15 @@ def test_real_model_replay_activity_parity(repo: str, is_mlc: bool, val_tol: flo
     )[:24]
     spans = [(0, len(ids), 0)]  # includes sink pos 0 at row 0
     traces = [
-        ("neuron", 0, 5),
-        ("neuron", n_layers - 1, d_ff - 1),
+        ("mlp", 0, 5),
+        ("mlp", n_layers - 1, d_ff - 1),
         ("head", 0, 0),
         ("head", n_layers - 1, n_heads - 1),
     ]
     pop_row = 7
     layers_cfg = [
         {
+            "deltanet": False,
             "d_ff": d_ff,
             "n_heads": n_heads,
             "head_dim": head_dim,

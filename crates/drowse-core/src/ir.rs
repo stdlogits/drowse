@@ -509,7 +509,7 @@ impl Position {
 
 /// One term of a [`Steering`]. On the wire an object tagged by `kind`
 /// (`vector`, `projected`, `ablation`, `unit_ablation`, `manifold`) with the
-/// variant's fields; a unit is its qualified name (`neuron/L8n344`).
+/// variant's fields; a unit is its qualified name (`L8/mlp344`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Term {
@@ -537,10 +537,9 @@ pub enum Term {
         target: String,
         layers: LayerScope,
     },
-    /// `!neuron/…` and the other unit kinds: the unit's activation replaced
+    /// `!L8/mlp344` and the other unit kinds: the unit's activation replaced
     /// by its neutral mean.
     UnitAblation {
-        #[serde(serialize_with = "qualified_unit")]
         unit: crate::naming::UnitRef,
         coeff: f64,
         control: Control,
@@ -554,13 +553,6 @@ pub enum Term {
         position: Position,
         layers: LayerScope,
     },
-}
-
-fn qualified_unit<S: serde::Serializer>(
-    unit: &crate::naming::UnitRef,
-    serializer: S,
-) -> std::result::Result<S::Ok, S::Error> {
-    serializer.serialize_str(&unit.qualified())
 }
 
 /// `onto` is a projection's onto key or a manifold term's collapse fraction;
@@ -702,9 +694,8 @@ impl<'de> Deserialize<'de> for Term {
                     },
                     "unit_ablation" => {
                         let unit = unit.ok_or_else(|| need("unit"))?;
-                        let (namespace, name) = unit.split_once('/').unwrap_or(("", &unit));
                         Term::UnitAblation {
-                            unit: crate::naming::parse_unit_ref(namespace, name)
+                            unit: crate::naming::parse_unit(&unit)
                                 .map_err(|e| de::Error::custom(e.message))?,
                             coeff: coeff.ok_or_else(|| need("coeff"))?,
                             control: control_or_both(control),

@@ -19,7 +19,7 @@ from drowse.fit.corpus import RESPONSE_MAX_TOKENS, CorpusGenerator
 from drowse.fit.pipeline import dls_load_note
 from drowse.session.extraction import Extraction
 from drowse.errors import GenerationRequestError
-from drowse.naming import POLED_NAMESPACES, UNIT_TYPES
+from drowse.naming import POLED_KINDS, parse_unit_ref
 from drowse.events import (
     EventBus,
 )
@@ -363,8 +363,7 @@ class DrowseSession:
         self._registry.set_atom_resolver("jlens", lambda atom: self._lens_instrument.register_direction(atom))
         self._registry.set_atom_resolver("slens", lambda atom: self._lens_instrument.register_input_direction(atom))
         self._registry.set_atom_resolver("sae", lambda atom: self._sae_instrument.register_direction(atom))
-        self._registry.set_atom_resolver("neuron", lambda atom: self._units_instrument.register_direction(atom))
-        self._registry.set_atom_resolver("attn", lambda atom: self._units_instrument.register_direction(atom, "attn"))
+        self._registry.set_unit_resolver(lambda unit: self._units_instrument.register_direction(unit))
         # Neutral means + whitener + unit statistics, built lazily from one
         # neutral load.
         self._neutral = NeutralBaseline(
@@ -488,7 +487,7 @@ class DrowseSession:
             forget_probe_hashes=lambda names: self._roster.forget(names),
         )
         # The units family: neuron/head probes and gates through its own tap,
-        # ``neuron/`` steering atoms, token replay, and the static reads
+        # unit steering atoms (``L8/mlp344``), token replay, and the static reads
         # (through the lens instrument's two families) with the catalog.
         self._unit_reader = UnitReader(
             self._units_runtime, self._lens_instrument,
@@ -933,8 +932,8 @@ class DrowseSession:
     @property
     def units(self) -> "UnitsInstrument":
         """The units instrument — the public face of the units family
-        (``session.instruments["units"]``): ``neuron/…`` and ``head/…``
-        probes and gates, the ``neuron/`` steering atoms, token replay, and
+        (``session.instruments["units"]``): unit probes and gates
+        (``L8/mlp344``, ``L20/Q17``), the MLP and OV neuron steering atoms, token replay, and
         its ``runtime`` (block description, unit checks, sites and the
         neutral unit statistics)."""
         return self._units_instrument
@@ -1006,9 +1005,9 @@ class DrowseSession:
         catalog = self._unit_reader.catalog.get()
         if catalog is not None:
             for peak in result["top"]:
-                ref = UNIT_TYPES[peak["kind"]](peak["layer"], peak["index"])
+                ref = parse_unit_ref(peak["unit"])
                 peak["label"] = catalog.label(
-                    ref, (1 if peak["peak"] >= 0 else -1) if ref.namespace in POLED_NAMESPACES else None,
+                    ref, (1 if peak["peak"] >= 0 else -1) if ref.kind in POLED_KINDS else None,
                 )
         return result
 

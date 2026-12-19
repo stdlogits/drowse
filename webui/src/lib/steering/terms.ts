@@ -48,13 +48,15 @@ export function gateProbeKey(name: string, info: ProbeInfo): string {
   return curved && !bareName(name).includes(".") ? `${name}:fraction` : name;
 }
 
-/** A gate as words: ``while deceptive > 0.5`` (its probe's last segment, its comparison as a
- *  sign, its threshold as the expression writes it, with a true minus). */
+/** A gate as words: ``while deceptive > 0.5`` (its probe's last segment, or a unit's ID as the
+ *  views write it, ``while L8 mlp344``; its comparison as a sign, its threshold as the expression
+ *  writes it, with a true minus). */
 export function gateWord(gate: SteerGate): string {
   const op = GATE_OPS.find(row => row.value === gate.op)?.label ?? gate.op;
   // A curved probe's gate reads its share (``months:fraction``); the chip says it reads the probe.
   const [probe, channel] = gate.probe.split(":");
-  const reads = channel === undefined ? bareName(probe) : `${bareName(probe)} reads`;
+  const short = parseUnit(probe) ? unitTitle(probe) : bareName(probe);
+  const reads = channel === undefined ? short : `${short} reads`;
   return `while ${reads} ${op} ${formatCoeff(gate.threshold).replace(/^-/u, "−")}`;
 }
 
@@ -82,7 +84,7 @@ export function coefficientText(value: number, { fixed = false }: { fixed?: bool
   return rounded < 0 ? `−${body}` : body;
 }
 
-/** A unit's layer, from its key (``neuron/L31n4410`` → 31). */
+/** A unit's layer, from its key (``L31/mlp4410`` → 31). */
 export function unitLayer(name: string): number | null {
   return parseUnit(name)?.layer ?? null;
 }
@@ -145,7 +147,7 @@ export function termSource(name: string, entry: SteerEntry): string {
     case "jlens": return lensTokenId(name) === null ? "lens token, as said" : `lens token #${lensTokenId(name)}, as said`;
     case "slens": return lensTokenId(name) === null ? "lens token, as read" : `lens token #${lensTokenId(name)}, as read`;
     case "sae": return "SAE feature";
-    case "unit": return UNIT_NOUNS[unitKindOf(name) ?? "neuron"];
+    case "unit": return UNIT_NOUNS[unitKindOf(name) ?? "mlp"];
   }
 }
 

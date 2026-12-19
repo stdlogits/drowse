@@ -319,8 +319,8 @@ scores with a cold foot.
 
 ## ProbeRoster
 
-`jlens/…` and `slens/…` route to the lens, `sae/…` to the SAE, `neuron/…` and
-`head/…` to the units, anything else to geometry. `detach` asks lens, SAE,
+`jlens/…` and `slens/…` route to the lens, `sae/…` to the SAE, units (`L8/mlp344`,
+`L20/Q17`, …) to the units, anything else to geometry. `detach` asks lens, SAE,
 units, then geometry; an unknown name is a no-op (the server 404s first).
 Digests are cached per family until `forget`; `changed` drops them and runs
 `on_change` (the session invalidates analytics; the prefix cache survives).

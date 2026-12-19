@@ -36,7 +36,7 @@ try {
   assert.equal(pushes.chips.entries.get("default/emotions").label, "wonder");
   assert.equal(recipeAsChips(fixture.cases[0].parts.slice(1), fixture.catalog, 0.7).chips.subspaceAlong, 0.7);
   const headPush = {
-    text: "0.2 head/L20h3", op: "push", target: "head/L20h3", coeff: 0.2, onto: 0, position: null, layers: null,
+    text: "0.2 L20/Q3", op: "push", target: "L20/Q3", coeff: 0.2, onto: 0, position: null, layers: null,
     trigger: null, phase: "both", first_n: null, after_n: null, gate: null, projection: null,
   };
   assert.ok("problem" in recipeAsChips([headPush], fixture.catalog, 0.5), "a head is never pushed");
@@ -56,14 +56,14 @@ try {
   assert.equal(triggerWord(gated.get("jlens/storm")), "while verbose.concise > 1", "a bare gate runs on the response");
   // Regression: a curved gate's chip showed its ``:fraction`` channel; the expression keeps it.
   assert.equal(triggerWord({ trigger: "RESPONSE", gate: { probe: "default/months:fraction", op: "<", threshold: 0.3 } }), "while months reads < 0.3");
-  assert.equal(triggerWord(gated.get("neuron/L31n4410")), "while L8n344 ≥ −0.5");
+  assert.equal(triggerWord(gated.get("L31/mlp4410")), "while L8 mlp344 ≥ −0.5");
   assert.equal(triggerWord(gated.get("slens/tower")), "after 4 tokens");
   // Every dial is signed but a curved term's and a unit removal's.
   const signed = fixture.cases.find(c => c.name.startsWith("a signed strength"));
   const away = byName(signed);
   assert.deepEqual([strengthDial("default/verbose.concise", away.get("default/verbose.concise"), -0.5).min, strengthDial("x", related.values().next().value, 0.5).min], [-2, -2]);
   assert.equal(strengthDial("jlens/storm", away.get("jlens/storm"), 0.5).min, -1, "an atom's removal adds below zero");
-  assert.equal(strengthDial("head/L20h3", gated.get("head/L20h3"), 0.5).min, 0, "a unit's removal never goes negative");
+  assert.equal(strengthDial("L20/Q3", gated.get("L20/Q3"), 0.5).min, 0, "a unit's removal never goes negative");
   assert.equal(strengthDial("default/emotions", gated.get("default/emotions"), 0.5).min, 0, "a curved position has no opposite");
   assert.equal(strengthSays("default/verbose.concise", away.get("default/verbose.concise"), -0.5), "Away from verbose");
   assert.equal(strengthSays("slens/tower", away.get("slens/tower"), -0.5), "50% more of it");

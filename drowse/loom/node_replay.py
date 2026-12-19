@@ -87,7 +87,7 @@ from drowse.model.anatomy import Anatomy, DenseMLP, LayerAnatomy, Norm, SparseML
 from drowse.model.layers import LayerSelector, resolve_model_layers
 from drowse.model.readout import get_logit_softcap, get_unembedding
 from drowse.model.units import head_write_matrix
-from drowse.naming import HeadRef, NeuronRef, UnitRef
+from drowse.naming import HeadRef, MlpNeuronRef, UnitRef
 from drowse.readout.measurements import (
     AnatomyLayer,
     AnatomyPattern,
@@ -137,7 +137,7 @@ class ActivityPeak(TypedDict):
     session fills it; the replay leaves it ``None``)."""
 
     unit: str
-    kind: Literal["neuron", "head"]
+    kind: Literal["mlp", "head"]
     layer: int
     index: int
     peak: float
@@ -618,8 +618,9 @@ def decode_population(text: str) -> torch.Tensor:
 
 
 def _unit_name(kind: str, layer: int, index: int) -> str:
-    ref: UnitRef = NeuronRef(layer, index) if kind == "neuron" else HeadRef(layer, index)
-    return ref.qualified
+    # The replay refuses Gated DeltaNet layers, so every head here is a Q head.
+    ref: UnitRef = MlpNeuronRef(layer, index) if kind == "mlp" else HeadRef(layer, index)
+    return str(ref)
 
 
 def anatomy_unit(
@@ -629,7 +630,7 @@ def anatomy_unit(
     """One unit of a token anatomy, rounded as the envelope carries it."""
     return {
         "unit": _unit_name(kind, layer, index),
-        "kind": "neuron" if kind == "neuron" else "head",
+        "kind": "mlp" if kind == "mlp" else "head",
         "layer": int(layer),
         "index": int(index),
         "contribution": round(float(contribution), 6),
@@ -929,7 +930,7 @@ class NodeReplayer:
                     scale = unit_scales.layer(L).head.to(norms.device)[idx]
                     slots.append(pack.add(norms / scale.clamp_min(SCALE_FLOOR)))
                 head_slots[L] = tuple(slots)
-            groups = [("neuron", L, int(c.numel())) for L, c in neuron_c.items()]
+            groups = [("mlp", L, int(c.numel())) for L, c in neuron_c.items()]
             groups += [("head", L, int(c.numel())) for L, c in head_c.items()]
             flat = _FlatUnits(groups)
             every = torch.cat([*neuron_c.values(), *head_c.values()])
@@ -961,7 +962,7 @@ class NodeReplayer:
                 c, idx, act, *over = (_take(host, slot).tolist() for slot in neuron_slots[L])
                 scaled = over[0] if over else [None] * len(c)
                 neurons = [
-                    anatomy_unit("neuron", L, int(i), v, a, o)
+                    anatomy_unit("mlp", L, int(i), v, a, o)
                     for v, i, a, o in zip(c, idx, act, scaled, strict=True)
                 ]
             if L in head_slots:
@@ -1100,7 +1101,7 @@ class NodeReplayer:
         if layers is not None and raw_index is None:
             raise RequestError("layers selects a population, which needs raw_index")
         refs = [self._units.parse(selector) for selector in units]
-        if len({ref.qualified for ref in refs}) != len(refs):
+        if len({str(ref) for ref in refs}) != len(refs):
             raise RequestError("units names a unit twice")
         last = self._last_row(node_id, raw_index)
         parts = replay_anatomy(self._units.anatomy())
@@ -1176,7 +1177,7 @@ class NodeReplayer:
         wanted = {int(layer) for layer in pop_layers}
         picks: dict[tuple[str, int], list[int]] = {}
         for ref in refs:
-            kind = "neuron" if isinstance(ref, NeuronRef) else "head"
+            kind = "mlp" if isinstance(ref, MlpNeuronRef) else "head"
             picks.setdefault((kind, ref.layer), []).append(ref.index)
         peaks: dict[tuple[str, int], tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = {}
         traces: dict[tuple[str, int], list[tuple[int, torch.Tensor]]] = {}
@@ -1234,7 +1235,7 @@ class NodeReplayer:
                 for r0, r1, col in rows_here():
                     act = args[0][0, col:col + r1 - r0].float()                  # [rows, d_ff]
                     scale = torch.where(act >= 0, plus, minus)
-                    reduce(("neuron", lay.layer), act / scale.clamp_min(SCALE_FLOOR), r0)
+                    reduce(("mlp", lay.layer), act / scale.clamp_min(SCALE_FLOOR), r0)
                 if last and window.final:   # the last tap: nothing after it is read
                     raise _ReplayStop()
             return hook
@@ -1281,7 +1282,7 @@ class NodeReplayer:
                     reduce(key, torch.zeros(r1 - r0, width, device=device), r0)
             if len(seen) != 2 * n or any(rows != count for rows in seen.values()):
                 raise RuntimeError("the replay forward did not reach every unit at every token")
-            order = [(kind, L) for L in range(n) for kind in ("neuron", "head")]
+            order = [(kind, L) for L in range(n) for kind in ("mlp", "head")]
             flat = _FlatUnits([(kind, L, int(peaks[(kind, L)][0].numel())) for kind, L in order])
             signed = torch.cat([peaks[key][0] for key in order])
             at = torch.cat([peaks[key][1] for key in order])
@@ -1321,7 +1322,7 @@ class NodeReplayer:
             kind, L, unit = flat.unit(int(index))
             peaks_out.append({
                 "unit": _unit_name(kind, L, unit),
-                "kind": "neuron" if kind == "neuron" else "head",
+                "kind": "mlp" if kind == "mlp" else "head",
                 "layer": L,
                 "index": unit,
                 "peak": round(float(value), 6),
@@ -1330,9 +1331,9 @@ class NodeReplayer:
             })
         traces_out: dict[str, list[float]] = {}
         for ref in refs:
-            key = ("neuron" if isinstance(ref, NeuronRef) else "head", ref.layer)
+            key = ("mlp" if isinstance(ref, MlpNeuronRef) else "head", ref.layer)
             column = _take(host, trace_slots[key])[:, picks[key].index(ref.index)]
-            traces_out[ref.qualified] = [round(float(v), 6) for v in column.tolist()]
+            traces_out[str(ref)] = [round(float(v), 6) for v in column.tolist()]
         population_out: ActivityPopulation | None = None
         if population is not None:
             population_out = {
@@ -1341,9 +1342,9 @@ class NodeReplayer:
                 "layers": [
                     {
                         "layer": L,
-                        "neurons": encode_population(_take(host, pop_slots[("neuron", L)])),
+                        "neurons": encode_population(_take(host, pop_slots[("mlp", L)])),
                         "heads": encode_population(_take(host, pop_slots[("head", L)])),
-                        "n_neurons": pop_slots[("neuron", L)][1][0],
+                        "n_neurons": pop_slots[("mlp", L)][1][0],
                         "n_heads": pop_slots[("head", L)][1][0],
                     }
                     for L in sorted(wanted)

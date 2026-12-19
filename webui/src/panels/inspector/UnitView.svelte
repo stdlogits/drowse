@@ -93,15 +93,15 @@
           [{ title: "Copies", place: read.copies }, { title: "Suppresses", place: read.suppresses }],
           [{ title: "Query", place: read.inputs.query }, { title: "Key", place: read.inputs.key }, { title: "Value", place: read.inputs.value }],
         ];
-      case "neuron": {
+      case "mlp": {
         const p = poleOf(read, pole);
         return p ? [[{ title: "Writes", place: p.writes }, { title: "Fires on", place: p.fires_on }]] : [];
       }
-      case "attn": {
+      case "ov": {
         const p = poleOf(read, pole);
         return p ? [[{ title: "Writes", place: p.writes }, { title: "Carries", place: p.value }, { title: "Opens on", place: read.gate }]] : [];
       }
-      case "query": {
+      case "qk": {
         const p = poleOf(read, pole);
         return p ? [[{ title: "Keys on", place: p.key }, { title: "Queries for", place: p.query }]] : [];
       }
@@ -121,7 +121,7 @@
 
   // ---------- on this conversation
   /** Activity over a reply is read for neurons and heads (the replay's two populations). */
-  const reply = $derived(unitActivityAvailable() && (ref?.kind === "neuron" || ref?.kind === "head") ? latestReply() : null);
+  const reply = $derived(unitActivityAvailable() && (ref?.kind === "mlp" || ref?.kind === "head") ? latestReply() : null);
   $effect(() => {
     if (reply && !genStatus.active) requestNodeActivity(reply.nodeId, { units: [id], top: 1 });
   });
@@ -172,7 +172,7 @@
 <div class="unit" style:--tint={tint ?? undefined}>
   <div class="dw-sec name">
     <h2 class="dw-title">{unitTitle(id)}</h2>
-    {#if ref && ref.kind !== "neuron" && ref.kind !== "head"}<span class="meta">{UNIT_NOUNS[ref.kind]}{read?.kind === "attn" || read?.kind === "query" ? ` · head ${read.head}, channel ${read.channel}` : ""}</span>{/if}
+    {#if ref && ref.kind !== "mlp" && ref.kind !== "head"}<span class="meta">{UNIT_NOUNS[ref.kind]}{read?.kind === "ov" || read?.kind === "qk" ? ` · head ${read.head}, channel ${read.channel}` : ""}</span>{/if}
     {#if labelText(label)}<p class="label">{labelText(label)}</p>{/if}
     {#if credit || link || canFetch}
       <div class="dw-row split">
@@ -192,7 +192,7 @@
         {#if facts.rate !== null}<span>fires on <b>{rateText(facts.rate)}</b> of tokens</span>{/if}
         {#if facts.writeNorm !== null}<span>write norm <b>{factText(facts.writeNorm)}</b></span>{/if}
         {#if facts.copy !== null}<span>copy score <b>{factText(facts.copy)}</b></span>{/if}
-        {#if read?.kind === "attn"}<span data-tip="The gate row's cosine with its head's shared gate direction (what every channel of the head opens on), which the Opens on read leaves out">shared gate <b>{factText(read.scalars.gate_shared)}</b></span>{/if}
+        {#if read?.kind === "ov"}<span data-tip="The gate row's cosine with its head's shared gate direction (what every channel of the head opens on), which the Opens on read leaves out">shared gate <b>{factText(read.scalars.gate_shared)}</b></span>{/if}
         {#if expertSpan}<span>neurons <b>{expertSpan}</b></span>{/if}
       </div>
     {:else}

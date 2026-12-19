@@ -258,12 +258,12 @@ verb that loads a model, and has no `-c`.
   mask's source; `-j` emits `LensRead.to_dict()` per position and `token_mask`. `decompose
   SELECTOR -m` takes the model as a flag; `--dictionary tokens-out|tokens-in|neurons` (default
   `tokens-out`; `neurons` needs no lens, and `unit find` is it with poles and labels); a
-  neuron's coefficient is signed, the sign its pole (`+neuron/L8n344 0.42`; `-j` lists
+  neuron's coefficient is signed, the sign its pole (`+L8/mlp344 0.42`; `-j` lists
   `neurons` with `unit`, `pole`, `coeff`).
 
 **unit** (reads and catalog: `drowse/units/AGENTS.md`)
-- `read UNIT -m` (`neuron/L8n344`, `head/L20h17`, `attn/L3a165`, `query/L7q440`,
-  `expert/L5e12`) prints a neuron per pole (writes at `out`, fires on at `mid`, each an S line
+- `read UNIT -m` (`L8/mlp344`, `L20/Q17`, `L3/ov165`, `L7/qk440`,
+  `L5/MLP12`) prints a neuron per pole (writes at `out`, fires on at `mid`, each an S line
   then an R line) with scalars, firing and catalog label; a head's copies, suppressions,
   query/key/value inputs (at `L - 1`) and copy scores (absent with why on a non-dense model);
   an OV neuron per pole its write (at `mid`) and value row, plus its gate row and

@@ -40,19 +40,20 @@ from drowse.model.anatomy import Anatomy, LayerAnatomy, SparseMLP, model_anatomy
 from drowse.model.blocks import BlockSpec, ModelSpec, model_spec
 from drowse.model.units import UnitIndexError, attn_neuron_write, neuron_write
 from drowse.naming import (
-    UNIT_NAMESPACES,
-    AttnNeuronRef,
+    UNIT_TYPES,
     ExpertRef,
     HeadRef,
-    NeuronRef,
-    QueryNeuronRef,
+    MlpNeuronRef,
+    OvNeuronRef,
+    QkNeuronRef,
     UnitRef,
+    is_unit_namespace,
     parse_unit_ref,
 )
 from drowse.units.catalog import UnitCatalog, UnitCatalogError
 from drowse.units.stats import UnitScales, UnitStats
 
-UnitKind = Literal["neuron", "head", "attn", "query", "expert"]
+UnitKind = Literal["mlp", "head", "ov", "qk", "expert"]
 
 
 class UnitsUnavailableError(RuntimeError, DrowseError):
@@ -230,40 +231,53 @@ class UnitsRuntime:
         lay = self.layer(layer)
         mixer, mlp = lay.mixer, lay.mlp
         return {
-            "neuron": lay.d_ff,
+            "mlp": lay.d_ff,
             "head": mixer.n_heads,
-            "attn": mixer.width if mixer.gated else 0,
-            "query": mixer.query_width,
+            "ov": mixer.width if mixer.gated else 0,
+            "qk": mixer.query_width,
             "expert": mlp.n_experts if isinstance(mlp, SparseMLP) else 0,
         }[kind]
 
+    def ref(self, kind: str, layer: int, index: int) -> UnitRef:
+        """The ``kind`` unit ``index`` of layer ``layer``, a head named by its
+        layer's mixer (a Gated DeltaNet's V head, else a Q head)."""
+        if kind == "head":
+            return HeadRef(layer, index, self.layer(layer).mixer.deltanet)
+        return UNIT_TYPES[kind](layer, index)
+
     def check(self, ref: UnitRef) -> UnitRef:
-        """``ref`` itself, once its layer and index exist in the model (400)."""
-        kind = ref.namespace
+        """``ref`` itself, once its layer and index exist in the model and a
+        head's letter is its layer's (400)."""
+        kind = ref.kind
         count = self.count(kind, ref.layer)
         noun = _NOUNS[kind]
         if count == 0:
-            raise UnitIndexError(f"{ref.qualified}: block {ref.layer} has no {noun}s ({_WHY_NONE[kind]})")
+            raise UnitIndexError(f"{ref}: block {ref.layer} has no {noun}s ({_WHY_NONE[kind]})")
         if not 0 <= ref.index < count:
             raise UnitIndexError(
                 f"{noun} {ref.index} is outside block {ref.layer} "
                 f"({count} {noun}s, 0..{count - 1})"
             )
+        if isinstance(ref, HeadRef) and ref.deltanet != self.layer(ref.layer).mixer.deltanet:
+            right = HeadRef(ref.layer, ref.index, not ref.deltanet)
+            mixer = "a Gated DeltaNet layer, whose heads are V heads" if right.deltanet else (
+                "an attention layer, whose heads are Q heads"
+            )
+            raise UnitIndexError(f"{ref}: layer {ref.layer} is {mixer} ({right})")
         return ref
 
     def parse(self, selector: str) -> UnitRef:
-        """``neuron/L8n344`` / ``head/L20h17`` / ... → its checked reference."""
-        namespace, _, name = selector.partition("/")
-        return self.check(parse_unit_ref(namespace, name))
+        """``L8/mlp344`` / ``L20/Q17`` / ... → its checked reference."""
+        return self.check(parse_unit_ref(selector))
 
     # ------------------------------------------------------------- sites
 
     def site(self, ref: UnitRef, *, stats: UnitStats | None = None) -> UnitSite:
         """Where ``ref``'s activation lives and its neutral mean."""
         self.check(ref)
-        if isinstance(ref, QueryNeuronRef):
+        if isinstance(ref, QkNeuronRef):
             raise UnitsUnavailableError(
-                f"{ref.qualified}: a QK neuron's activation lives inside its "
+                f"{str(ref)}: a QK neuron's activation lives inside its "
                 "DeltaNet's recurrence; it is read from its weights and the "
                 "catalog, and is not tapped, gated on or ablated yet"
             )
@@ -271,15 +285,15 @@ class UnitsRuntime:
         layer_stats = (self.stats() if stats is None else stats).layer(ref.layer)
         mixer, mlp = lay.mixer, lay.mlp
         n = ref.index
-        if isinstance(ref, NeuronRef):
+        if isinstance(ref, MlpNeuronRef):
             if isinstance(mlp, SparseMLP):
                 return UnitSite(
-                    ref=ref, kind="neuron", layer=ref.layer, module=mlp.experts,
+                    ref=ref, kind="mlp", layer=ref.layer, module=mlp.experts,
                     start=n, stop=n + 1, width=lay.d_ff,
                     mean=layer_stats.neuron_mean[n : n + 1].clone(), sparse=True, anatomy=lay,
                 )
             return UnitSite(
-                ref=ref, kind="neuron", layer=ref.layer, module=mlp.down,
+                ref=ref, kind="mlp", layer=ref.layer, module=mlp.down,
                 start=n, stop=n + 1, width=lay.d_ff,
                 mean=layer_stats.neuron_mean[n : n + 1].clone(), anatomy=lay,
             )
@@ -290,9 +304,9 @@ class UnitsRuntime:
                 start=n, stop=n + 1, width=mlp.n_experts,
                 mean=layer_stats.expert_mean[n].clone(), sparse=True, anatomy=lay,
             )
-        if isinstance(ref, AttnNeuronRef):
+        if isinstance(ref, OvNeuronRef):
             return UnitSite(
-                ref=ref, kind="attn", layer=ref.layer, module=mixer.out,
+                ref=ref, kind="ov", layer=ref.layer, module=mixer.out,
                 start=n, stop=n + 1, width=mixer.width,
                 mean=layer_stats.attn_mean[n : n + 1].clone(), anatomy=lay,
             )
@@ -304,7 +318,7 @@ class UnitsRuntime:
             mean=layer_stats.head_mean[n].clone(), anatomy=lay,
         )
 
-    def write_profile(self, ref: NeuronRef | AttnNeuronRef) -> dict[int, torch.Tensor]:
+    def write_profile(self, ref: MlpNeuronRef | OvNeuronRef) -> dict[int, torch.Tensor]:
         """An MLP neuron's or an OV neuron's ``+``-pole write at its layer,
         fp32 on the session device: the one-layer profile a push folds and
         steers along (pushed at the layer's output, like every one-layer
@@ -312,33 +326,32 @@ class UnitsRuntime:
         self.check(ref)
         lay = self.layer(ref.layer)
         write = (
-            neuron_write(lay, ref.index) if isinstance(ref, NeuronRef)
+            neuron_write(lay, ref.index) if isinstance(ref, MlpNeuronRef)
             else attn_neuron_write(lay, ref.index)
         )
         return {ref.layer: write.to(device=self._device, dtype=torch.float32)}
 
 
 _NOUNS = {
-    "neuron": "MLP neuron", "head": "head", "attn": "OV neuron",
-    "query": "QK neuron", "expert": "expert",
+    "mlp": "MLP neuron", "head": "head", "ov": "OV neuron",
+    "qk": "QK neuron", "expert": "expert",
 }
 _WHY_NONE = {
-    "neuron": "an empty MLP",
+    "mlp": "an empty MLP",
     "head": "a mixer without heads",
-    "attn": "its mixer's output is not gated",
-    "query": "it is not a Gated DeltaNet layer",
+    "ov": "its mixer's output is not gated",
+    "qk": "it is not a Gated DeltaNet layer",
     "expert": "its MLP is dense",
 }
 
 
 def unit_ref(selector: str) -> UnitRef | None:
-    """``selector``'s unit reference when it names one (a unit namespace:
-    :data:`~drowse.naming.UNIT_NAMESPACES`), else ``None``; a malformed unit
-    name raises (400)."""
-    namespace, sep, name = selector.partition("/")
-    if not sep or namespace not in UNIT_NAMESPACES:
+    """``selector``'s unit reference when it names one (its namespace is a
+    layer, ``L8/``), else ``None``; a malformed unit name raises (400)."""
+    namespace, sep, _ = selector.partition("/")
+    if not sep or not is_unit_namespace(namespace):
         return None
-    return parse_unit_ref(namespace, name)
+    return parse_unit_ref(selector)
 
 
 __all__ = [

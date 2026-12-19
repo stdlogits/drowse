@@ -446,7 +446,7 @@ def _site_point(site: "UnitSite") -> str:
     """The program site point a unit site writes at."""
     if site.sparse:
         return "mlp.experts"
-    return "mlp.act" if site.kind == "neuron" else "attn.z"
+    return "mlp.act" if site.kind == "mlp" else "attn.z"
 
 
 class SteeringPlan:

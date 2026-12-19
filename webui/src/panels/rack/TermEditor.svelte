@@ -83,7 +83,7 @@
   });
   const unitLabel = $derived.by(() => {
     if (entry.mode !== "unit") return null;
-    const unitKind = unitKindOf(name) ?? "neuron";
+    const unitKind = unitKindOf(name) ?? "mlp";
     const pole = !isPoled(unitKind) || entry.ablate || entry.alpha >= 0 ? "+" : "-";
     return catalogLabels.label(name, unitKind, pole)?.text ?? unitTermLabel(name, entry);
   });

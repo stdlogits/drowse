@@ -9,7 +9,7 @@ use serde::Serialize;
 use crate::ir::{Control, LayerScope, Position, ProjOp};
 
 /// `[namespace "/"] name ["." name] [":" variant]`, as typed. A unit's name
-/// is already canonical (`L8n344`); every other name is verbatim.
+/// is already canonical (`mlp344` after `L8/`); every other name is verbatim.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Atom {
     pub namespace: Option<String>,

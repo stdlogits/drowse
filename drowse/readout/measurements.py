@@ -25,7 +25,7 @@ Shape::
         },
         "units": {
           "binding": {"source": null, "steering": ...},
-          "readings": {name: ...}                 # attached neuron/… head/… probes
+          "readings": {name: ...}                 # attached unit probes (L8/mlp344, L20/Q17)
                                                   # (meta.scale: "catalog" | "neutral")
         }
       },
@@ -252,7 +252,7 @@ class SaeChannel(TypedDict):
 
 
 class UnitsChannel(TypedDict):
-    """The units family: attached ``neuron/…`` / ``head/…`` probe readings.
+    """The units family: attached unit probe readings (``L8/mlp344``, ``L20/Q17``).
     ``binding.source`` is always ``None`` (units are the model's own parts);
     each reading's ``meta.scale`` names its reading scale's source
     (``"catalog"``: the bound neuron-lens catalog's ``act_top``;
@@ -306,7 +306,7 @@ class AnatomyUnit(TypedDict):
     in the cross-layer list."""
 
     unit: str
-    kind: Literal["neuron", "head"]
+    kind: Literal["mlp", "head"]
     layer: int
     index: int
     contribution: float

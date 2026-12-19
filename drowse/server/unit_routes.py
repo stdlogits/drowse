@@ -3,7 +3,7 @@
 What a neuron or head is about, from its weights, over HTTP (the CLI's
 ``drowse unit``):
 
-- ``GET units/read?unit=neuron/L8n344&k=8&hide_hubs=false`` — the unit view:
+- ``GET units/read?unit=L8/mlp344&k=8&hide_hubs=false`` — the unit view:
   per neuron pole its writes (``out``) and what it fires on (``mid``), per
   head its copies, suppressions and inputs, each through the depth rule's S
   and R halves; scalars, firing statistics, the catalog label and the unit's
@@ -13,7 +13,7 @@ What a neuron or head is about, from its weights, over HTTP (the CLI's
 - ``POST units/find {selector | vector + layer, k, layers}`` — a direction
   split over each layer's neuron writes.
 - ``GET units/catalog`` — the model's neuron-lens catalog binding.
-- ``GET units/labels?units=neuron/L8n344,head/L20h3`` — the catalog's labels
+- ``GET units/labels?units=L8/mlp344,L20/Q3`` — the catalog's labels
   for some units, per neuron pole and per head (the token anatomy's rows).
 
 The catalog fetch is the units family's ``fetch`` preparation
@@ -32,11 +32,11 @@ from pydantic import Field
 
 from drowse.model.layers import parse_layer_selector
 from drowse.server.response_models import (
-    AttnReadJSON,
+    OvNeuronReadJSON,
     ExpertReadJSON,
     HeadReadJSON,
-    NeuronReadJSON,
-    QueryReadJSON,
+    MlpNeuronReadJSON,
+    QkNeuronReadJSON,
     UnitCatalogJSON,
     UnitFindJSON,
     UnitLabelsJSON,
@@ -80,7 +80,7 @@ def register_unit_routes(app: FastAPI) -> None:
     @router.get("/instruments/units/read")
     async def unit_read(
         unit: str, k: int = 8, hide_hubs: bool = False,
-    ) -> NeuronReadJSON | HeadReadJSON | AttnReadJSON | QueryReadJSON | ExpertReadJSON:
+    ) -> MlpNeuronReadJSON | HeadReadJSON | OvNeuronReadJSON | QkNeuronReadJSON | ExpertReadJSON:
         """One unit from its weights (the unit view)."""
         async with session_lock(app):
             read = await run_in_thread(session.units.read, unit, k=k, hide_hubs=hide_hubs)
@@ -132,7 +132,7 @@ def register_unit_routes(app: FastAPI) -> None:
         and per head or expert (disk only, no lock)."""
         names = [name.strip() for name in units.split(",") if name.strip()]
         if not names:
-            raise HTTPException(400, "units names at least one unit (neuron/…, head/…, attn/…, query/…, expert/…)")
+            raise HTTPException(400, "units names at least one unit (L8/mlp344, L20/Q17, L3/ov165, L7/qk440, L24/MLP17)")
         if len(names) > MAX_LABEL_UNITS:
             raise HTTPException(400, f"units names at most {MAX_LABEL_UNITS} units")
         return session.units.labels(names)  # type: ignore[return-value]

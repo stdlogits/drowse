@@ -16,7 +16,7 @@ try {
     ["jlens/happy", entry({ family: "lens", namespace: "jlens", is_affine: true, intrinsic_dim: 1 })],
     ["slens/happy", entry({ family: "lens", namespace: "slens", is_affine: true, intrinsic_dim: 1 })],
     ["sae/12", entry({ family: "sae", is_affine: true, intrinsic_dim: 1 })],
-    ["neuron/L3n7", entry({ family: "units", is_affine: true, intrinsic_dim: 1 })],
+    ["L3/mlp7", entry({ family: "units", is_affine: true, intrinsic_dim: 1 })],
     ["months", entry({ family: "geometry", is_affine: false, intrinsic_dim: 2 })],
     ["personas", entry({ family: "geometry", is_affine: true, intrinsic_dim: 3 })],
   ]);
@@ -25,7 +25,7 @@ try {
     "gone": "not exposed as a direction by this runtime",
     "jlens/happy": "R-lens readout, not a residual direction",
     "months": "curved manifold, not one direction",
-    "neuron/L3n7": "a neuron or head, not a residual direction",
+    "L3/mlp7": "a neuron or head, not a residual direction",
     "personas": "multidimensional subspace, not one direction",
     "sae/12": "SAE readout, not a residual direction",
     "slens/happy": "S-lens readout, not a residual direction",

@@ -5,7 +5,7 @@ comes from where the vector sits and the **kind** from the depth, so each
 place returns an S half and an R half with the depth rule's weights (the
 light half is still returned, for the UI to fade).
 
-**Neurons** (``neuron/L8n344``), per pole (``+``: ``act > 0``, ``−``: ``act <
+**Neurons** (``L8/mlp344``), per pole (``+``: ``act > 0``, ``−``: ``act <
 0``):
 
 - **writes** — the pole's write ``±w`` (``s · γ_out ⊙ W_down[:, n]``,
@@ -38,7 +38,7 @@ Scalars, as neuron-lens: ``w_norm`` ``‖w‖``, ``cos_ab`` ``â · b̂``,
 right-singular directions of ``W_U diag(γ_final)``), and per pole the skew
 and kurtosis of the write's logit-lens logits over the token mask.
 
-**Heads** (``head/L20h17``), as neuron-lens's head reads (its findings §11):
+**Heads** (``L20/Q17``), as neuron-lens's head reads (its findings §11):
 a head reads token ``v`` as its S footprint at ``L − 1``'s output ``X_v =
 K^{out}_{L−1} ẽ_v`` (``ẽ_v`` itself at L0) and writes at ``mid`` of ``L``.
 
@@ -117,13 +117,12 @@ from drowse.model.units import (
     query_neuron_rows,
 )
 from drowse.naming import (
-    POLED_NAMESPACES,
-    UNIT_NAMESPACES,
-    AttnNeuronRef,
+    POLED_KINDS,
     ExpertRef,
     HeadRef,
-    NeuronRef,
-    QueryNeuronRef,
+    MlpNeuronRef,
+    OvNeuronRef,
+    QkNeuronRef,
     UnitRef,
     parse_unit_ref,
 )
@@ -272,7 +271,7 @@ class Firing:
 
 
 @dataclass(frozen=True)
-class NeuronPoleRead:
+class MlpNeuronPoleRead:
     """One pole of a neuron: its writes, what it fires on, its logit-lens
     shape, how it fires and its catalog label."""
 
@@ -297,22 +296,22 @@ class NeuronPoleRead:
 
 
 @dataclass(frozen=True)
-class NeuronRead:
+class MlpNeuronRead:
     """A neuron from its weights: scalars and both poles."""
 
-    ref: NeuronRef
+    ref: MlpNeuronRef
     depth: float
     w_norm: float
     cos_ab: float
     null_share: float
     mean_act: float | None
-    poles: tuple[NeuronPoleRead, NeuronPoleRead]
+    poles: tuple[MlpNeuronPoleRead, MlpNeuronPoleRead]
     catalog: dict[str, Any]
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "unit": self.ref.qualified,
-            "kind": "neuron",
+            "unit": str(self.ref),
+            "kind": "mlp",
             "layer": self.ref.layer,
             "index": self.ref.index,
             "depth": round(self.depth, 6),
@@ -345,7 +344,7 @@ class HeadRead:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "unit": self.ref.qualified,
+            "unit": str(self.ref),
             "kind": "head",
             "layer": self.ref.layer,
             "index": self.ref.index,
@@ -365,7 +364,7 @@ class HeadRead:
 
 
 @dataclass(frozen=True)
-class AttnPoleRead:
+class OvNeuronPoleRead:
     """One pole of an OV neuron: its write read at ``mid``, the value
     row it reads where its head attends (at ``L − 1`` out), how it fires and
     its catalog label."""
@@ -387,12 +386,12 @@ class AttnPoleRead:
 
 
 @dataclass(frozen=True)
-class AttnRead:
+class OvNeuronRead:
     """An OV neuron from its weights: its head and channel, its write
     norm, its gate row's read (the head's shared gate direction projected
     out; ``gate_shared`` the full row's cosine with it) and both poles."""
 
-    ref: AttnNeuronRef
+    ref: OvNeuronRef
     depth: float
     head: int
     channel: int
@@ -400,13 +399,13 @@ class AttnRead:
     gate_shared: float
     mean_act: float | None
     gate: PlaceRead
-    poles: tuple[AttnPoleRead, AttnPoleRead]
+    poles: tuple[OvNeuronPoleRead, OvNeuronPoleRead]
     catalog: dict[str, Any]
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "unit": self.ref.qualified,
-            "kind": "attn",
+            "unit": str(self.ref),
+            "kind": "ov",
             "layer": self.ref.layer,
             "index": self.ref.index,
             "head": self.head,
@@ -424,7 +423,7 @@ class AttnRead:
 
 
 @dataclass(frozen=True)
-class QueryPoleRead:
+class QkNeuronPoleRead:
     """One pole of a QK neuron: its key row (where it writes its slot) and
     query row (where it reads it back), read at ``L − 1`` out, how each side
     fires (the catalog's ``k_*`` / ``q_*`` columns) and its label."""
@@ -446,22 +445,22 @@ class QueryPoleRead:
 
 
 @dataclass(frozen=True)
-class QueryRead:
+class QkNeuronRead:
     """A QK neuron from its weights: its key head and channel and both
     poles.  It writes its layer's recurrent memory, not the residual: no
     write read."""
 
-    ref: QueryNeuronRef
+    ref: QkNeuronRef
     depth: float
     head: int
     channel: int
-    poles: tuple[QueryPoleRead, QueryPoleRead]
+    poles: tuple[QkNeuronPoleRead, QkNeuronPoleRead]
     catalog: dict[str, Any]
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "unit": self.ref.qualified,
-            "kind": "query",
+            "unit": str(self.ref),
+            "kind": "qk",
             "layer": self.ref.layer,
             "index": self.ref.index,
             "head": self.head,
@@ -489,7 +488,7 @@ class ExpertRead:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "unit": self.ref.qualified,
+            "unit": str(self.ref),
             "kind": "expert",
             "layer": self.ref.layer,
             "index": self.ref.index,
@@ -502,7 +501,7 @@ class ExpertRead:
         }
 
 
-UnitDetail = NeuronRead | HeadRead | AttnRead | QueryRead | ExpertRead
+UnitDetail = MlpNeuronRead | HeadRead | OvNeuronRead | QkNeuronRead | ExpertRead
 
 
 @dataclass(frozen=True)
@@ -512,7 +511,7 @@ class TopHit:
     halves present; each half reports its own z, its raw read of the token
     (R probability, S footprint z) and its weight."""
 
-    ref: NeuronRef
+    ref: MlpNeuronRef
     pole: Pole
     score: float
     r: dict[str, Any]
@@ -521,7 +520,7 @@ class TopHit:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "unit": self.ref.qualified,
+            "unit": str(self.ref),
             "layer": self.ref.layer,
             "index": self.ref.index,
             "pole": self.pole,
@@ -1147,7 +1146,7 @@ class UnitReader:
             null = self._null = vectors[:, :keep].float().to(self.device)
         return null
 
-    def neuron(self, ref: NeuronRef, *, k: int = 8, hide_hubs: bool = False) -> NeuronRead:
+    def neuron(self, ref: MlpNeuronRef, *, k: int = 8, hide_hubs: bool = False) -> MlpNeuronRead:
         """Read one neuron (both poles) from its weights."""
         k = self._check_k(k)
         self.runtime.check(ref)
@@ -1186,7 +1185,7 @@ class UnitReader:
         firing = self._neuron_firing(ref)
         labels = self._neuron_labels(ref)
         poles = tuple(
-            NeuronPoleRead(
+            MlpNeuronPoleRead(
                 pole, writes[i], fires[i],
                 vocab_skew=skew_v if pole == "+" else -skew_v,
                 vocab_kurt=kurt_v,
@@ -1195,7 +1194,7 @@ class UnitReader:
             )
             for i, pole in enumerate(("+", "-"))
         )
-        return NeuronRead(
+        return MlpNeuronRead(
             ref=ref,
             depth=layer_depth(ref.layer, self.n_layers),
             w_norm=w_norm, cos_ab=cos_ab_v, null_share=null_share,
@@ -1218,7 +1217,7 @@ class UnitReader:
         except UnitsUnavailableError as exc:
             return None, str(exc)
 
-    def _neutral_mean(self, ref: NeuronRef) -> float | None:
+    def _neutral_mean(self, ref: MlpNeuronRef) -> float | None:
         stats, _ = self._stats()
         if stats is None:
             return None
@@ -1236,7 +1235,7 @@ class UnitReader:
             "value": round(float(value), 6),
         }
 
-    def _neuron_firing(self, ref: NeuronRef) -> tuple[Firing, Firing]:
+    def _neuron_firing(self, ref: MlpNeuronRef) -> tuple[Firing, Firing]:
         stats, reason = self._stats()
         scales = self._scales(stats)
         catalog, status = self.catalog.view()
@@ -1264,7 +1263,7 @@ class UnitReader:
             out.append(Firing(neutral, reason, cat_row, absent, scale))
         return out[0], out[1]
 
-    def _neuron_labels(self, ref: NeuronRef) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    def _neuron_labels(self, ref: MlpNeuronRef) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
         catalog = self.catalog.get()
         if catalog is None:
             return None, None
@@ -1871,7 +1870,7 @@ class UnitReader:
 
     # ------------------------------------------------ OV neurons
 
-    def attn(self, ref: AttnNeuronRef, *, k: int = 8) -> AttnRead:
+    def attn(self, ref: OvNeuronRef, *, k: int = 8) -> OvNeuronRead:
         """Read one OV neuron from its weights: per pole its write at
         ``mid`` and its value row at ``L − 1`` out, and its gate row there
         (the head's shared gate direction projected out)."""
@@ -1902,10 +1901,10 @@ class UnitReader:
         firing = self._attn_firing(ref)
         labels = self._pole_labels(ref)
         poles = tuple(
-            AttnPoleRead(pole, writes[i], reads[i], firing[i], labels[i])
+            OvNeuronPoleRead(pole, writes[i], reads[i], firing[i], labels[i])
             for i, pole in enumerate(("+", "-"))
         )
-        return AttnRead(
+        return OvNeuronRead(
             ref=ref,
             depth=layer_depth(ref.layer, self.n_layers),
             head=head, channel=channel,
@@ -1916,7 +1915,7 @@ class UnitReader:
             catalog=self._catalog_block(ref),
         )
 
-    def _attn_firing(self, ref: AttnNeuronRef) -> tuple[Firing, Firing]:
+    def _attn_firing(self, ref: OvNeuronRef) -> tuple[Firing, Firing]:
         def neutral(stats: Any, row: int) -> dict[str, float] | None:
             layer = stats.layer(ref.layer)
             if int(layer.attn_scale.shape[-1]) <= ref.index:
@@ -1937,7 +1936,7 @@ class UnitReader:
 
     # ---------------------------------------------------- QK neurons
 
-    def query(self, ref: QueryNeuronRef, *, k: int = 8) -> QueryRead:
+    def query(self, ref: QkNeuronRef, *, k: int = 8) -> QkNeuronRead:
         """Read one QK neuron from its weights: per pole its key row (where
         it writes its slot) and its query row (where it reads it back), at
         ``L − 1`` out; how each side fires from the catalog."""
@@ -1955,10 +1954,10 @@ class UnitReader:
         firing = self._query_firing(ref)
         labels = self._pole_labels(ref)
         poles = tuple(
-            QueryPoleRead(pole, reads[i], reads[2 + i], firing[i], labels[i])
+            QkNeuronPoleRead(pole, reads[i], reads[2 + i], firing[i], labels[i])
             for i, pole in enumerate(("+", "-"))
         )
-        return QueryRead(
+        return QkNeuronRead(
             ref=ref,
             depth=layer_depth(ref.layer, self.n_layers),
             head=head, channel=channel,
@@ -1966,7 +1965,7 @@ class UnitReader:
             catalog=self._catalog_block(ref),
         )
 
-    def _query_firing(self, ref: QueryNeuronRef) -> tuple[Firing, Firing]:
+    def _query_firing(self, ref: QkNeuronRef) -> tuple[Firing, Firing]:
         why = (
             "a QK neuron's activation lives inside its DeltaNet's recurrence: drowse "
             "measures no neutral statistics for it"
@@ -2025,15 +2024,15 @@ class UnitReader:
     # ------------------------------------------------------------------ read
 
     def read(self, unit: str | UnitRef, *, k: int = 8, hide_hubs: bool = False) -> UnitDetail:
-        """``neuron/L8n344``, ``head/L20h17``, ``attn/L3a165``,
-        ``query/L7q440`` or ``expert/L5e12`` (or a parsed reference);
+        """``L8/mlp344``, ``L20/Q17``, ``L3/ov165``,
+        ``L7/qk440`` or ``L5/MLP12`` (or a parsed reference);
         ``hide_hubs`` re-ranks a neuron's or a head's reads."""
         ref = self._parse(unit)
-        if isinstance(ref, NeuronRef):
+        if isinstance(ref, MlpNeuronRef):
             return self.neuron(ref, k=k, hide_hubs=hide_hubs)
-        if isinstance(ref, AttnNeuronRef):
+        if isinstance(ref, OvNeuronRef):
             return self.attn(ref, k=k)
-        if isinstance(ref, QueryNeuronRef):
+        if isinstance(ref, QkNeuronRef):
             return self.query(ref, k=k)
         if isinstance(ref, ExpertRef):
             return self.expert(ref)
@@ -2051,14 +2050,14 @@ class UnitReader:
         rows: list[dict[str, Any]] = []
         if catalog is not None:
             for ref in refs:
-                if ref.namespace in POLED_NAMESPACES:
+                if ref.kind in POLED_KINDS:
                     rows.extend(
-                        {"unit": ref.qualified, "pole": pole,
+                        {"unit": str(ref), "pole": pole,
                          "label": catalog.label(ref, sign)}
                         for sign, pole in ((1, "+"), (-1, "-"))
                     )
                 else:
-                    rows.append({"unit": ref.qualified, "pole": None,
+                    rows.append({"unit": str(ref), "pole": None,
                                  "label": catalog.label(ref)})
         return {
             "catalog": {
@@ -2071,37 +2070,28 @@ class UnitReader:
         }
 
     def _parse(self, unit: str | UnitRef) -> UnitRef:
-        if not isinstance(unit, str):
-            return self.runtime.check(unit)
-        namespace, sep, name = str(unit).partition("/")
-        if not sep or namespace not in UNIT_NAMESPACES:
-            raise RequestError(
-                "a unit is neuron/L<layer>n<index>, head/L<layer>h<index>, "
-                "attn/L<layer>a<index>, query/L<layer>q<index> or "
-                f"expert/L<layer>e<index>, got {unit!r}"
-            )
-        return self.runtime.check(parse_unit_ref(namespace, name))
+        return self.runtime.check(parse_unit_ref(unit) if isinstance(unit, str) else unit)
 
     def stats(self, unit: str | UnitRef) -> dict[str, Any]:
         """How a unit fires: neutral statistics and the catalog's activation
         row (per pole for a neuron), without a lens read."""
         ref = self._parse(unit)
-        if isinstance(ref, NeuronRef):
+        if isinstance(ref, MlpNeuronRef):
             firing = self._neuron_firing(ref)
             labels = self._neuron_labels(ref)
             return {
-                "unit": ref.qualified, "kind": "neuron", "layer": ref.layer, "index": ref.index,
+                "unit": str(ref), "kind": ref.kind, "layer": ref.layer, "index": ref.index,
                 "poles": [
                     {"pole": pole, "firing": firing[i].to_dict(), "label": labels[i]}
                     for i, pole in enumerate(("+", "-"))
                 ],
                 "catalog": self._catalog_block(ref),
             }
-        if isinstance(ref, (AttnNeuronRef, QueryNeuronRef)):
-            firing = self._attn_firing(ref) if isinstance(ref, AttnNeuronRef) else self._query_firing(ref)
+        if isinstance(ref, (OvNeuronRef, QkNeuronRef)):
+            firing = self._attn_firing(ref) if isinstance(ref, OvNeuronRef) else self._query_firing(ref)
             labels = self._pole_labels(ref)
             return {
-                "unit": ref.qualified, "kind": ref.namespace, "layer": ref.layer, "index": ref.index,
+                "unit": str(ref), "kind": ref.kind, "layer": ref.layer, "index": ref.index,
                 "poles": [
                     {"pole": pole, "firing": firing[i].to_dict(), "label": labels[i]}
                     for i, pole in enumerate(("+", "-"))
@@ -2110,7 +2100,7 @@ class UnitReader:
             }
         firing = self._expert_firing(ref) if isinstance(ref, ExpertRef) else self._head_firing(ref)
         return {
-            "unit": ref.qualified, "kind": ref.namespace, "layer": ref.layer, "index": ref.index,
+            "unit": str(ref), "kind": ref.kind, "layer": ref.layer, "index": ref.index,
             "firing": firing.to_dict(),
             "label": self._head_label(ref),
             "catalog": self._catalog_block(ref),
@@ -2170,7 +2160,7 @@ class UnitReader:
         catalog = self.catalog.get()
         hits = []
         for score, layer, index, pole_row, r, s in candidates[:k]:
-            ref = NeuronRef(layer=layer, index=index)
+            ref = MlpNeuronRef(layer=layer, index=index)
             pole_sign = 1 if pole_row == 0 else -1
             hits.append(TopHit(
                 ref, "+" if pole_sign > 0 else "-", score, r, s,
@@ -2324,7 +2314,7 @@ class UnitReader:
         for at, (share, atoms) in sorted(out.items()):
             neurons = []
             for name, coeff in atoms:
-                ref = parse_unit_ref(NeuronRef.namespace, name.split("/", 1)[1])
+                ref = parse_unit_ref(name)
                 sign = 1 if coeff > 0 else -1
                 neurons.append({
                     "unit": name,
@@ -2459,8 +2449,8 @@ __all__ = [
     "FindResult",
     "Firing",
     "HeadRead",
-    "NeuronPoleRead",
-    "NeuronRead",
+    "MlpNeuronPoleRead",
+    "MlpNeuronRead",
     "PlaceRead",
     "TopHit",
     "TopResult",

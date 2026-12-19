@@ -230,7 +230,7 @@ try {
   {
     const { sessionState } = await server.ssrLoadModule("/src/lib/stores/session.svelte.ts");
     const { beginTokenHover, endTokenHover } = await server.ssrLoadModule("/src/lib/stores/instruments.svelte.ts");
-    probeRack.entries.set("star", { info: { family: "units", name: "star", unit: "neuron/L3n3", kind: "neuron", layer: 3, layers: [3] },
+    probeRack.entries.set("star", { info: { family: "units", name: "star", unit: "L3/mlp3", kind: "mlp", layer: 3, layers: [3] },
       current: 0, previous: 0, sparkline: [], reading: null, aggregate: null });
     probeRack.active = [...probeRack.active, "star"];
     tokenHoverState.active = true;

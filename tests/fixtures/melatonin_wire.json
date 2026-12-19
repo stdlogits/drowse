@@ -2539,7 +2539,7 @@
     "terms": [
      {
       "op": "unit",
-      "name": "neuron/L1n3",
+      "name": "L1/mlp3",
       "coeff": 1.0,
       "unit": {
        "layer": 1,
@@ -2554,7 +2554,7 @@
      },
      {
       "op": "unit",
-      "name": "head/L2h1",
+      "name": "L2/Q1",
       "coeff": 0.6,
       "control": {
        "prompt": false,
@@ -2579,7 +2579,7 @@
      },
      {
       "op": "unit",
-      "name": "head/L2h3",
+      "name": "L2/Q3",
       "coeff": 1.0,
       "control": {
        "prompt": false,
@@ -2589,7 +2589,7 @@
        "first_n": null,
        "after_n": null,
        "gate": {
-        "probe": "neuron/L1n3",
+        "probe": "L1/mlp3",
         "op": ">",
         "threshold": 0.5
        }
@@ -2618,7 +2618,7 @@
        "first_n": null,
        "after_n": null,
        "gate": {
-        "probe": "head/L2h1",
+        "probe": "L2/Q1",
         "op": ">",
         "threshold": 0.5
        }
@@ -2665,27 +2665,27 @@
     "scores": [
      {},
      {
-      "neuron/L1n3": "nan",
-      "head/L2h1": "nan"
+      "L1/mlp3": "nan",
+      "L2/Q1": "nan"
      },
      {
-      "neuron/L1n3": -1.0,
-      "head/L2h1": -1.0
+      "L1/mlp3": -1.0,
+      "L2/Q1": -1.0
      },
      {
-      "neuron/L1n3": 2.0,
-      "head/L2h1": 2.0
+      "L1/mlp3": 2.0,
+      "L2/Q1": 2.0
      },
      {
-      "neuron/L1n3": 0.5,
-      "head/L2h1": 0.5
+      "L1/mlp3": 0.5,
+      "L2/Q1": 0.5
      },
      {
-      "neuron/L1n3": 0.75,
-      "head/L2h1": "nan"
+      "L1/mlp3": 0.75,
+      "L2/Q1": "nan"
      },
      {
-      "head/L2h1": 0.0
+      "L2/Q1": 0.0
      }
     ]
    },
@@ -2694,7 +2694,7 @@
     "terms": [
      {
       "op": "unit",
-      "name": "neuron/L2n5",
+      "name": "L2/mlp5",
       "coeff": 1.0,
       "unit": {
        "layer": 2,
@@ -2709,7 +2709,7 @@
      },
      {
       "op": "unit",
-      "name": "neuron/L2n9",
+      "name": "L2/mlp9",
       "coeff": 0.5,
       "unit": {
        "layer": 2,
@@ -2724,7 +2724,7 @@
      },
      {
       "op": "unit",
-      "name": "expert/L2e1",
+      "name": "L2/MLP1",
       "coeff": 0.5,
       "control": {
        "prompt": false,
@@ -2734,7 +2734,7 @@
        "first_n": null,
        "after_n": null,
        "gate": {
-        "probe": "expert/L3e2",
+        "probe": "L3/MLP2",
         "op": ">",
         "threshold": 0.2
        }
@@ -2760,7 +2760,7 @@
      },
      {
       "op": "unit",
-      "name": "neuron/L1n5",
+      "name": "L1/mlp5",
       "coeff": 1.0,
       "unit": {
        "layer": 1,
@@ -2838,19 +2838,19 @@
     "scores": [
      {},
      {
-      "expert/L3e2": "nan"
+      "L3/MLP2": "nan"
      },
      {
-      "expert/L3e2": -1.0
+      "L3/MLP2": -1.0
      },
      {
-      "expert/L3e2": 2.0
+      "L3/MLP2": 2.0
      },
      {
-      "expert/L3e2": 0.5
+      "L3/MLP2": 0.5
      },
      {
-      "expert/L3e2": 0.75
+      "L3/MLP2": 0.75
      },
      {}
     ]
@@ -2970,7 +2970,7 @@
        "first_n": null,
        "after_n": 1,
        "gate": {
-        "probe": "neuron/L1n3",
+        "probe": "L1/mlp3",
         "op": "<=",
         "threshold": -0.25
        }
@@ -3092,40 +3092,40 @@
       "curve[0]": "nan",
       "curve@n1": "nan",
       "curve:fraction": "nan",
-      "neuron/L1n3": "nan",
+      "L1/mlp3": "nan",
       "jlens/#12": "nan"
      },
      {
       "curve[0]": -1.0,
       "curve@n1": -1.0,
       "curve:fraction": -1.0,
-      "neuron/L1n3": -1.0,
+      "L1/mlp3": -1.0,
       "jlens/#12": -1.0
      },
      {
       "curve[0]": 2.0,
       "curve@n1": 2.0,
       "curve:fraction": 2.0,
-      "neuron/L1n3": 2.0,
+      "L1/mlp3": 2.0,
       "jlens/#12": 2.0
      },
      {
       "curve[0]": 0.5,
       "curve@n1": 0.5,
       "curve:fraction": 0.5,
-      "neuron/L1n3": 0.5,
+      "L1/mlp3": 0.5,
       "jlens/#12": 0.5
      },
      {
       "curve[0]": 0.75,
       "curve@n1": "nan",
       "curve:fraction": -0.25,
-      "neuron/L1n3": 0.1,
+      "L1/mlp3": 0.1,
       "jlens/#12": 0.75
      },
      {
       "curve@n1": 0.0,
-      "neuron/L1n3": 0.0
+      "L1/mlp3": 0.0
      }
     ]
    },
@@ -3322,7 +3322,7 @@
        "first_n": null,
        "after_n": null,
        "gate": {
-        "probe": "head/L0h1",
+        "probe": "L0/Q1",
         "op": ">",
         "threshold": 0.5
        }
@@ -3352,7 +3352,7 @@
        "first_n": null,
        "after_n": null,
        "gate": {
-        "probe": "head/L1h0",
+        "probe": "L1/Q0",
         "op": ">",
         "threshold": 0.5
        }
@@ -3382,7 +3382,7 @@
        "first_n": null,
        "after_n": null,
        "gate": {
-        "probe": "attn/L2a3",
+        "probe": "L2/ov3",
         "op": ">",
         "threshold": 0.5
        }
@@ -3527,47 +3527,47 @@
     "scores": [
      {},
      {
-      "head/L0h1": "nan",
-      "head/L1h0": "nan",
-      "attn/L2a3": "nan",
+      "L0/Q1": "nan",
+      "L1/Q0": "nan",
+      "L2/ov3": "nan",
       "fan~n2": "nan",
       "fan[1]": "nan",
       "mood": "nan"
      },
      {
-      "head/L0h1": -1.0,
-      "head/L1h0": -1.0,
-      "attn/L2a3": -1.0,
+      "L0/Q1": -1.0,
+      "L1/Q0": -1.0,
+      "L2/ov3": -1.0,
       "fan~n2": -1.0,
       "fan[1]": -1.0,
       "mood": -1.0
      },
      {
-      "head/L0h1": 2.0,
-      "head/L1h0": 2.0,
-      "attn/L2a3": 2.0,
+      "L0/Q1": 2.0,
+      "L1/Q0": 2.0,
+      "L2/ov3": 2.0,
       "fan~n2": 2.0,
       "fan[1]": 2.0,
       "mood": 2.0
      },
      {
-      "head/L0h1": 0.5,
-      "head/L1h0": 0.5,
-      "attn/L2a3": 0.5,
+      "L0/Q1": 0.5,
+      "L1/Q0": 0.5,
+      "L2/ov3": 0.5,
       "fan~n2": 0.5,
       "fan[1]": 0.5,
       "mood": 0.5
      },
      {
-      "head/L0h1": 0.75,
-      "head/L1h0": "nan",
-      "attn/L2a3": -0.25,
+      "L0/Q1": 0.75,
+      "L1/Q0": "nan",
+      "L2/ov3": -0.25,
       "fan~n2": 0.1,
       "fan[1]": 0.75,
       "mood": "nan"
      },
      {
-      "head/L1h0": 0.0,
+      "L1/Q0": 0.0,
       "fan~n2": 0.0,
       "mood": 0.0
      }
@@ -4180,7 +4180,7 @@
   ],
   "unit_gates": [
    {
-    "kind": "neuron",
+    "kind": "mlp",
     "scale": [
      2.0,
      4.0
@@ -4190,7 +4190,7 @@
     ]
    },
    {
-    "kind": "neuron",
+    "kind": "mlp",
     "scale": [
      2.0,
      4.0
@@ -4200,7 +4200,7 @@
     ]
    },
    {
-    "kind": "neuron",
+    "kind": "mlp",
     "scale": [
      0.0,
      1e-09
@@ -4210,7 +4210,7 @@
     ]
    },
    {
-    "kind": "attn",
+    "kind": "ov",
     "scale": [
      0.5,
      0.25
@@ -4362,7 +4362,7 @@
    ],
    "term_layers": [
     {
-     "name": "neuron/L2n1",
+     "name": "L2/mlp1",
      "source": {
       "kind": "unit",
       "layer": 2
@@ -4621,7 +4621,7 @@
     "terms": [
      {
       "op": "unit",
-      "name": "neuron/L2n5",
+      "name": "L2/mlp5",
       "coeff": 1.0,
       "unit": {
        "layer": 2,
@@ -4666,7 +4666,7 @@
     "terms": [
      {
       "op": "unit",
-      "name": "neuron/L2n5",
+      "name": "L2/mlp5",
       "coeff": 1.0,
       "unit": {
        "layer": 2,
@@ -4747,7 +4747,7 @@
        "first_n": null,
        "after_n": null,
        "gate": {
-        "probe": "head/L1h0",
+        "probe": "L1/Q0",
         "op": ">",
         "threshold": 0.5
        }
@@ -5496,7 +5496,7 @@
        "first_n": null,
        "after_n": null,
        "gate": {
-        "probe": "neuron/L1n3",
+        "probe": "L1/mlp3",
         "op": ">",
         "threshold": 0.5
        }
@@ -5509,15 +5509,15 @@
        "first_n": null,
        "after_n": null,
        "gate": {
-        "probe": "head/L2h1",
+        "probe": "L2/Q1",
         "op": ">",
         "threshold": 0.5
        }
       }
      ],
      "gate_keys": [
-      "neuron/L1n3",
-      "head/L2h1"
+      "L1/mlp3",
+      "L2/Q1"
      ],
      "state_lens": [],
      "layers": [
@@ -5527,7 +5527,7 @@
      ],
      "reads": [
       {
-       "probe": "neuron/L1n3",
+       "probe": "L1/mlp3",
        "channels": [
         {
          "kind": "axis",
@@ -5536,7 +5536,7 @@
        ]
       },
       {
-       "probe": "head/L2h1",
+       "probe": "L2/Q1",
        "channels": [
         {
          "kind": "axis",
@@ -5547,7 +5547,7 @@
      ],
      "gate_sources": [
       {
-       "key": "neuron/L1n3",
+       "key": "L1/mlp3",
        "read": 0,
        "channel": {
         "kind": "axis",
@@ -5555,7 +5555,7 @@
        }
       },
       {
-       "key": "head/L2h1",
+       "key": "L2/Q1",
        "read": 1,
        "channel": {
         "kind": "axis",
@@ -5742,21 +5742,13 @@
      "reads": [
       {
        "kind": "unit",
-       "unit": {
-        "kind": "neuron",
-        "layer": 1,
-        "index": 3
-       },
+       "unit": "L1/mlp3",
        "tag": "drowse.read.0",
        "proj_tag": null
       },
       {
        "kind": "unit",
-       "unit": {
-        "kind": "head",
-        "layer": 2,
-        "index": 1
-       },
+       "unit": "L2/Q1",
        "tag": "drowse.read.1",
        "proj_tag": "drowse.attn.proj.2"
       }
@@ -5861,14 +5853,14 @@
        "first_n": null,
        "after_n": null,
        "gate": {
-        "probe": "expert/L3e2",
+        "probe": "L3/MLP2",
         "op": ">",
         "threshold": 0.2
        }
       }
      ],
      "gate_keys": [
-      "expert/L3e2"
+      "L3/MLP2"
      ],
      "state_lens": [],
      "layers": [
@@ -5877,7 +5869,7 @@
      ],
      "reads": [
       {
-       "probe": "expert/L3e2",
+       "probe": "L3/MLP2",
        "channels": [
         {
          "kind": "axis",
@@ -5888,7 +5880,7 @@
      ],
      "gate_sources": [
       {
-       "key": "expert/L3e2",
+       "key": "L3/MLP2",
        "read": 0,
        "channel": {
         "kind": "axis",
@@ -6067,11 +6059,7 @@
      "reads": [
       {
        "kind": "unit",
-       "unit": {
-        "kind": "expert",
-        "layer": 3,
-        "index": 2
-       },
+       "unit": "L3/MLP2",
        "tag": "drowse.read.0",
        "proj_tag": null
       }
@@ -6215,7 +6203,7 @@
        "first_n": null,
        "after_n": 1,
        "gate": {
-        "probe": "neuron/L1n3",
+        "probe": "L1/mlp3",
         "op": "<=",
         "threshold": -0.25
        }
@@ -6238,7 +6226,7 @@
       "curve[0]",
       "curve@n1",
       "curve:fraction",
-      "neuron/L1n3",
+      "L1/mlp3",
       "jlens/#12"
      ],
      "state_lens": [],
@@ -6266,7 +6254,7 @@
        ]
       },
       {
-       "probe": "neuron/L1n3",
+       "probe": "L1/mlp3",
        "channels": [
         {
          "kind": "axis",
@@ -6309,7 +6297,7 @@
        }
       },
       {
-       "key": "neuron/L1n3",
+       "key": "L1/mlp3",
        "read": 1,
        "channel": {
         "kind": "axis",
@@ -6519,11 +6507,7 @@
       },
       {
        "kind": "unit",
-       "unit": {
-        "kind": "neuron",
-        "layer": 1,
-        "index": 3
-       },
+       "unit": "L1/mlp3",
        "tag": "drowse.read.1",
        "proj_tag": null
       },
@@ -7386,7 +7370,7 @@
        "first_n": null,
        "after_n": null,
        "gate": {
-        "probe": "head/L0h1",
+        "probe": "L0/Q1",
         "op": ">",
         "threshold": 0.5
        }
@@ -7399,7 +7383,7 @@
        "first_n": null,
        "after_n": null,
        "gate": {
-        "probe": "head/L1h0",
+        "probe": "L1/Q0",
         "op": ">",
         "threshold": 0.5
        }
@@ -7412,7 +7396,7 @@
        "first_n": null,
        "after_n": null,
        "gate": {
-        "probe": "attn/L2a3",
+        "probe": "L2/ov3",
         "op": ">",
         "threshold": 0.5
        }
@@ -7458,9 +7442,9 @@
       }
      ],
      "gate_keys": [
-      "head/L0h1",
-      "head/L1h0",
-      "attn/L2a3",
+      "L0/Q1",
+      "L1/Q0",
+      "L2/ov3",
       "fan~n2",
       "fan[1]",
       "mood"
@@ -7472,7 +7456,7 @@
      ],
      "reads": [
       {
-       "probe": "head/L0h1",
+       "probe": "L0/Q1",
        "channels": [
         {
          "kind": "axis",
@@ -7481,7 +7465,7 @@
        ]
       },
       {
-       "probe": "head/L1h0",
+       "probe": "L1/Q0",
        "channels": [
         {
          "kind": "axis",
@@ -7490,7 +7474,7 @@
        ]
       },
       {
-       "probe": "attn/L2a3",
+       "probe": "L2/ov3",
        "channels": [
         {
          "kind": "axis",
@@ -7523,7 +7507,7 @@
      ],
      "gate_sources": [
       {
-       "key": "head/L0h1",
+       "key": "L0/Q1",
        "read": 0,
        "channel": {
         "kind": "axis",
@@ -7531,7 +7515,7 @@
        }
       },
       {
-       "key": "head/L1h0",
+       "key": "L1/Q0",
        "read": 1,
        "channel": {
         "kind": "axis",
@@ -7539,7 +7523,7 @@
        }
       },
       {
-       "key": "attn/L2a3",
+       "key": "L2/ov3",
        "read": 2,
        "channel": {
         "kind": "axis",
@@ -7797,31 +7781,19 @@
      "reads": [
       {
        "kind": "unit",
-       "unit": {
-        "kind": "head",
-        "layer": 0,
-        "index": 1
-       },
+       "unit": "L0/Q1",
        "tag": "drowse.read.0",
        "proj_tag": "drowse.attn.proj.0"
       },
       {
        "kind": "unit",
-       "unit": {
-        "kind": "head",
-        "layer": 1,
-        "index": 0
-       },
+       "unit": "L1/Q0",
        "tag": "drowse.read.1",
        "proj_tag": null
       },
       {
        "kind": "unit",
-       "unit": {
-        "kind": "attn",
-        "layer": 2,
-        "index": 3
-       },
+       "unit": "L2/ov3",
        "tag": "drowse.read.2",
        "proj_tag": null
       },
@@ -10260,7 +10232,7 @@
    },
    "headless": {
     "error": "ValueError",
-    "message": "head/L1h0: the target describes no heads at layer 1"
+    "message": "L1/Q0: the target describes no heads at layer 1"
    },
    "overlap": {
     "error": "OverlappingManifoldError",

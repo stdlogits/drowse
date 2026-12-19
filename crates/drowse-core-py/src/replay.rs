@@ -28,10 +28,10 @@ fn f32_vec_of(obj: &Bound<'_, PyAny>) -> PyResult<Vec<f32>> {
 
 fn parse_kind(kind: &str) -> PyResult<ActivityKind> {
     match kind {
-        "neuron" => Ok(ActivityKind::Neuron),
+        "mlp" => Ok(ActivityKind::Mlp),
         "head" => Ok(ActivityKind::Head),
         other => Err(PyValueError::new_err(format!(
-            "activity unit kind must be 'neuron' or 'head', got {other:?}"
+            "activity unit kind must be 'mlp' or 'head', got {other:?}"
         ))),
     }
 }
@@ -52,6 +52,7 @@ pub(crate) fn parse_plan(
             d.get_item(key)?
                 .ok_or_else(|| PyValueError::new_err(format!("activity layer missing {key:?}")))
         };
+        let deltanet: bool = get("deltanet")?.extract()?;
         let d_ff: u32 = get("d_ff")?.extract()?;
         let n_heads: u32 = get("n_heads")?.extract()?;
         let head_dim: u32 = get("head_dim")?.extract()?;
@@ -64,6 +65,7 @@ pub(crate) fn parse_plan(
         let head_scale = f32_vec_of(&get("head_scale")?)?;
         let head_grams = f32_vec_of(&get("head_grams")?)?;
         parsed_layers.push(ActivityLayer {
+            deltanet,
             d_ff,
             n_heads,
             head_dim,
@@ -267,7 +269,7 @@ impl PyActivityWire {
         let top_list = PyList::empty(py);
         for peak in &res.top {
             let entry = PyDict::new(py);
-            entry.set_item("unit", peak.unit_name())?;
+            entry.set_item("unit", peak.unit().to_string())?;
             entry.set_item("kind", peak.kind.as_str())?;
             entry.set_item("layer", peak.layer)?;
             entry.set_item("index", peak.index)?;

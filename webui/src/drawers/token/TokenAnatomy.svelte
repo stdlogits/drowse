@@ -103,12 +103,12 @@
   });
 
   function poleOf(u: AnatomyUnit): "+" | "-" | null {
-    return u.kind === "neuron" && u.activation ? (u.activation > 0 ? "+" : "-") : null;
+    return u.kind === "mlp" && u.activation ? (u.activation > 0 ? "+" : "-") : null;
   }
-  function unitTip(unit: string, contribution: number, kind: "neuron" | "head", pole: "+" | "-" | null, activation: number | null, overScale: number | null, label: string | undefined): string {
+  function unitTip(unit: string, contribution: number, kind: "mlp" | "head", pole: "+" | "-" | null, activation: number | null, overScale: number | null, label: string | undefined): string {
     const parts = [
       `${unit} · ${formatContribution(contribution)} to the logit`,
-      kind === "neuron" && pole ? `${pole === "+" ? "+" : "−"} pole` : "",
+      kind === "mlp" && pole ? `${pole === "+" ? "+" : "−"} pole` : "",
       activityText(kind, activation, overScale, data?.units_scale ?? null),
       label ?? "",
     ];
@@ -139,9 +139,9 @@
   <button type="button" class="dw-text" onclick={() => (all = !all)}>{all ? "Every third layer" : `All ${layers.length} layers`}</button>
 {/snippet}
 
-{#snippet unitActs(unit: string, kind: "neuron" | "head", pole: "+" | "-" | null)}
+{#snippet unitActs(unit: string, kind: "mlp" | "head", pole: "+" | "-" | null)}
   <span class="uacts">
-    {#if kind === "neuron"}
+    {#if kind === "mlp"}
       <SteerButton label={pole === "-" ? "Push −" : "Push"} aria={`Push ${unitShort(unit)}${pole === "-" ? " on its − pole" : ""}`}
         tip={pole === "-" ? "Push on its − pole, the side that fired here" : "Push along its write"} onclick={() => pushUnit(unit, pole ?? "+")} />
     {/if}
@@ -149,7 +149,7 @@
   </span>
 {/snippet}
 
-{#snippet unitRow(unit: string, kind: "neuron" | "head", layer: number, contribution: number, share: number, pole: "+" | "-" | null, activation: number | null, overScale: number | null)}
+{#snippet unitRow(unit: string, kind: "mlp" | "head", layer: number, contribution: number, share: number, pole: "+" | "-" | null, activation: number | null, overScale: number | null)}
   {@const label = labels?.label(unit, kind, pole) ?? null}
   <div class="unit" class:bare={label === null} style:--tint={depthTint(layer, last)}>
     <button type="button" class="umain" data-tip={unitTip(unit, contribution, kind, pole, activation, overScale, label?.tip)}

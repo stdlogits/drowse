@@ -79,7 +79,7 @@ def unit_gates(session: "DrowseSession", program: _core.Program) -> dict[str, _c
 
     from drowse.model.anatomy import proj_out
     from drowse.model.units import head_write_matrix
-    from drowse.naming import parse_unit_ref
+    from drowse.naming import HeadRef, QkNeuronRef, is_unit_namespace, parse_unit_ref
     from drowse.units.instrument import UnitsInstrument
 
     runtime = session.units.runtime
@@ -87,14 +87,17 @@ def unit_gates(session: "DrowseSession", program: _core.Program) -> dict[str, _c
     scales = runtime.scales(stats=stats)
     out: dict[str, _core.UnitGate] = {}
     for probe, _channels in program.reads():
-        namespace, _, text = probe.partition("/")
-        if namespace not in ("neuron", "attn", "head", "expert"):
+        namespace, _, _ = probe.partition("/")
+        if not is_unit_namespace(namespace):
             continue
-        ref = runtime.check(parse_unit_ref(namespace, text))
+        ref = parse_unit_ref(probe)
+        if isinstance(ref, QkNeuronRef):
+            continue
+        ref = runtime.check(ref)
         scale = UnitsInstrument._scale(scales, ref).float().reshape(-1)
         values = tuple(float(v) for v in scale.tolist())
-        if namespace != "head":
-            out[probe] = UnitGate(namespace, values)
+        if not isinstance(ref, HeadRef):
+            out[probe] = UnitGate(ref.kind, values)
             continue
         site = runtime.site(ref, stats=stats)
         lay = site.anatomy

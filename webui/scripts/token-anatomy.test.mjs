@@ -95,7 +95,7 @@ try {
   assert.equal(selectionIdentity({ kind: "none" }), null);
   assert.notEqual(selectionIdentity({ kind: "token", params: { turnIdx: 1, tokenIdx: 2 } }),
     selectionIdentity({ kind: "token", params: { turnIdx: 1, tokenIdx: 3 } }));
-  assert.equal(selectionIdentity({ kind: "unit", id: "neuron/L1n2" }), "unit:neuron/L1n2");
+  assert.equal(selectionIdentity({ kind: "unit", id: "L1/mlp2" }), "unit:L1/mlp2");
 
   // An absent cell's tip says where the family reads instead of the engine's layer list.
   const raw = "layer 3 not in fitted R:out lens layers [0, 1, 2]..[0, 1, 2]";
@@ -116,26 +116,26 @@ try {
   assert.equal(a.absentTip(gappy, "reads_as", "S", 1), "No S lens is selected");
 
   // Pushed units: ids as the data writes them, a neuron's pole from its layer's row.
-  assert.equal(a.unitShort("neuron/L31n4410"), "L31 n4410");
-  assert.equal(a.unitShort("head/L28h12"), "L28 h12");
+  assert.equal(a.unitShort("L31/mlp4410"), "L31 mlp4410");
+  assert.equal(a.unitShort("L28/Q12"), "L28Q12");
   const unit = (u, kind, L, index, contribution, activation, over = null) => ({ unit: u, kind, layer: L, index, contribution, activation, activation_over_scale: over });
   const withUnits = [
     layer(2, read(2, 0, [], []), {
-      neurons: [unit("neuron/L2n4", "neuron", 2, 4, -1.5, -3.2, -2.4)],
-      heads: [unit("head/L2h1", "head", 2, 1, 0.75, 2.0, 0.5)],
+      neurons: [unit("L2/mlp4", "mlp", 2, 4, -1.5, -3.2, -2.4)],
+      heads: [unit("L2/Q1", "head", 2, 1, 0.75, 2.0, 0.5)],
     }),
   ];
-  const rows = a.pushRows([unit("neuron/L2n4", "neuron", 2, 4, -1.5, null), unit("head/L2h1", "head", 2, 1, 0.75, null)], withUnits);
-  assert.deepEqual(rows.map(r => [r.short, r.pole, r.share]), [["L2 n4", "-", 1], ["L2 h1", null, 0.5]]);
+  const rows = a.pushRows([unit("L2/mlp4", "mlp", 2, 4, -1.5, null), unit("L2/Q1", "head", 2, 1, 0.75, null)], withUnits);
+  assert.deepEqual(rows.map(r => [r.short, r.pole, r.share]), [["L2 mlp4", "-", 1], ["L2Q1", null, 0.5]]);
   // One number per unit across views: the cross-layer rows take both activity numbers from their
   // layer's row, and the tip leads with the value over the unit's scale (the Units room's).
   assert.deepEqual(rows.map(r => [r.activation, r.overScale]), [[-3.2, -2.4], [2.0, 0.5]]);
-  assert.equal(a.activityText("neuron", -3.2, -2.4), "−2.4 of its scale (activation −3.20)");
+  assert.equal(a.activityText("mlp", -3.2, -2.4), "−2.4 of its scale (activation −3.20)");
   assert.equal(a.activityText("head", 2.0, 0.5), "+0.50 of its scale (write norm 2.00)");
   assert.equal(a.activityText("head", 2.0, null), "write norm 2.00", "without unit statistics, the raw value");
-  assert.equal(a.activityText("neuron", 1.0, 0.5, "catalog"), "+0.50 of its typical firing in text (activation 1.00)");
-  assert.equal(a.activityText("neuron", 1.0, 0.5, "neutral"), "+0.50 of its typical firing on the neutral text (activation 1.00)");
-  assert.deepEqual(a.layerUnits(withUnits[0], 1).map(u => u.unit), ["neuron/L2n4"]);
+  assert.equal(a.activityText("mlp", 1.0, 0.5, "catalog"), "+0.50 of its typical firing in text (activation 1.00)");
+  assert.equal(a.activityText("mlp", 1.0, 0.5, "neutral"), "+0.50 of its typical firing on the neutral text (activation 1.00)");
+  assert.deepEqual(a.layerUnits(withUnits[0], 1).map(u => u.unit), ["L2/mlp4"]);
   assert.equal(a.formatContribution(-1.53), "−1.5");
   assert.equal(a.formatContribution(0.034), "+0.03");
   assert.equal(a.formatContribution(12.6), "+13");
@@ -156,7 +156,7 @@ try {
   assert.deepEqual(gapped.pieces.map(p => p.text), ["Above", " the", "…", " and", " the"]);
 
   // Labels: what a unit writes first, the rest in the tip.
-  assert.deepEqual(a.labelText({ writes: "night-sky words", fires: "stars", credit: "c", url: "u" }, "neuron"),
+  assert.deepEqual(a.labelText({ writes: "night-sky words", fires: "stars", credit: "c", url: "u" }, "mlp"),
     { text: "night-sky words", tip: "fires on stars · writes night-sky words" });
   assert.equal(a.labelText({ attends: "the subject", credit: "c", url: "u" }, "head").text, "the subject");
   assert.equal(a.labelText(null, "head"), null);

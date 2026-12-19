@@ -66,17 +66,17 @@ def _spy(target: Any, name: str, session: Any, calls: list[bool], monkeypatch: A
 def test_validate_refuses_without_resolving_while_the_model_is_held(
     tiny_session: Any, app_client: Any, monkeypatch: Any,
 ) -> None:
-    """Regression: validate resolved ``neuron/`` atoms (a device upload) before
+    """Regression: validate resolved unit atoms (a device upload) before
     taking the model lock, beside a fit holding it."""
     client = app_client(tiny_session)
     calls: list[bool] = []
     _spy(tiny_session.units.runtime, "write_profile", tiny_session, calls, monkeypatch)
     with gpu_held_elsewhere(tiny_session):
-        resp = client.post(f"{_BASE}/steering/validate", json={"expression": "0.2 neuron/L2n6"})
+        resp = client.post(f"{_BASE}/steering/validate", json={"expression": "0.2 L2/mlp6"})
     assert resp.status_code == 409
     assert calls == []
     # Free again, the same expression validates and resolves once.
-    resp = client.post(f"{_BASE}/steering/validate", json={"expression": "0.2 neuron/L2n6"})
+    resp = client.post(f"{_BASE}/steering/validate", json={"expression": "0.2 L2/mlp6"})
     assert resp.status_code == 200 and resp.json()["valid"] is True
     assert calls == [False]
 
@@ -129,7 +129,7 @@ def test_units_find_does_not_resolve_its_selector_while_the_model_is_held(
     calls: list[bool] = []
     _spy(tiny_session.units.runtime, "write_profile", tiny_session, calls, monkeypatch)
     with gpu_held_elsewhere(tiny_session):
-        resp = client.post(f"{_BASE}/instruments/units/find", json={"selector": "neuron/L2n6"})
+        resp = client.post(f"{_BASE}/instruments/units/find", json={"selector": "L2/mlp6"})
     assert resp.status_code == 409
     assert calls == []
 
@@ -140,10 +140,10 @@ def test_a_lazy_profile_load_refuses_while_the_model_is_held(tiny_session: Any) 
     from drowse.errors import ConcurrentExtractionError
 
     with gpu_held_elsewhere(tiny_session), pytest.raises(ConcurrentExtractionError):
-        tiny_session.registry.ensure_profile_registered("neuron/L2n6")
-    assert "neuron/L2n6" not in tiny_session.registry.profiles
-    assert tiny_session.registry.ensure_profile_registered("neuron/L2n6")
-    assert "neuron/L2n6" in tiny_session.registry.profiles
+        tiny_session.registry.ensure_profile_registered("L2/mlp6")
+    assert "L2/mlp6" not in tiny_session.registry.profiles
+    assert tiny_session.registry.ensure_profile_registered("L2/mlp6")
+    assert "L2/mlp6" in tiny_session.registry.profiles
 
 
 def _save_identity_lens(session: Any, scale: float) -> None:

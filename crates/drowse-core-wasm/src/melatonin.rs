@@ -32,8 +32,7 @@ export interface MelatoninSites { dModel: number; layers: LayerSites[]; residual
 export type SparseDown = LayerMap<LayerMap<ArrayLike<number>>>;
 /** Where one of the program's reads lands in a forward's readback, by read tag. */
 export type WireRead =
-  | { kind: "unit"; unit: { kind: "neuron" | "head" | "attn" | "query" | "expert"; layer: number; index: number };
-      tag: string; proj_tag: string | null }
+  | { kind: "unit"; unit: string; tag: string; proj_tag: string | null }
   | { kind: "residual"; layers: [number, string][] }
   | { kind: "unbound" };
 /** A state slot the wire declares in `state_slots` (melatonin allocates it zeroed; `Session.reset` zeroes it). */

@@ -205,19 +205,19 @@ def _cases() -> list[dict[str, Any]]:
         {
             "name": "dense_units",
             "terms": [
-                {"op": "unit", "name": "neuron/L1n3", "coeff": 1.0,
+                {"op": "unit", "name": "L1/mlp3", "coeff": 1.0,
                  "unit": {"layer": 1, "point": "mlp.act", "start": 3, "stop": 4, "width": 16,
                           "mean": _vec(rng, 1)}},
-                {"op": "unit", "name": "head/L2h1", "coeff": 0.6,
+                {"op": "unit", "name": "L2/Q1", "coeff": 0.6,
                  "control": _control(prompt=False),
                  "unit": {"layer": 2, "point": "attn.z", "start": HEAD_DIM,
                           "stop": 2 * HEAD_DIM, "width": width, "mean": _vec(rng, HEAD_DIM)}},
-                {"op": "unit", "name": "head/L2h3", "coeff": 1.0,
-                 "control": _gate("neuron/L1n3", ">", 0.5),
+                {"op": "unit", "name": "L2/Q3", "coeff": 1.0,
+                 "control": _gate("L1/mlp3", ">", 0.5),
                  "unit": {"layer": 2, "point": "attn.z", "start": 3 * HEAD_DIM,
                           "stop": 4 * HEAD_DIM, "width": width, "mean": _vec(rng, HEAD_DIM)}},
                 {"op": "vector", "name": "a", "alpha": 0.3,
-                 "control": _gate("head/L2h1", ">", 0.5),
+                 "control": _gate("L2/Q1", ">", 0.5),
                  "directions": _layers({3: _vec(rng)})},
             ],
             "sites": {"d_model": D, "layers": normed},
@@ -225,17 +225,17 @@ def _cases() -> list[dict[str, Any]]:
         {
             "name": "sparse_units",
             "terms": [
-                {"op": "unit", "name": "neuron/L2n5", "coeff": 1.0,
+                {"op": "unit", "name": "L2/mlp5", "coeff": 1.0,
                  "unit": {"layer": 2, "point": "mlp.experts", "start": 5, "stop": 6,
                           "width": 64, "mean": _vec(rng, 1)}},
-                {"op": "unit", "name": "neuron/L2n9", "coeff": 0.5,
+                {"op": "unit", "name": "L2/mlp9", "coeff": 0.5,
                  "unit": {"layer": 2, "point": "mlp.experts", "start": 9, "stop": 10,
                           "width": 64, "mean": _vec(rng, 1)}},
-                {"op": "unit", "name": "expert/L2e1", "coeff": 0.5,
-                 "control": _gate("expert/L3e2", ">", 0.2),
+                {"op": "unit", "name": "L2/MLP1", "coeff": 0.5,
+                 "control": _gate("L3/MLP2", ">", 0.2),
                  "unit": {"layer": 2, "point": "mlp.experts", "expert": True, "start": 1,
                           "stop": 2, "width": 4, "mean": _vec(rng)}},
-                {"op": "unit", "name": "neuron/L1n5", "coeff": 1.0,
+                {"op": "unit", "name": "L1/mlp5", "coeff": 1.0,
                  "unit": {"layer": 1, "point": "mlp.experts", "start": 5, "stop": 6,
                           "width": 64, "mean": _vec(rng, 1)}},
             ],
@@ -255,7 +255,7 @@ def _cases() -> list[dict[str, Any]]:
                  "control": _gate("curve:fraction", ">=", 0.0, thinking=False),
                  "directions": _layers({0: _vec(rng)})},
                 {"op": "vector", "name": "f", "alpha": 0.2,
-                 "control": _gate("neuron/L1n3", "<=", -0.25, after_n=1),
+                 "control": _gate("L1/mlp3", "<=", -0.25, after_n=1),
                  "directions": _layers({3: _vec(rng)})},
                 {"op": "vector", "name": "g", "alpha": 0.2,
                  "control": _gate("jlens/#12", ">", 1.5),
@@ -291,13 +291,13 @@ def _cases() -> list[dict[str, Any]]:
             "name": "reads",
             "terms": [
                 {"op": "vector", "name": "a", "alpha": 0.5,
-                 "control": _gate("head/L0h1", ">", 0.5),
+                 "control": _gate("L0/Q1", ">", 0.5),
                  "directions": _layers({1: _vec(rng)})},
                 {"op": "vector", "name": "b", "alpha": 0.5,
-                 "control": _gate("head/L1h0", ">", 0.5),
+                 "control": _gate("L1/Q0", ">", 0.5),
                  "directions": _layers({1: _vec(rng)})},
                 {"op": "vector", "name": "c", "alpha": 0.5,
-                 "control": _gate("attn/L2a3", ">", 0.5),
+                 "control": _gate("L2/ov3", ">", 0.5),
                  "directions": _layers({1: _vec(rng)})},
                 {"op": "vector", "name": "d", "alpha": 0.5,
                  "control": _gate("fan~n2", ">", 0.5),
@@ -343,10 +343,10 @@ def _unit_gate_inputs(rng: np.random.Generator) -> list[dict[str, Any]]:
     m = _grid(rng.normal(size=(6, 3)))
     gram = (m.T @ m).tolist()
     return [
-        {"kind": "neuron", "scale": [2.0, 4.0], "act": [1.0]},
-        {"kind": "neuron", "scale": [2.0, 4.0], "act": [-2.0]},
-        {"kind": "neuron", "scale": [0.0, 1e-9], "act": [-3e-6]},
-        {"kind": "attn", "scale": [0.5, 0.25], "act": [0.375]},
+        {"kind": "mlp", "scale": [2.0, 4.0], "act": [1.0]},
+        {"kind": "mlp", "scale": [2.0, 4.0], "act": [-2.0]},
+        {"kind": "mlp", "scale": [0.0, 1e-9], "act": [-3e-6]},
+        {"kind": "ov", "scale": [0.5, 0.25], "act": [0.375]},
         {"kind": "expert", "scale": [0.0], "act": [3e-6]},
         {"kind": "expert", "scale": ["nan"], "act": [1.0]},
         {"kind": "head", "scale": [1.5], "gram": gram, "act": _vec(rng, 3)},
@@ -364,7 +364,7 @@ def _function_inputs() -> dict[str, Any]:
             {"term": "a{workspace}", "fitted": [0, 1, 2, 3], "layers": "workspace"},
         ],
         "term_layers": [
-            {"name": "neuron/L2n1", "source": {"kind": "unit", "layer": 2}, "layers": None},
+            {"name": "L2/mlp1", "source": {"kind": "unit", "layer": 2}, "layers": None},
             {"name": "!c", "source": {"kind": "ablation", "fitted": [0, 1, 3]}, "layers": [1]},
             {"name": "fan%n1", "source": {"kind": "manifold", "manifold": "fan",
                                           "position": "n1"}, "layers": None},
@@ -397,7 +397,7 @@ def _error_inputs() -> list[dict[str, Any]]:
     dense = [[HEAD_DIM, False, False]] * N_LAYERS
     vector = {"op": "vector", "name": "a", "alpha": 0.5,
               "directions": _layers({1: [0.5] * D})}
-    sparse = {"op": "unit", "name": "neuron/L2n5", "coeff": 1.0,
+    sparse = {"op": "unit", "name": "L2/mlp5", "coeff": 1.0,
               "unit": {"layer": 2, "point": "mlp.experts", "start": 5, "stop": 6,
                        "width": 64, "mean": [0.5]}}
     curve = {"op": "manifold", "name": "curve", "manifold": "curve", "along": 0.5}
@@ -409,7 +409,7 @@ def _error_inputs() -> list[dict[str, Any]]:
         {"name": "normed_mlp", "terms": [sparse],
          "sites": {"d_model": D, "layers": [[HEAD_DIM, False, True]] * N_LAYERS},
          "sparse_down": _layers({2: {"5": [0.25] * D}})},
-        {"name": "headless", "terms": [{**vector, "control": _gate("head/L1h0", ">", 0.5)}],
+        {"name": "headless", "terms": [{**vector, "control": _gate("L1/Q0", ">", 0.5)}],
          "sites": {"d_model": D, "layers": [[0, False, False]] * N_LAYERS}},
         {"name": "overlap", "terms": [{**curve, "position": "n1"}, {**curve, "position": "n3"}],
          "sites": {"d_model": D, "layers": dense}},
@@ -511,9 +511,7 @@ def _channel_json(channel: tuple[str, Any]) -> dict[str, Any]:
 
 def _wire_read_json(read: dict[str, Any]) -> dict[str, Any]:
     if read["kind"] == "unit":
-        kind, layer, index = read["unit"]
-        return {"kind": "unit", "unit": {"kind": kind, "layer": layer, "index": index},
-                "tag": read["tag"], "proj_tag": read["proj_tag"]}
+        return {"kind": "unit", "unit": read["unit"], "tag": read["tag"], "proj_tag": read["proj_tag"]}
     if read["kind"] == "residual":
         return {"kind": "residual", "layers": [list(entry) for entry in read["layers"]]}
     return dict(read)

@@ -112,14 +112,14 @@ def _make_inputs() -> dict[str, Any]:
     # Unsteered 2-layer plan: L0 non-sandwich, L1 sandwich; multi-span with sink & unproduced rows.
     u_layers = [
         {
-            "d_ff": 4, "n_heads": 2, "head_dim": 2, "attn_out_norm_eps": None,
+            "deltanet": False, "d_ff": 4, "n_heads": 2, "head_dim": 2, "attn_out_norm_eps": None,
             "neuron_scale_plus": [1.0, 2.0, 0.0, 0.5],
             "neuron_scale_minus": [0.5, 1.5, 1e-8, 2.0],
             "head_scale": [1.0, 0.0],
             "head_grams": _grid(rng, (2, 2, 2), -1.0, 1.0),
         },
         {
-            "d_ff": 3, "n_heads": 2, "head_dim": 2, "attn_out_norm_eps": 1e-6,
+            "deltanet": False, "d_ff": 3, "n_heads": 2, "head_dim": 2, "attn_out_norm_eps": 1e-6,
             "neuron_scale_plus": [1.25, 0.75, 2.0],
             "neuron_scale_minus": [1.0, 1.0, 0.5],
             "head_scale": [0.5, 1.5],
@@ -128,14 +128,14 @@ def _make_inputs() -> dict[str, Any]:
     ]
     u_state_len = (2 * 4 + 2 * 3) + (2 * 2 + 2 * 2) + (3 * 6) + (3 + 2) + (6 * 2)
     u_state = [0.0] * u_state_len
-    # L0 neurons (off=0, d_ff=4): n0=-2.0@row1, n1=2.0@row3 (tie -> L0n0 first), n2=0.0@row2 (valid 0), n3=never seen
+    # L0 neurons (off=0, d_ff=4): n0=-2.0@row1, n1=2.0@row3 (tie -> L0/mlp0 first), n2=0.0@row2 (valid 0), n3=never seen
     u_state[0], u_state[4] = -2.0, 2.0
     u_state[1], u_state[5] = 2.0, 4.0
     u_state[2], u_state[6] = 0.0, 3.0
-    # L1 neurons (off=8, d_ff=3): n0=3.25@row4, n1=-3.25@row5 (tie -> L1n0 first)
+    # L1 neurons (off=8, d_ff=3): n0=3.25@row4, n1=-3.25@row5 (tie -> L1/mlp0 first)
     u_state[8], u_state[11] = 3.25, 5.0
     u_state[9], u_state[12] = -3.25, 6.0
-    # Heads: L0 off=14 (H=2): h0=1.5@row2; L1 off=18 (H=2): h0=1.5@row1 (tie -> L0h0 first), h1=4.0@row5
+    # Heads: L0 off=14 (H=2): h0=1.5@row2; L1 off=18 (H=2): h0=1.5@row1 (tie -> L0/Q0 first), h1=4.0@row5
     u_state[14], u_state[16] = 1.5, 3.0
     u_state[18], u_state[20] = 1.5, 2.0
     u_state[19], u_state[21] = 4.0, 6.0
@@ -150,7 +150,7 @@ def _make_inputs() -> dict[str, Any]:
     # Steered 4-layer plan compatible with wire_identity's shared model (n_layers=4, d=8, head_dim=2).
     s_layers = [
         {
-            "d_ff": 6, "n_heads": 4, "head_dim": 2,
+            "deltanet": False, "d_ff": 6, "n_heads": 4, "head_dim": 2,
             "attn_out_norm_eps": 1e-6 if L == 1 else None,
             "neuron_scale_plus": _grid(rng, (6,), 0.5, 2.0),
             "neuron_scale_minus": _grid(rng, (6,), 0.5, 2.0),
@@ -169,7 +169,7 @@ def _make_inputs() -> dict[str, Any]:
         {
             "name": "duplicate_trace", "op": "activity",
             "layers": u_layers, "row_count": 6, "spans": [[0, 6, 1]],
-            "traces": [["neuron", 0, 1], ["neuron", 0, 1]], "population_row": None, "population_layers": [],
+            "traces": [["mlp", 0, 1], ["mlp", 0, 1]], "population_row": None, "population_layers": [],
         },
         {
             "name": "pop_layers_without_row", "op": "activity",
@@ -179,7 +179,7 @@ def _make_inputs() -> dict[str, Any]:
         {
             "name": "head_dim_too_large", "op": "activity",
             "layers": [{
-                "d_ff": 0, "n_heads": 1, "head_dim": _core.REPLAY_MAX_HEAD_DIM + 1,
+                "deltanet": False, "d_ff": 0, "n_heads": 1, "head_dim": _core.REPLAY_MAX_HEAD_DIM + 1,
                 "attn_out_norm_eps": None,
                 "neuron_scale_plus": [], "neuron_scale_minus": [],
                 "head_scale": [1.0],
@@ -199,7 +199,7 @@ def _make_inputs() -> dict[str, Any]:
             "layers": u_layers,
             "row_count": 6,
             "spans": [[0, 2, -1], [2, 4, 3]],
-            "traces": [["neuron", 0, 0], ["neuron", 1, 0], ["head", 1, 1]],
+            "traces": [["mlp", 0, 0], ["mlp", 1, 0], ["head", 1, 1]],
             "population_row": 4,
             "population_layers": [1],
             "decode_state": u_state,
@@ -209,7 +209,7 @@ def _make_inputs() -> dict[str, Any]:
             "layers": s_layers,
             "row_count": 5,
             "spans": [[0, 5, 2]],
-            "traces": [["neuron", 1, 3], ["head", 2, 0]],
+            "traces": [["mlp", 1, 3], ["head", 2, 0]],
             "population_row": 2,
             "population_layers": [],
             "case": gated_case,

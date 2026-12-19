@@ -5,7 +5,7 @@ melatonin builds a MoE layer's dense ``mlp.act`` (``[B, T, E·I]``) only when
 an active action on it selects a position this forward (its ``has_site``
 active-mask gating). The host loop leaves a gated term's actions inactive
 until its gate fires, and no gate fires in a prefill, so a 512-token prefill
-under ``!neuron/…@when:…`` allocates what an unsteered one does; forcing the
+under ``!L8/mlp344@when:…`` allocates what an unsteered one does; forcing the
 same actions on allocates the dense activation.
 """
 
@@ -51,7 +51,7 @@ def _peak(model: Any, run: Any) -> int:
 
 def test_a_shut_gate_keeps_the_dense_moe_activation_out_of_a_long_prefill(wide_moe: Any) -> None:
     session, model = wide_moe
-    with session.steering("!neuron/L1n5@when:head/L0h0>0.5 + 0.5 !expert/L2e3@response"):
+    with session.steering("!L1/mlp5@when:L0/Q0>0.5 + 0.5 !L2/MLP3@response"):
         program = session._steering.plan.program
     steering = MelatoninSteering(model, program, max_seq=T + 8)
     ops = [(a["op"], a["site"]) for a in json.loads(steering.wire.json)["actions"]]

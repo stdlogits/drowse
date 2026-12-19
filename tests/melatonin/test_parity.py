@@ -30,48 +30,48 @@ pytestmark = pytest.mark.melatonin
 #: ``(id, family, expression, gated)``; a gated case must see its gates both
 #: fire and stay shut over the run.
 AFFINE_CASES = [
-    ("qwen3-full-ablations", "qwen3", "!a + !neuron/L1n3 + !head/L2h0", False),
+    ("qwen3-full-ablations", "qwen3", "!a + !L1/mlp3 + !L2/Q0", False),
     ("qwen3-partial-ablations", "qwen3",
-     "0.5 !a{1-2}@before + 0.5 !head/L2h0@response + 0.25 !b", False),
+     "0.5 !a{1-2}@before + 0.5 !L2/Q0@response + 0.25 !b", False),
     ("qwen3-pushes-positions", "qwen3",
-     "0.5 local/mood%angry + 0.3 a{0-1} - 0.35 neuron/L1n4 + 0.4 b@response", False),
+     "0.5 local/mood%angry + 0.3 a{0-1} - 0.35 L1/mlp4 + 0.4 b@response", False),
     ("qwen3-signed", "qwen3", "-0.5 a - 0.5 !b", False),
     ("qwen3-gates-windows", "qwen3",
      "0.8 a@when:local/mood:fraction>0.25 + 0.2 b@after:4 + 0.4 c@first:3"
-     " + 0.5 d@when:neuron/L1n3>=0.1 + !head/L2h0@when:head/L1h1>0.5", True),
+     " + 0.5 d@when:L1/mlp3>=0.1 + !L2/Q0@when:L1/Q1>0.5", True),
     ("qwen3-projections", "qwen3", "0.4 a~b - 0.6 b|a@after:4", False),
-    ("gemma3-ablations", "gemma3_text", "!a + !neuron/L1n3 + 0.5 !head/L2h0", False),
+    ("gemma3-ablations", "gemma3_text", "!a + !L1/mlp3 + 0.5 !L2/Q0", False),
     ("gemma3-head-tap-gates", "gemma3_text",
-     "2 a@when:head/L1h1>0.5 + !neuron/L2n5@when:neuron/L1n3>0.1 + 0.3 b@after:4", True),
+     "2 a@when:L1/Q1>0.5 + !L2/mlp5@when:L1/mlp3>0.1 + 0.3 b@after:4", True),
     # GPT-2 stores its projections transposed (Conv1D) and fuses q, k, v in
     # one c_attn: units read and ablate at the same sites in both executors.
-    ("gpt2-units", "gpt2", "!b + !neuron/L2n3 + 0.5 !head/L1h2 - 0.35 neuron/L1n7", False),
+    ("gpt2-units", "gpt2", "!b + !L2/mlp3 + 0.5 !L1/Q2 - 0.35 L1/mlp7", False),
     ("gpt2-unit-gates", "gpt2",
-     "2 a@when:head/L1h1>0.5 + !neuron/L2n5@when:neuron/L1n3>0.1 + 0.3 b@after:4", True),
+     "2 a@when:L1/Q1>0.5 + !L2/mlp5@when:L1/mlp3>0.1 + 0.3 b@after:4", True),
     ("moe-sparse-ablations", "qwen3_moe",
-     "!neuron/L1n5 + 0.5 !expert/L2e3 + 0.5 !neuron/L2n40@response + 0.3 a", False),
+     "!L1/mlp5 + 0.5 !L2/MLP3 + 0.5 !L2/mlp40@response + 0.3 a", False),
     # A gate reads a unit before the forward's writes at its site (DESIGN.md
     # §8, decision 12): a unit its own term ablates reads as the model made
     # it, so the gate does not switch itself off.
     ("qwen3-self-gated-ablations", "qwen3",
-     "!neuron/L1n3@when:neuron/L1n3>0.1 + !head/L2h0@when:head/L2h0>0.5 + 0.3 a", True),
+     "!L1/mlp3@when:L1/mlp3>0.1 + !L2/Q0@when:L2/Q0>0.5 + 0.3 a", True),
     ("gemma3-self-gated-ablations", "gemma3_text",
-     "!neuron/L1n3@when:neuron/L1n3>0.1 + !head/L1h1@when:head/L1h1>0.5 + 0.3 a", True),
+     "!L1/mlp3@when:L1/mlp3>0.1 + !L1/Q1@when:L1/Q1>0.5 + 0.3 a", True),
     # The expert gate reads expert 1 before its ablation, but after its
     # neuron 24's (an earlier site: the expert's output is computed from it).
     ("moe-expert-gates", "qwen3_moe",
-     "!expert/L1e1@when:head/L0h0>0.4 + !neuron/L1n24 + 0.5 a@when:expert/L1e1>0.3", True),
+     "!L1/MLP1@when:L0/Q0>0.4 + !L1/mlp24 + 0.5 a@when:L1/MLP1>0.3", True),
     # An expert ablated with one of its own neurons scales the neuron's edit
     # (layer 1: one control; layer 2: two).
     ("moe-expert-own-neuron", "qwen3_moe",
-     "0.5 !expert/L1e1 + !neuron/L1n24 + 0.5 !expert/L2e4@response + !neuron/L2n73 + 0.3 a",
+     "0.5 !L1/MLP1 + !L1/mlp24 + 0.5 !L2/MLP4@response + !L2/mlp73 + 0.3 a",
      False),
 ]
 
 CURVED_CASES = [
     ("qwen3-curved", "qwen3", "0.5 local/temp%hot", False),
     ("qwen3-curved-gated", "qwen3",
-     "0.5 local/temp%hot@when:neuron/L1n3>=0.1 + 0.3 a@response", True),
+     "0.5 local/temp%hot@when:L1/mlp3>=0.1 + 0.3 a@response", True),
 ]
 
 
@@ -179,7 +179,7 @@ def test_first_n_steers_exactly_n_generated_tokens(
     an unsteered prefill and its last row does not; torch and melatonin (the
     push and the unit write each in its last-row form there) agree."""
     session, model = parity_rigs[family]
-    expr = f"2 a@first:{n} + !neuron/L1n3@first:{n}"
+    expr = f"2 a@first:{n} + !L1/mlp3@first:{n}"
     t = run_torch(session, expr)
     m = run_melatonin(model, t)
     p = compare(t, m)

@@ -78,10 +78,10 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "ProjectedTerm": ("drowse.steering.grammar", "ProjectedTerm"),
     "AblationTerm": ("drowse.steering.grammar", "AblationTerm"),
     "UnitAblationTerm": ("drowse.steering.grammar", "UnitAblationTerm"),
-    "NeuronRef": ("drowse.naming", "NeuronRef"),
+    "MlpNeuronRef": ("drowse.naming", "MlpNeuronRef"),
     "HeadRef": ("drowse.naming", "HeadRef"),
-    "AttnNeuronRef": ("drowse.naming", "AttnNeuronRef"),
-    "QueryNeuronRef": ("drowse.naming", "QueryNeuronRef"),
+    "OvNeuronRef": ("drowse.naming", "OvNeuronRef"),
+    "QkNeuronRef": ("drowse.naming", "QkNeuronRef"),
     "ExpertRef": ("drowse.naming", "ExpertRef"),
     "UnsupportedBlockError": ("drowse.errors", "UnsupportedBlockError"),
     "SelectorError": ("drowse.store.selectors", "SelectorError"),
@@ -175,10 +175,10 @@ __all__ = [
     "ProjectedTerm",
     "AblationTerm",
     "UnitAblationTerm",
-    "NeuronRef",
+    "MlpNeuronRef",
     "HeadRef",
-    "AttnNeuronRef",
-    "QueryNeuronRef",
+    "OvNeuronRef",
+    "QkNeuronRef",
     "ExpertRef",
     "UnsupportedBlockError",
     "SelectorError",
@@ -301,11 +301,11 @@ if TYPE_CHECKING:
         parse_expr as parse_expr,
     )
     from drowse.naming import (
-        AttnNeuronRef as AttnNeuronRef,
+        OvNeuronRef as OvNeuronRef,
         ExpertRef as ExpertRef,
         HeadRef as HeadRef,
-        NeuronRef as NeuronRef,
-        QueryNeuronRef as QueryNeuronRef,
+        MlpNeuronRef as MlpNeuronRef,
+        QkNeuronRef as QkNeuronRef,
     )
     from drowse.errors import UnsupportedBlockError as UnsupportedBlockError
     from drowse.store.selectors import (

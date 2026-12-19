@@ -556,7 +556,7 @@ class UnitsProbeInfo(TypedDict):
     family: Literal["units"]
     name: str
     unit: str
-    kind: Literal["neuron", "head", "attn", "expert"]
+    kind: Literal["mlp", "head", "ov", "expert"]
     layer: int
     index: int
     layers: list[int]
@@ -1107,7 +1107,7 @@ class UnitScalarsJSON(TypedDict):
     mean_act: float | None
 
 
-class NeuronPoleJSON(TypedDict):
+class MlpNeuronPoleJSON(TypedDict):
     """One pole: its write read at ``out`` (writes) and its read direction at
     ``mid`` (fires on), its logit-lens shape, firing and label."""
 
@@ -1120,14 +1120,14 @@ class NeuronPoleJSON(TypedDict):
     label: UnitLabelJSON | None
 
 
-class NeuronReadJSON(TypedDict):
+class MlpNeuronReadJSON(TypedDict):
     unit: str
-    kind: Literal["neuron"]
+    kind: Literal["mlp"]
     layer: int
     index: int
     depth: float
     scalars: UnitScalarsJSON
-    poles: list[NeuronPoleJSON]
+    poles: list[MlpNeuronPoleJSON]
     catalog: UnitCatalogBlockJSON
 
 
@@ -1155,13 +1155,13 @@ class HeadReadJSON(TypedDict):
     catalog: UnitCatalogBlockJSON
 
 
-class AttnScalarsJSON(TypedDict):
+class OvNeuronScalarsJSON(TypedDict):
     w_norm: float
     gate_shared: float
     mean_act: float | None
 
 
-class AttnPoleJSON(TypedDict):
+class OvNeuronPoleJSON(TypedDict):
     """One pole of an OV neuron: its write read at ``mid`` and its
     value row read at ``L − 1`` out, its firing and label."""
 
@@ -1172,21 +1172,21 @@ class AttnPoleJSON(TypedDict):
     label: UnitLabelJSON | None
 
 
-class AttnReadJSON(TypedDict):
+class OvNeuronReadJSON(TypedDict):
     unit: str
-    kind: Literal["attn"]
+    kind: Literal["ov"]
     layer: int
     index: int
     head: int
     channel: int
     depth: float
-    scalars: AttnScalarsJSON
+    scalars: OvNeuronScalarsJSON
     gate: UnitPlaceJSON
-    poles: list[AttnPoleJSON]
+    poles: list[OvNeuronPoleJSON]
     catalog: UnitCatalogBlockJSON
 
 
-class QueryPoleJSON(TypedDict):
+class QkNeuronPoleJSON(TypedDict):
     """One pole of a QK neuron: its key and query rows read at ``L − 1``
     out, its firing (the catalog's ``k_*`` / ``q_*`` columns) and label."""
 
@@ -1197,15 +1197,15 @@ class QueryPoleJSON(TypedDict):
     label: UnitLabelJSON | None
 
 
-class QueryReadJSON(TypedDict):
+class QkNeuronReadJSON(TypedDict):
     unit: str
-    kind: Literal["query"]
+    kind: Literal["qk"]
     layer: int
     index: int
     head: int
     channel: int
     depth: float
-    poles: list[QueryPoleJSON]
+    poles: list[QkNeuronPoleJSON]
     catalog: UnitCatalogBlockJSON
 
 

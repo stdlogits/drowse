@@ -186,7 +186,7 @@ fn site(layer: u32, point: &str) -> String {
     format!("blocks.{layer}.{point}")
 }
 
-/// The unit a probe name taps (`neuron/L8n344`), or `None` for a probe of
+/// The unit a probe name taps (`L8/mlp344`), or `None` for a probe of
 /// another family.
 fn unit_probe(probe: &str) -> Result<Option<UnitRef>> {
     match probe.split_once('/') {
@@ -669,8 +669,8 @@ impl<'a> Emitter<'a> {
             if let Some(unit) = unit_probe(&read.probe)? {
                 let sites = self.layer(unit.layer)?;
                 let (point, unit_width) = match unit.kind {
-                    UnitKind::Neuron => ("mlp.act", 1),
-                    UnitKind::Attn => ("attn.z", 1),
+                    UnitKind::Mlp => ("mlp.act", 1),
+                    UnitKind::Ov => ("attn.z", 1),
                     UnitKind::Expert => ("mlp.expert_norm", 1),
                     UnitKind::Head if sites.head_dim == 0 => {
                         return Err(value(format!(
@@ -679,7 +679,7 @@ impl<'a> Emitter<'a> {
                         )));
                     }
                     UnitKind::Head => ("attn.z", sites.head_dim),
-                    UnitKind::Query => {
+                    UnitKind::Qk => {
                         return Err(unexecutable(format!(
                             "{}: QK neurons are not tapped",
                             read.probe

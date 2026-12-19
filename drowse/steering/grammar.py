@@ -21,7 +21,7 @@ Grammar::
     atom        := [ns "/"] NAME ["." NAME] [":" variant]
                  | "sae" "/" INT
                  | ("jlens" | "slens") "/" "#" INT      # exact vocab id
-                 | ("neuron" | "head") "/" UNIT         # L8n344 / L20h17
+                 | LAYER "/" UNIT                     # L8/mlp344, L20/Q17
     trigger     := phase ["&" gate] | gate
     phase       := preset | ("first" | "after") ":" INT
     preset      := "before" | "after" | "both" | "thinking" | "response"
@@ -36,8 +36,10 @@ Grammar::
                  | [ns "/"] NAME "~" NAME              # soft-assignment prob ∈ [0,1]
                  | "sae" "/" INT                       # resident SAE feature
                  | ("jlens" | "slens") "/" "#" INT     # token probe by vocab id
-                 | ("neuron" | "head") "/" UNIT        # unit probe (one scalar:
+                 | LAYER "/" UNIT                      # unit probe (one scalar:
                                                        # no channel suffix)
+    LAYER       := "L" INT                             # a unit's layer
+    UNIT        := ("mlp" | "ov" | "qk" | "Q" | "V" | "MLP") INT  # case exact
     op          := ">" | ">=" | "<" | "<="
     coeff       := signed_float ("," signed_float)?  # comma-run of ≤2;
                                                        # >1 value is valid
@@ -50,17 +52,18 @@ Grammar::
                  | "role" | "role-" ID | "from" | "from-" ID
 
 Reserved instrument namespaces (:data:`RESERVED_NAMESPACES`: ``jlens``,
-``slens``, ``sae`` and the unit namespaces ``neuron``, ``head``, ``attn``,
-``query``, ``expert``) name instrument units, not fitted concepts: the name after the ``/`` is kept verbatim (case-preserving, so
+``slens``, ``sae``, and a unit's layer, ``L8``) name instrument units, not
+fitted concepts: the name after the ``/`` is kept verbatim (case-preserving, so
 ``jlens/Paris`` and ``@when:jlens/Paris`` agree and differ from
 ``jlens/paris``), takes no ``:variant``, and never routes through the
 manifold tiers.
 
-Unit atoms name one unit of the kinds neuron-lens catalogs
-(:func:`~drowse.naming.parse_unit_ref`: case-insensitive input, canonical
-text): ``neuron/L8n344`` an MLP neuron, ``head/L20h17`` a head,
-``attn/L3a165`` an OV neuron, ``query/L7q440`` a QK neuron,
-``expert/L5e12`` an expert.  ``α neuron/…`` and ``α attn/…`` are plain terms
+Unit atoms name one unit of the kinds neuron-lens catalogs as
+neuron-lens.com addresses it (:func:`~drowse.naming.parse_unit_ref`; the
+kind token's case is exact, leading zeros are dropped): ``L8/mlp344`` an MLP
+neuron, ``L3/ov165`` an OV neuron, ``L7/qk440`` a QK neuron, ``L20/Q17`` an
+attention layer's Q head, ``L21/V19`` a Gated DeltaNet's V head,
+``L24/MLP17`` an expert.  ``α L8/mlp344`` and ``α L3/ov165`` are plain terms
 keyed by the atom (a push along the unit's write column; the sign of ``α``
 picks the pole).  A head and an expert have no single write direction and a
 QK neuron writes the layer's recurrent state, not the residual, so ``α``
@@ -155,7 +158,7 @@ from typing import Any, Literal, Optional, TYPE_CHECKING, cast
 
 from drowse import _core
 from drowse.errors import SteeringExprError
-from drowse.naming import RESERVED_NAMESPACES, UNIT_TYPES, UnitRef
+from drowse.naming import RESERVED_NAMESPACES, UnitRef, parse_unit_ref
 from drowse.steering.triggers import ProbeGate, Trigger
 
 if TYPE_CHECKING:
@@ -221,14 +224,14 @@ class AblationTerm:
 
 @dataclass(frozen=True)
 class UnitAblationTerm:
-    """Unit mean-ablation entry in ``Steering.alphas``: ``!neuron/…``, ``!head/…``,
-    ``!attn/…``, ``!query/…``, ``!expert/…``.
+    """Unit mean-ablation entry in ``Steering.alphas``: ``!L8/mlp344``,
+    ``!L20/Q17``, ``!L3/ov165``, ``!L24/MLP17``.
 
     Silences one unit: its activation (a neuron's ``act``, a head's ``z_h``,
     an OV neuron's gated coordinate, an expert's output) is replaced
     by its neutral mean, blended by ``coeff`` (bare ``!`` is 1.0).
     Lowered as a unit hook, never as a residual direction ablation, so it is
-    not an :class:`AblationTerm`.  Keyed ``"!neuron/L8n344"``; a unit carries
+    not an :class:`AblationTerm`.  Keyed ``"!L8/mlp344"``; a unit carries
     its layer, so there is no layer clause.
     """
     unit: UnitRef
@@ -348,8 +351,8 @@ def _entry(item: tuple[Any, ...]) -> tuple[str, "AlphaEntry"]:
         _, _, coeff, wire, target, layers = item
         return key, AblationTerm(coeff, _trigger(wire), target, layers)
     if kind == "unit":
-        _, _, namespace, layer, index, coeff, wire = item
-        return key, UnitAblationTerm(UNIT_TYPES[namespace](layer, index), coeff, _trigger(wire))
+        _, _, unit, coeff, wire = item
+        return key, UnitAblationTerm(parse_unit_ref(unit), coeff, _trigger(wire))
     _, _, along, onto, wire, manifold, position, layers = item
     return key, ManifoldTerm(along, onto, _trigger(wire), manifold, position, layers)
 
@@ -363,8 +366,7 @@ def _wire(key: str, val: "AlphaEntry") -> tuple[Any, ...]:
                 val.target, val.layers)
     if isinstance(val, UnitAblationTerm):
         unit = val.unit
-        return ("unit", key, unit.namespace, unit.layer, unit.index,
-                float(val.coeff), _trigger_wire(val.trigger))
+        return ("unit", key, str(unit), float(val.coeff), _trigger_wire(val.trigger))
     if isinstance(val, ManifoldTerm):
         position = val.position if isinstance(val.position, str) else tuple(
             float(x) for x in val.position
@@ -467,7 +469,7 @@ class TermPart:
       neuron), ``ablate`` (``!x``, units included), ``project`` (``a~b`` /
       ``a|b``) or ``position`` (``m%pos``);
     - ``target``: the selector without coefficient, clause or trigger
-      (``default/deceptive:sae``, ``jlens/#12``, ``neuron/L8n344``; a
+      (``default/deceptive:sae``, ``jlens/#12``, ``L8/mlp344``; a
       projection's ``a~b``; a position's manifold);
     - ``coeff`` (a position's ``along``) and ``onto`` (a position's collapse,
       0 otherwise);

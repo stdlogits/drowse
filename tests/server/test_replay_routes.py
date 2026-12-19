@@ -60,16 +60,16 @@ def test_unit_activity_route_parses_units_and_layers(
     resp = client.get(
         f"{_BASE}/units/activity",
         params={
-            "node_id": node.id, "top": 4, "units": "neuron/L1n3, head/L2h1",
+            "node_id": node.id, "top": 4, "units": "L1/mlp3, L2/Q1",
             "raw_index": 1, "layers": "1-2",
         },
     )
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["node_id"] == node.id and body["unit"] == "activation_over_scale"
-    assert set(body["traces"]) == {"neuron/L1n3", "head/L2h1"}
-    assert len(body["traces"]["neuron/L1n3"]) == len(body["tokens"]) == len(node.raw_token_ids)
-    assert [p["kind"] for p in body["top"]] == ["neuron"] * 4 + ["head"] * 4
+    assert set(body["traces"]) == {"L1/mlp3", "L2/Q1"}
+    assert len(body["traces"]["L1/mlp3"]) == len(body["tokens"]) == len(node.raw_token_ids)
+    assert [p["kind"] for p in body["top"]] == ["mlp"] * 4 + ["head"] * 4
     population = body["population"]
     assert [layer["layer"] for layer in population["layers"]] == [1, 2]
     first = population["layers"][0]
@@ -79,7 +79,7 @@ def test_unit_activity_route_parses_units_and_layers(
         f"{_BASE}/units/activity", params={"node_id": node.id, "layers": "1"},
     ).status_code == 400
     assert client.get(
-        f"{_BASE}/units/activity", params={"node_id": node.id, "units": "neuron/L99n0"},
+        f"{_BASE}/units/activity", params={"node_id": node.id, "units": "L99/mlp0"},
     ).status_code == 400
 
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // A unit probe (``neuron/L31n4410``, ``head/L28h12``) as one row of the Instruments: its ID, its
+  // A unit probe (``L31/mlp4410``, ``L28/Q12``) as one row of the Instruments: its ID, its
   // catalog label when the model has one, its reading token by token over the latest reply (bars in
   // its layer's colour) and the latest value, in units of its reading scale (1 is a firing as strong
   // as its typical high firing; below zero, a neuron's − pole). The value's tip names where that

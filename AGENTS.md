@@ -18,8 +18,8 @@ concept the 1-node case; `personas` is a 107-node flat fan, `emotions` a
 term (vectors, poles, `~`/`|` projections, `!` ablations, `%` manifold
 positions, lens, SAE and neuron atoms) lowers at generation time to one
 per-layer injection whose semantics are `geometry/inject.py::subspace_inject`;
-the one exception is a unit mean-ablation (`!neuron/…`, `!head/…`, `!attn/…`,
-`!expert/…`), which rewrites a projection's input (`UnitOp`), or adds to a
+the one exception is a unit mean-ablation (`!L8/mlp344`, `!L20/Q17`, `!L3/ov165`,
+`!L24/MLP17`), which rewrites a projection's input (`UnitOp`), or adds to a
 sparse layer's experts' output (`SparseUnitOp`), instead of the residual.
 Coefficients are per call; the model is never mutated. Four read families
 measure the same forward: geometry probes (the whitened `Monitor`), the
@@ -143,7 +143,7 @@ drowse sae train MODEL NAME [--corpus FILE] [--layer L] [--tokens N] [...trainin
 drowse sae fetch MODEL saelens:RELEASE [--layer L] [--revision REV]
 drowse sae ls MODEL | show MODEL [SRC] | use MODEL SRC | rm MODEL [SRC] [-y]
 drowse config show [-c PATH...] [--no-default] [-m MODEL] | validate FILE
-drowse unit read UNIT -m MODEL [-k K] [--hide-hubs] | stats UNIT -m MODEL      # neuron/L8n344, head/L20h17, attn/L3a165, query/L7q440, expert/L5e12
+drowse unit read UNIT -m MODEL [-k K] [--hide-hubs] | stats UNIT -m MODEL      # L8/mlp344, L20/Q17, L3/ov165, L7/qk440, L5/MLP12
 drowse unit top TOKEN -m MODEL [--by writes|fires] [--layers L] [-k K] | find SELECTOR -m MODEL [-k K] [--layers L]
 drowse unit fetch MODEL [-f] | ls [MODEL] | rm MODEL -y        # neuron-lens catalog: every model it releases
 
@@ -155,6 +155,7 @@ ruff check . && pyright
 python scripts/generate_webui_types.py [--check]          # PYTHONPATH=. in a worktree
 cd webui && npm ci && npm run check && npm run build      # Node 24.x; commit drowse/web/dist
 python scripts/migrate_lens_v7.py --home DIR [--dry-run]  # pre-5.4 lens homes
+python scripts/migrate_unit_refs.py [--model ID] [--dry-run] PATH...  # 6.0-6.2 unit names
 python scripts/regenerate_bundled.py [TARGETS...]         # bundled corpora + neutral baseline
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 scripts/build_core_wasm.sh                                # commit crates/drowse-core-wasm/dist (NOTICE included)
@@ -183,7 +184,7 @@ public facade.
 
 | Layer | Package | Owns |
 |---|---|---|
-| 0 | `errors.py`, `naming.py`, `events.py`, `_core` | the error family; canonical names, `RESERVED_NAMESPACES` (`jlens`, `slens`, `sae` and the unit namespaces `neuron`, `head`, `attn`, `query`, `expert`), unit references (`L8n344`, `L20h17`, `L3a165`, `L7q440`, `L5e12`); the synchronous `EventBus`; the drowse-core extension (`_core.pyi` types it) |
+| 0 | `errors.py`, `naming.py`, `events.py`, `_core` | the error family; canonical names, `RESERVED_NAMESPACES` (`jlens`, `slens`, `sae`; `is_reserved_namespace` adds a unit's layer, `L<int>`), unit references named as neuron-lens.com addresses them (`L8/mlp344`, `L3/ov165`, `L7/qk440`, `L20/Q17`, `L21/V19`, `L24/MLP17`); the synchronous `EventBus`; the drowse-core extension (`_core.pyi` types it) |
 | 1 | `base/` | torch-free primitives: paths and `$DROWSE_HOME`, atomic writes and artifact locks, shards, staging, Hub access, `SourceFamily`, `ExclusiveGuard`, LRU |
 | 2 | `geometry/` | pure tensor math: frames, domains, RBF, the kernel, whitener, topology, fold/`Profile`, transfer |
 | 3 | `model/` | loading, fingerprints, layer discovery, logits path, layer selectors, chat traits, roles, scene grammar, compile/StaticCache |
@@ -248,6 +249,12 @@ and model digests, `MANIFOLD_FIT_POLICY_VERSION`) decides when a fit is stale;
 files carry no integrity hashes. Bumping `MANIFOLD_FIT_POLICY_VERSION`
 (`geometry/manifold.py`) refits everything. Every `SamplingConfig` field is
 persisted in recipes. Pre-5.4 lens homes need `scripts/migrate_lens_v7.py`.
+Unit names are neuron-lens.com's addresses (`L8/mlp344`, `L20/Q17`); 6.0-6.2's
+(`neuron/L8n344`, `head/L20h17`) are not read, and saved recipes, loom trees,
+exported conversations and scripts convert once with
+`scripts/migrate_unit_refs.py` (`--model` makes a DeltaNet layer's heads V
+heads; without it every head becomes a Q head, which drowse refuses on a DeltaNet
+layer, naming the V head).
 
 **drowse.ai.** [stdlogits/drowse.ai](https://github.com/stdlogits/drowse.ai) pins
 this repo as a submodule, runs `webui/src` with a WebGPU runtime (the

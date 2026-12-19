@@ -242,7 +242,7 @@ def test_token_anatomy_reads_every_layer_and_its_units(
         top_n = neurons.abs().topk(len(layer["neurons"])).indices.tolist()
         assert [unit["index"] for unit in layer["neurons"]] == top_n
         for unit in layer["neurons"]:
-            assert unit["unit"] == f"neuron/L{L}n{unit['index']}" and unit["kind"] == "neuron"
+            assert unit["unit"] == f"L{L}/mlp{unit['index']}" and unit["kind"] == "mlp"
             assert unit["contribution"] == pytest.approx(float(neurons[unit["index"]]), abs=1e-5)
             assert unit["activation"] == pytest.approx(float(taps.acts[L][unit["index"]]), abs=1e-5)
             # The units family's number: the activation over the pole's soft scale.
@@ -251,7 +251,7 @@ def test_token_anatomy_reads_every_layer_and_its_units(
             expected = float(taps.acts[L][unit["index"]]) / scale
             assert unit["activation_over_scale"] == pytest.approx(expected, abs=1e-5)
         for unit in layer["heads"]:
-            assert unit["unit"] == f"head/L{L}h{unit['index']}"
+            assert unit["unit"] == f"L{L}/Q{unit['index']}"
             assert unit["contribution"] == pytest.approx(float(heads[unit["index"]]), abs=1e-5)
             assert unit["activation"] >= 0
             scale = float(unit_scales.layer(L).head[unit["index"]])
@@ -286,7 +286,7 @@ def test_sandwich_blocks_hold_their_output_norms_scale(tmp_path: Any, monkeypatc
         anatomy_ = model_anatomy(session.model)
         assert anatomy_.layers[0].mlp_out_norm is not None and anatomy_.layers[0].mixer_out_norm is not None
         r_lens = _install_lens(session, "R", seed=4)
-        session.add_probe("head/L1h0")
+        session.add_probe("L1/Q0")
         node = _node(session, max_tokens=4)
         seen = _spy_taps(monkeypatch)
         anatomy = session.token_anatomy(node.id, 1, units=3, patterns=0)["measurements"]["anatomy"]
@@ -312,11 +312,11 @@ def test_sandwich_blocks_hold_their_output_norms_scale(tmp_path: Any, monkeypatc
                 assert unit["contribution"] == pytest.approx(float(neurons[unit["index"]]), abs=1e-5)
             for unit in layer["heads"]:
                 assert unit["contribution"] == pytest.approx(float(heads[unit["index"]]), abs=1e-5)
-        activity = session.unit_activity(node.id, units=["head/L1h0"])
+        activity = session.unit_activity(node.id, units=["L1/Q0"])
         for raw_index in range(len(node.raw_token_ids)):
             replay = session.units.token_readout(node.id, raw_index)["measurements"]
-            value = replay["instruments"]["units"]["readings"]["head/L1h0"]["value"]
-            assert activity["traces"]["head/L1h0"][raw_index] == pytest.approx(value, abs=1e-5)
+            value = replay["instruments"]["units"]["readings"]["L1/Q0"]["value"]
+            assert activity["traces"]["L1/Q0"][raw_index] == pytest.approx(value, abs=1e-5)
     finally:
         factory.close()
 
@@ -434,7 +434,7 @@ def test_anatomy_and_unit_activity_read_back_one_pack(
     assert context is not None and context[-2:] == expected_tail
     with monkeypatch.context() as patch:
         packs, lists = _host_reads(patch)
-        activity = session.unit_activity(node.id, top=4, units=["neuron/L1n3"], raw_index=1)
+        activity = session.unit_activity(node.id, top=4, units=["L1/mlp3"], raw_index=1)
     assert len(packs) == 1 and set(lists) <= set(packs)
     assert activity["sink_raw_index"] is None
 
@@ -526,11 +526,11 @@ def test_a_triggered_node_replays_as_generation_steered_it(
 
     session = tiny_session
     register_vectors(session, "probe.axis")
-    session.add_probe("neuron/L1n3")
-    session.add_probe("head/L2h1")
+    session.add_probe("L1/mlp3")
+    session.add_probe("L2/Q1")
     node = _node(session, steering=f"2 probe.axis{window}", max_tokens=5)
     count = len(node.raw_token_ids)
-    names = ["neuron/L1n3", "head/L2h1"]
+    names = ["L1/mlp3", "L2/Q1"]
     activity = session.unit_activity(node.id, units=names)
     assert node.recipe is not None and activity["steering"] == node.recipe.steering
     rows = {
@@ -565,7 +565,7 @@ def test_a_gated_open_steering_refuses_the_replay(tiny_session: Any) -> None:
     session = tiny_session
     register_vectors(session, "probe.axis")
     node = _node(session, max_tokens=3)
-    with session.steering("0.5 probe.axis@when:neuron/L1n3 > 0"):
+    with session.steering("0.5 probe.axis@when:L1/mlp3 > 0"):
         with pytest.raises(SteeringCompositionError, match="probe-gated"):
             session.unit_activity(node.id)
         with pytest.raises(SteeringCompositionError, match="probe-gated"):
@@ -579,18 +579,18 @@ def test_a_gated_open_steering_refuses_the_replay(tiny_session: Any) -> None:
 
 def test_unit_activity_equals_the_unit_probes_at_the_same_tokens(tiny_session: Any) -> None:
     session = tiny_session
-    session.add_probe("neuron/L1n3")
-    session.add_probe("head/L2h1")
+    session.add_probe("L1/mlp3")
+    session.add_probe("L2/Q1")
     node = _node(session, max_tokens=5)
     count = len(node.raw_token_ids)
     activity = session.unit_activity(
-        node.id, top=6, units=["neuron/L1n3", "head/L2h1"], raw_index=2,
+        node.id, top=6, units=["L1/mlp3", "L2/Q1"], raw_index=2,
     )
     assert activity["node_id"] == node.id and activity["unit"] == "activation_over_scale"
     assert [t["raw_index"] for t in activity["tokens"]] == list(range(count))
     assert activity["sink_raw_index"] is None
     traces = activity["traces"]
-    assert set(traces) == {"neuron/L1n3", "head/L2h1"}
+    assert set(traces) == {"L1/mlp3", "L2/Q1"}
     for raw_index in range(count):
         replay = session.units.token_readout(node.id, raw_index)["measurements"]
         readings = replay["instruments"]["units"]["readings"]
@@ -608,8 +608,8 @@ def test_unit_activity_equals_the_unit_probes_at_the_same_tokens(tiny_session: A
     # the top neurons, then the top heads, each kind ranked on its own (a
     # neuron's and a head's values are different quantities).
     top = activity["top"]
-    assert [p["kind"] for p in top] == ["neuron"] * 6 + ["head"] * 6
-    for kind in ("neuron", "head"):
+    assert [p["kind"] for p in top] == ["mlp"] * 6 + ["head"] * 6
+    for kind in ("mlp", "head"):
         mine = [abs(p["peak"]) for p in top if p["kind"] == kind]
         assert mine == sorted(mine, reverse=True)
     population = activity["population"]
@@ -621,20 +621,20 @@ def test_unit_activity_equals_the_unit_probes_at_the_same_tokens(tiny_session: A
         for layer in population["layers"]
     }
     assert full[1][0].shape == (anatomy.layers[1].d_ff,) and full[2][1].shape == (anatomy.layers[2].mixer.n_heads,)
-    assert float(full[1][0][3]) == pytest.approx(traces["neuron/L1n3"][2], rel=2e-3, abs=2e-3)
-    assert float(full[2][1][1]) == pytest.approx(traces["head/L2h1"][2], rel=2e-3, abs=2e-3)
+    assert float(full[1][0][3]) == pytest.approx(traces["L1/mlp3"][2], rel=2e-3, abs=2e-3)
+    assert float(full[2][1][1]) == pytest.approx(traces["L2/Q1"][2], rel=2e-3, abs=2e-3)
     listed = {(p["kind"], p["layer"], p["index"]) for p in top}
     for peak in top:
         if peak["raw_index"] == 2:
-            values = full[peak["layer"]][0 if peak["kind"] == "neuron" else 1]
+            values = full[peak["layer"]][0 if peak["kind"] == "mlp" else 1]
             assert float(values[peak["index"]]) == pytest.approx(peak["peak"], rel=2e-3, abs=2e-3)
     # A unit off the list never fires harder at token 2 than its kind's last
     # peak (its own peak is no larger).
     smallest = {
-        kind: min(abs(p["peak"]) for p in top if p["kind"] == kind) for kind in ("neuron", "head")
+        kind: min(abs(p["peak"]) for p in top if p["kind"] == kind) for kind in ("mlp", "head")
     }
     for layer, (neurons, heads) in full.items():
-        for kind, values in (("neuron", neurons), ("head", heads)):
+        for kind, values in (("mlp", neurons), ("head", heads)):
             for index, value in enumerate(values.tolist()):
                 if (kind, layer, index) not in listed:
                     assert abs(value) <= smallest[kind] * (1 + 2e-3) + 2e-3
@@ -656,15 +656,15 @@ def test_unit_activity_population_layers_and_refusals(tiny_session: Any) -> None
     with pytest.raises(RequestError):
         session.unit_activity(node.id, top=0)
     with pytest.raises(UnitIndexError):
-        session.unit_activity(node.id, units=["neuron/L1n9999"])
+        session.unit_activity(node.id, units=["L1/mlp9999"])
     with pytest.raises(RequestError, match="twice"):
-        session.unit_activity(node.id, units=["neuron/L1n3", "neuron/L1n3"])
+        session.unit_activity(node.id, units=["L1/mlp3", "L1/mlp3"])
 
 
 def test_a_pole_silent_on_the_neutral_corpus_reads_over_the_soft_floor(tiny_session: Any) -> None:
     """Regression (SmolLM2): poles whose neutral act_top is 0 read act / 1e-6
-    (-554688 for neuron/L31n1094), and once those were cut, a pole with a tiny
-    one (L31n2394+, 0.055 against its layer's 2.3) still topped the list at
+    (-554688 for L31/mlp1094), and once those were cut, a pole with a tiny
+    one (L31 mlp2394 +, 0.055 against its layer's 2.3) still topped the list at
     169.  Every value now reads over the soft scale, sqrt(s² + (c·m)²): a
     silent pole reads over c·m, finite and ranked with the rest, and its
     trace, its peak and its probe reading are one number."""
@@ -680,16 +680,16 @@ def test_a_pole_silent_on_the_neutral_corpus_reads_over_the_soft_floor(tiny_sess
     every = torch.cat([stats.layer(L).neuron_scale.reshape(-1) for L in stats.layers])
     base = torch.maximum(typical_scale(stats.layer(1).neuron_scale), typical_scale(every))
     torch.testing.assert_close(scales.layer(1).neuron[:, 3], (SCALE_FLOOR_SHARE * base).expand(2))
-    activity = session.unit_activity(node.id, top=1024, units=["neuron/L1n3"])
+    activity = session.unit_activity(node.id, top=1024, units=["L1/mlp3"])
     assert activity["scale"] == {"source": "neutral", "detail": f"{stats.n_documents} neutral statements"}
-    trace = activity["traces"]["neuron/L1n3"]
-    peak = next(p for p in activity["top"] if p["unit"] == "neuron/L1n3")
+    trace = activity["traces"]["L1/mlp3"]
+    peak = next(p for p in activity["top"] if p["unit"] == "L1/mlp3")
     assert abs(peak["peak"]) == pytest.approx(max(abs(v) for v in trace), abs=1e-5)
     assert all(abs(p["peak"]) < 1e3 for p in activity["top"])
-    session.add_probe("neuron/L1n3")
+    session.add_probe("L1/mlp3")
     for raw_index in range(len(node.raw_token_ids)):
         replay = session.units.token_readout(node.id, raw_index)["measurements"]
-        value = replay["instruments"]["units"]["readings"]["neuron/L1n3"]["value"]
+        value = replay["instruments"]["units"]["readings"]["L1/mlp3"]["value"]
         assert trace[raw_index] == pytest.approx(value, abs=1e-5)
 
 
@@ -821,11 +821,11 @@ def test_layernorm_unit_activity_equals_the_unit_probes(layernorm_session: Any) 
     read at the same tokens (an ungated neuron's one pole, a head's centred
     write norm)."""
     session = layernorm_session
-    session.add_probe("neuron/L1n3")
-    session.add_probe("head/L2h1")
+    session.add_probe("L1/mlp3")
+    session.add_probe("L2/Q1")
     node = _node(session, max_tokens=5)
     activity = session.unit_activity(
-        node.id, top=4, units=["neuron/L1n3", "head/L2h1"], raw_index=2, layers=[1, 2],
+        node.id, top=4, units=["L1/mlp3", "L2/Q1"], raw_index=2, layers=[1, 2],
     )
     traces = activity["traces"]
     for raw_index in range(len(node.raw_token_ids)):
@@ -833,7 +833,7 @@ def test_layernorm_unit_activity_equals_the_unit_probes(layernorm_session: Any) 
         readings = replay["instruments"]["units"]["readings"]
         for name in traces:
             assert traces[name][raw_index] == pytest.approx(readings[name]["value"], abs=1e-5)
-    assert [p["kind"] for p in activity["top"]] == ["neuron"] * 4 + ["head"] * 4
+    assert [p["kind"] for p in activity["top"]] == ["mlp"] * 4 + ["head"] * 4
     population = activity["population"]
     assert population is not None
     anatomy = model_anatomy(session.model)

@@ -10,10 +10,10 @@ import pytest
 pa = pytest.importorskip("pyarrow")
 
 from drowse.naming import (  # noqa: E402
-    AttnNeuronRef, ExpertRef, HeadRef, NeuronRef, QueryNeuronRef,
+    OvNeuronRef, ExpertRef, HeadRef, MlpNeuronRef, QkNeuronRef,
 )
 from drowse.units import catalog as cat  # noqa: E402
-from drowse.units.reads import HeadRead, NeuronRead  # noqa: E402
+from drowse.units.reads import HeadRead, MlpNeuronRead  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("isolated_home")
 
@@ -24,43 +24,43 @@ N_LAYERS, D_FF, N_HEADS = 4, 64, 4
 #: The fake gated layers' OV neuron width (every layer) and QK neurons
 #: (layers 0 and 2, the "DeltaNet" layers), and two experts per layer.
 ATTN_WIDTH, QUERY_WIDTH, QUERY_LAYERS, N_EXPERTS = 16, 8, (0, 2), 2
-_ACTS = cast(tuple[str, ...], cat.KINDS["neuron"].columns["acts"])[3:]
+_ACTS = cast(tuple[str, ...], cat.KINDS["mlp"].columns["acts"])[3:]
 
 
 def _pole_table(kind: str, table: str, layer: int) -> Any:
     """A per-layer pole table (``+`` poles, then ``−``) of ``kind``."""
-    f = {"neuron": D_FF, "attn": ATTN_WIDTH, "query": QUERY_WIDTH}[kind]
+    f = {"mlp": D_FF, "ov": ATTN_WIDTH, "qk": QUERY_WIDTH}[kind]
     keys: dict[str, Any] = {
         "layer": pa.array([layer] * 2 * f, pa.int16()),
         "neuron": pa.array(list(range(f)) * 2, pa.int16()),
         "pole": pa.array([1] * f + [-1] * f, pa.int8()),
     }
-    if kind != "neuron":
+    if kind != "mlp":
         keys["head"] = pa.array([(r % f) // 4 for r in range(2 * f)], pa.int16())
         keys["channel"] = pa.array([(r % f) % 4 for r in range(2 * f)], pa.int16())
     rows = range(2 * f)
-    letter = {"neuron": "n", "attn": "a", "query": "q"}[kind]
+    letter = {"mlp": "n", "ov": "a", "qk": "q"}[kind]
     if table == "labels":
         extra = {
             "writes": pa.array([f"L{layer} {letter}{r % f} writes" for r in rows]),
             "writes_conf": pa.array([0.25] * 2 * f, pa.float32()),
             "labelled_on": pa.array(["tiny-test-post"] * 2 * f),
         }
-        if kind == "query":
+        if kind == "qk":
             extra["key"] = pa.array([f"L{layer} q{r % f} {'+' if r < f else '-'} keys" for r in rows])
             extra["query"] = pa.array([f"L{layer} q{r % f} queries" for r in rows])
         else:
             extra["fires"] = pa.array([f"L{layer} {letter}{r % f} {'+' if r < f else '-'} fires" for r in rows])
             extra["fires_conf"] = pa.array([0.5] * 2 * f, pa.float32())
     else:
-        names = [f"{side}_{name}" for side in "kq" for name in _ACTS] if kind == "query" else _ACTS
+        names = [f"{side}_{name}" for side in "kq" for name in _ACTS] if kind == "qk" else _ACTS
         extra = {name: pa.array([0.001 * r + layer for r in rows], pa.float32()) for name in names}
         extra["contexts"] = pa.array(["bulk context text"] * 2 * f)  # never fetched
     return pa.table({**keys, **extra})
 
 
 def _neuron_table(table: str, layer: int) -> Any:
-    return _pole_table("neuron", table, layer)
+    return _pole_table("mlp", table, layer)
 
 
 def _expert_table(table: str) -> Any:
@@ -124,7 +124,7 @@ def _remote_table(path: str) -> Any:
         return _head_table(parts[2].split(".")[0])
     if parts[1] == "experts":
         return _expert_table(parts[2].split(".")[0])
-    kind = {"mlp_neurons": "neuron", "ov_neurons": "attn", "qk_neurons": "query"}[parts[1]]
+    kind = {"mlp_neurons": "mlp", "ov_neurons": "ov", "qk_neurons": "qk"}[parts[1]]
     return _pole_table(kind, parts[2], int(parts[3][1:3]))
 
 
@@ -270,8 +270,8 @@ def test_fetch_binds_labels_and_projected_tables(hub: dict[str, Any], catalogued
     asked = dict(hub["reads"])
     assert asked[f"{SLUG}/mlp_neurons/labels/L00.parquet"] is None
     acts_columns = asked[f"{SLUG}/mlp_neurons/acts/L00.parquet"]
-    assert acts_columns == cat.KINDS["neuron"].columns["acts"] and "contexts" not in acts_columns
-    assert asked[f"{SLUG}/qk_neurons/acts/L02.parquet"] == cat.KINDS["query"].columns["acts"]
+    assert acts_columns == cat.KINDS["mlp"].columns["acts"] and "contexts" not in acts_columns
+    assert asked[f"{SLUG}/qk_neurons/acts/L02.parquet"] == cat.KINDS["qk"].columns["acts"]
     assert "mean_cg" not in cast(tuple[str, ...], asked[f"{SLUG}/experts/acts.parquet"])
     import pyarrow.parquet as pq
 
@@ -291,7 +291,7 @@ def test_catalog_reads_rows_labels_and_links(hub: dict[str, Any], catalogued: st
     cat.fetch_catalog(catalogued)
     catalog = cat.UnitCatalog.open(catalogued)
     assert catalog is not None
-    neuron = NeuronRef(layer=2, index=7)
+    neuron = MlpNeuronRef(layer=2, index=7)
     plus = catalog.label(neuron, 1)
     minus = catalog.label(neuron, -1)
     assert plus is not None and minus is not None
@@ -306,31 +306,30 @@ def test_catalog_reads_rows_labels_and_links(hub: dict[str, Any], catalogued: st
     head = catalog.label(HeadRef(layer=3, index=1))
     assert head is not None and head["fires"] == "head 3.1 fires" and head["attends"] == "the previous token"
     assert head["url"] == f"https://neuron-lens.com/{SLUG}/L3/Q1"
-    # The QK neuron tables mark the DeltaNet layers, whose heads are V heads.
-    assert catalog.deltanet_layers == frozenset(QUERY_LAYERS)
-    deltanet_head = catalog.label(HeadRef(layer=2, index=1))
+    # A DeltaNet layer's head is a V head, at its own address.
+    deltanet_head = catalog.label(HeadRef(layer=2, index=1, deltanet=True))
     assert deltanet_head is not None and deltanet_head["url"] == f"https://neuron-lens.com/{SLUG}/L2/V1"
     head_acts = catalog.acts(HeadRef(layer=3, index=1))
     assert head_acts is not None and head_acts["rate"] == pytest.approx(0.01 * (3 * N_HEADS + 1), rel=1e-5)
-    assert catalog.label(NeuronRef(layer=2, index=D_FF), 1) is None
+    assert catalog.label(MlpNeuronRef(layer=2, index=D_FF), 1) is None
     assert catalog.label(HeadRef(layer=N_LAYERS, index=0)) is None
     # The other kinds: OV and QK neurons by pole, experts keyed.
-    attn = catalog.label(AttnNeuronRef(layer=1, index=5), -1)
+    attn = catalog.label(OvNeuronRef(layer=1, index=5), -1)
     assert attn is not None and attn["fires"] == "L1 a5 - fires"
     assert attn["url"] == f"https://neuron-lens.com/{SLUG}/L1/ov5"
-    query = catalog.label(QueryNeuronRef(layer=2, index=3), 1)
+    query = catalog.label(QkNeuronRef(layer=2, index=3), 1)
     assert query is not None and query["key"] == "L2 q3 + keys" and query["query"] == "L2 q3 queries"
     assert query["url"] == f"https://neuron-lens.com/{SLUG}/L2/qk3"
-    query_acts = catalog.acts(QueryNeuronRef(layer=2, index=3), 1)
+    query_acts = catalog.acts(QkNeuronRef(layer=2, index=3), 1)
     assert query_acts is not None and {"k_act_top", "q_act_top", "head", "channel"} <= set(query_acts)
-    assert catalog.label(QueryNeuronRef(layer=1, index=3), 1) is None  # an attention layer
+    assert catalog.label(QkNeuronRef(layer=1, index=3), 1) is None  # an attention layer
     expert = catalog.acts(ExpertRef(layer=3, index=1))
     assert expert is not None and expert["out_top"] == pytest.approx(0.1 * (3 * N_EXPERTS + 1), rel=1e-5)
     assert catalog.label(ExpertRef(layer=3, index=1)) is None  # experts are unlabelled
     assert catalog.url(ExpertRef(layer=3, index=1)).endswith("/L3/MLP1")
-    tops = catalog.pole_tops("query", 2, "q_act_top")
+    tops = catalog.pole_tops("qk", 2, "q_act_top")
     assert tops is not None and tuple(tops.shape) == (2, QUERY_WIDTH)
-    assert catalog.pole_tops("query", 1) is None
+    assert catalog.pole_tops("qk", 1) is None
     assert sorted(catalog.expert_tops()) == list(range(N_LAYERS))
 
 
@@ -372,11 +371,11 @@ def test_neuron_lens_urls_match_the_explorer_routes() -> None:
     an attention layer's head is a Q head, a Gated DeltaNet layer's a V head,
     an expert an MLP."""
     site = "https://neuron-lens.com"
-    assert cat.unit_url("qwen3-8b", NeuronRef(layer=8, index=344)) == f"{site}/qwen3-8b/L8/mlp344"
+    assert cat.unit_url("qwen3-8b", MlpNeuronRef(layer=8, index=344)) == f"{site}/qwen3-8b/L8/mlp344"
     assert cat.unit_url("gemma-4-12b", HeadRef(layer=35, index=14)) == f"{site}/gemma-4-12b/L35/Q14"
-    assert cat.unit_url("qwen3.5-2b", HeadRef(layer=21, index=19), deltanet=True) == f"{site}/qwen3.5-2b/L21/V19"
-    assert cat.unit_url("qwen3.5-2b", AttnNeuronRef(layer=3, index=165)) == f"{site}/qwen3.5-2b/L3/ov165"
-    assert cat.unit_url("qwen3.5-2b", QueryNeuronRef(layer=7, index=440), deltanet=True) == f"{site}/qwen3.5-2b/L7/qk440"
+    assert cat.unit_url("qwen3.5-2b", HeadRef(layer=21, index=19, deltanet=True)) == f"{site}/qwen3.5-2b/L21/V19"
+    assert cat.unit_url("qwen3.5-2b", OvNeuronRef(layer=3, index=165)) == f"{site}/qwen3.5-2b/L3/ov165"
+    assert cat.unit_url("qwen3.5-2b", QkNeuronRef(layer=7, index=440)) == f"{site}/qwen3.5-2b/L7/qk440"
     assert cat.unit_url("qwen3-30b-a3b", ExpertRef(layer=5, index=12)) == f"{site}/qwen3-30b-a3b/L5/MLP12"
 
 
@@ -443,11 +442,11 @@ def test_session_unit_views_carry_the_catalog(
     monkeypatch.setattr(cat, "CATALOG_MODELS", {
         **cat.CATALOG_MODELS, session.model_id.lower(): _entry(session.model_id),
     })
-    before = cast(NeuronRead, session.units.read("neuron/L1n3")).to_dict()
+    before = cast(MlpNeuronRead, session.units.read("L1/mlp3")).to_dict()
     assert before["catalog"]["bound"] is False and "not fetched" in before["catalog"]["reason"]
     record = session.units.fetch_catalog()
     assert record["slug"] == SLUG and session.units.catalog_status()["bound"]
-    read = cast(NeuronRead, session.units.read("neuron/L1n3")).to_dict()
+    read = cast(MlpNeuronRead, session.units.read("L1/mlp3")).to_dict()
     assert read["catalog"] == {
         "bound": True, "slug": SLUG, "url": f"https://neuron-lens.com/{SLUG}/L1/mlp3",
         "credit": "Labels by Claude Haiku 5.5", "reason": None,
@@ -456,10 +455,10 @@ def test_session_unit_views_carry_the_catalog(
     assert minus["label"]["fires"] == "L1 n3 - fires"
     assert minus["firing"]["rate"] == pytest.approx(0.001 * (D_FF + 3) + 1, rel=1e-4)
     assert minus["firing"]["catalog"]["act_top"] is not None
-    head = cast(HeadRead, session.units.read("head/L2h1")).to_dict()
+    head = cast(HeadRead, session.units.read("L2/Q1")).to_dict()
     assert head["label"]["attends"] == "the previous token"
     assert head["firing"]["catalog"]["induction"] is not None
-    stats = session.units.stats("neuron/L1n3")
+    stats = session.units.stats("L1/mlp3")
     assert stats["poles"][0]["label"]["url"].endswith("/L1/mlp3")
     top = session.units.top("a", layers=[1], k=2)
     assert all(hit.label is not None and hit.label["fires"].startswith("L1 ") for hit in top.hits)
@@ -477,12 +476,12 @@ def test_a_catalog_bound_by_another_process_reaches_a_running_session(
         **cat.CATALOG_MODELS, session.model_id.lower(): _entry(session.model_id),
     })
     binding = session.units.reads.catalog
-    before = cast(NeuronRead, session.units.read("neuron/L1n3")).to_dict()
+    before = cast(MlpNeuronRead, session.units.read("L1/mlp3")).to_dict()
     assert before["catalog"]["bound"] is False and "not fetched" in before["catalog"]["reason"]
     assert binding.get() is None
     # Another process binds it: the module function, not the session's binding.
     cat.fetch_catalog(session.model_id)
-    read = cast(NeuronRead, session.units.read("neuron/L1n3")).to_dict()
+    read = cast(MlpNeuronRead, session.units.read("L1/mlp3")).to_dict()
     assert read["catalog"] == {
         "bound": True, "slug": SLUG, "url": f"https://neuron-lens.com/{SLUG}/L1/mlp3",
         "credit": "Labels by Claude Haiku 5.5", "reason": None,
@@ -497,10 +496,10 @@ def test_a_catalog_bound_by_another_process_reaches_a_running_session(
     assert reopened is not None and reopened is not opened
     # Removed elsewhere: the views say so, with the reason.
     assert cat.remove_catalog(session.model_id)
-    stats = session.units.stats("neuron/L1n3")
+    stats = session.units.stats("L1/mlp3")
     assert stats["catalog"]["bound"] is False and "not fetched" in stats["catalog"]["reason"]
     assert stats["poles"][0]["label"] is None
-    head = cast(HeadRead, session.units.read("head/L2h1")).to_dict()
+    head = cast(HeadRead, session.units.read("L2/Q1")).to_dict()
     assert head["catalog"]["bound"] is False and head["catalog"]["reason"]
     assert head["firing"]["catalog_absent"] == head["catalog"]["reason"]
 
@@ -545,7 +544,7 @@ def test_unit_activity_peaks_carry_the_label_of_the_pole_that_peaked(
     for peak in peaks:
         label = peak["label"]
         assert label is not None and label["credit"] == "Labels by Claude Haiku 5.5"
-        if peak["kind"] == "neuron":
+        if peak["kind"] == "mlp":
             pole = "+" if peak["peak"] >= 0 else "-"
             assert label["fires"] == f"L{peak['layer']} n{peak['index']} {pole} fires"
             assert label["url"].endswith(f"/L{peak['layer']}/mlp{peak['index']}")
@@ -564,16 +563,16 @@ def test_labels_read_every_pole_from_the_catalog(
     monkeypatch.setattr(cat, "CATALOG_MODELS", {
         **cat.CATALOG_MODELS, session.model_id.lower(): _entry(session.model_id),
     })
-    unbound = session.units.labels(["neuron/L1n3"])
+    unbound = session.units.labels(["L1/mlp3"])
     assert unbound["labels"] == [] and unbound["catalog"]["bound"] is False
     assert "not fetched" in unbound["catalog"]["reason"]
     session.units.fetch_catalog()
-    out = session.units.labels(["head/L2h1", "neuron/L1n3", "neuron/L1n3"])
+    out = session.units.labels(["L2/Q1", "L1/mlp3", "L1/mlp3"])
     assert out["catalog"] == {
         "bound": True, "slug": SLUG, "credit": "Labels by Claude Haiku 5.5", "reason": None,
     }
     assert [(row["unit"], row["pole"]) for row in out["labels"]] == [
-        ("head/L2h1", None), ("neuron/L1n3", "+"), ("neuron/L1n3", "-"),
+        ("L2/Q1", None), ("L1/mlp3", "+"), ("L1/mlp3", "-"),
     ]
     head, plus, minus = (row["label"] for row in out["labels"])
     assert head["attends"] == "the previous token"
@@ -603,7 +602,7 @@ def test_a_bound_catalog_sets_the_reading_scale_and_the_token_mask(
     neutral_mask = session.lens.token_mask_info()
     assert neutral_mask["source"] == "tokenizer" and "drowse lens counts" in neutral_mask["detail"]
     neutral_kept = session.lens.token_embeddings().n_kept
-    neutral = session.unit_activity(node_id, top=4, units=["neuron/L1n3", "head/L2h1"])
+    neutral = session.unit_activity(node_id, top=4, units=["L1/mlp3", "L2/Q1"])
     session.units.fetch_catalog()
 
     scales = session.units.runtime.scales()
@@ -617,26 +616,26 @@ def test_a_bound_catalog_sets_the_reading_scale_and_the_token_mask(
     head_top = 0.01 * torch.arange(N_LAYERS * N_HEADS, dtype=torch.float32).reshape(N_LAYERS, N_HEADS)
     torch.testing.assert_close(scales.layer(2).head_top, head_top[2])
 
-    bound = session.unit_activity(node_id, top=4, units=["neuron/L1n3", "head/L2h1"])
+    bound = session.unit_activity(node_id, top=4, units=["L1/mlp3", "L2/Q1"])
     assert bound["scale"]["source"] == "catalog"
-    raw = session.unit_activity(node_id, top=4, units=["neuron/L1n3"])["traces"]["neuron/L1n3"]
+    raw = session.unit_activity(node_id, top=4, units=["L1/mlp3"])["traces"]["L1/mlp3"]
     # Same activation, new divisor: trace × neutral scale == trace × catalog scale.
     stats = session.units.runtime.stats()
     neutral_scale = stats.reading_scales.layer(1).neuron[:, 3]
     catalog_scale = scales.layer(1).neuron[:, 3]
-    for before, after in zip(neutral["traces"]["neuron/L1n3"], raw, strict=True):
+    for before, after in zip(neutral["traces"]["L1/mlp3"], raw, strict=True):
         pole = 0 if before >= 0 else 1
         assert before * float(neutral_scale[pole]) == pytest.approx(
             after * float(catalog_scale[pole]), rel=1e-4, abs=1e-6,
         )
     # The unit view and a probe reading name the source too.
-    pole = cast(NeuronRead, session.units.read("neuron/L1n3")).to_dict()["poles"][0]
+    pole = cast(MlpNeuronRead, session.units.read("L1/mlp3")).to_dict()["poles"][0]
     assert pole["firing"]["scale"]["source"] == "catalog"
     assert pole["firing"]["scale"]["top"] == pytest.approx(float(top[0, 3]), rel=1e-5)
     assert pole["firing"]["scale"]["value"] == pytest.approx(float(catalog_scale[0]), rel=1e-5)
-    session.add_probe("neuron/L1n3")
+    session.add_probe("L1/mlp3")
     replay = session.units.token_readout(node_id, 1)["measurements"]
-    reading = replay["instruments"]["units"]["readings"]["neuron/L1n3"]
+    reading = replay["instruments"]["units"]["readings"]["L1/mlp3"]
     assert reading["meta"]["scale"] == "catalog"
 
     # The S mask: the catalog's counts, the ids seen twice dropped.
@@ -667,16 +666,16 @@ def test_a_unit_probe_digest_follows_a_catalog_bound_after_attach(
     monkeypatch.setattr(cat, "CATALOG_MODELS", {
         **cat.CATALOG_MODELS, session.model_id.lower(): _entry(session.model_id),
     })
-    session.add_probe("neuron/L1n3")
-    neutral = session.probe_hashes()["neuron/L1n3"]
+    session.add_probe("L1/mlp3")
+    neutral = session.probe_hashes()["L1/mlp3"]
     session.generate("hello", sampling=SamplingConfig(max_tokens=2, seed=0))
-    assert session.probe_hashes()["neuron/L1n3"] == neutral, "same scales: same digest"
+    assert session.probe_hashes()["L1/mlp3"] == neutral, "same scales: same digest"
     session.units.fetch_catalog()
     result = session.generate("hello", sampling=SamplingConfig(max_tokens=2, seed=0)).first
     assert result.measurements is not None
-    bound = session.probe_hashes()["neuron/L1n3"]
+    bound = session.probe_hashes()["L1/mlp3"]
     assert bound != neutral
     # The digest is what a fresh attach under the catalog would name.
-    session.remove_probe("neuron/L1n3")
-    session.add_probe("neuron/L1n3")
-    assert session.probe_hashes()["neuron/L1n3"] == bound
+    session.remove_probe("L1/mlp3")
+    session.add_probe("L1/mlp3")
+    assert session.probe_hashes()["L1/mlp3"] == bound

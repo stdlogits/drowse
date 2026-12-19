@@ -23,7 +23,7 @@ use drowse_core::bake::merge_terms as core_merge_terms;
 use drowse_core::grammar::{self, Phase, TermPart};
 use drowse_core::ir::{self, Cmp, Control, Entry, LayerScope, Position, ProbeGate, ProjOp, Term};
 use drowse_core::layers::{self, LayerSelection, SelectorArg};
-use drowse_core::naming::{self, UnitKind, UnitRef};
+use drowse_core::naming;
 use drowse_core::selectors::{self, Atoms, BareAtom, ManifoldEntry};
 use drowse_core::{CoreError, ErrorKind};
 use pyo3::IntoPyObjectExt;
@@ -312,7 +312,7 @@ fn proj_op(op: &str) -> PyResult<ProjOp> {
 /// `("vector", key, coeff, trigger | None)`,
 /// `("projected", key, coeff, trigger, op, base, onto, layers)`,
 /// `("ablation", key, coeff, trigger, target, layers)`,
-/// `("unit", key, namespace, layer, index, coeff, trigger)`,
+/// `("unit", key, unit, coeff, trigger)` (the unit's name, `L8/mlp344`),
 /// `("manifold", key, along, onto, trigger, manifold, position, layers)`.
 fn entry_out<'py>(py: Python<'py>, entry: &Entry) -> PyResult<Bound<'py, PyAny>> {
     let key = entry.key.as_str();
@@ -356,16 +356,7 @@ fn entry_out<'py>(py: Python<'py>, entry: &Entry) -> PyResult<Bound<'py, PyAny>>
             unit,
             coeff,
             control,
-        } => (
-            "unit",
-            key,
-            unit.kind.namespace(),
-            unit.layer,
-            unit.index,
-            *coeff,
-            trigger_out(control),
-        )
-            .into_bound_py_any(py),
+        } => ("unit", key, unit.to_string(), *coeff, trigger_out(control)).into_bound_py_any(py),
         Term::Manifold {
             along,
             onto,
@@ -417,21 +408,14 @@ fn entry_in(obj: &Bound<'_, PyAny>) -> PyResult<Entry> {
             target: item(t, 4)?.extract()?,
             layers: layers_in(Some(&item(t, 5)?))?,
         },
-        "unit" => {
-            let namespace: String = item(t, 2)?.extract()?;
-            let kind = UnitKind::from_namespace(&namespace).ok_or_else(|| {
-                PyValueError::new_err(format!("unknown unit namespace {namespace:?}"))
-            })?;
-            Term::UnitAblation {
-                unit: UnitRef {
-                    kind,
-                    layer: item(t, 3)?.extract()?,
-                    index: item(t, 4)?.extract()?,
-                },
-                coeff: item(t, 5)?.extract()?,
-                control: trigger_in(item(t, 6)?.extract()?)?,
-            }
-        }
+        "unit" => Term::UnitAblation {
+            unit: core(
+                obj.py(),
+                naming::parse_unit(&item(t, 2)?.extract::<String>()?),
+            )?,
+            coeff: item(t, 3)?.extract()?,
+            control: trigger_in(item(t, 4)?.extract()?)?,
+        },
         "manifold" => Term::Manifold {
             along: item(t, 2)?.extract()?,
             onto: item(t, 3)?.extract()?,
@@ -648,15 +632,24 @@ fn canonical_concept_name(concept: &str, baseline: Option<&str>) -> String {
     naming::canonical_concept_name(concept, baseline)
 }
 
-/// `(namespace, layer, index)` of a unit name.
+/// `(kind, layer, index, deltanet)` of a unit's name (`L8/mlp344`).
 #[pyfunction]
-fn parse_unit_ref(
-    py: Python<'_>,
-    namespace: &str,
-    text: &str,
-) -> PyResult<(&'static str, u32, u32)> {
-    let unit = core(py, naming::parse_unit_ref(namespace, text))?;
-    Ok((unit.kind.namespace(), unit.layer, unit.index))
+fn parse_unit_ref(py: Python<'_>, text: &str) -> PyResult<(&'static str, u32, u32, bool)> {
+    let unit = core(py, naming::parse_unit(text))?;
+    Ok((unit.kind.name(), unit.layer, unit.index, unit.deltanet))
+}
+
+/// Whether `namespace` is a unit's layer (`L8`).
+#[pyfunction]
+fn is_unit_namespace(namespace: &str) -> bool {
+    naming::is_unit_namespace(namespace)
+}
+
+/// Whether atoms under `namespace` name instrument units: `jlens`, `sae`,
+/// `slens`, or a unit's layer (`L8`).
+#[pyfunction]
+fn is_reserved_namespace(namespace: &str) -> bool {
+    naming::is_reserved_namespace(namespace)
 }
 
 // ------------------------------------------------------------ selectors ---
@@ -726,7 +719,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("DEFAULT_COEFF", grammar::DEFAULT_COEFF)?;
     m.add("DEFAULT_ABLATION_COEFF", grammar::DEFAULT_ABLATION_COEFF)?;
     m.add("MANIFOLD_COMPOSE_MSG", grammar::MANIFOLD_COMPOSE_MSG)?;
-    m.add("UNIT_NAMESPACES", naming::UNIT_NAMESPACES.to_vec())?;
     m.add("RESERVED_NAMESPACES", naming::RESERVED_NAMESPACES.to_vec())?;
     m.add("SAMPLE_COUNT", layers::SAMPLE_COUNT)?;
     m.add("MAX_LAYER", layers::MAX_LAYER)?;
@@ -747,6 +739,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(slug, m)?)?;
     m.add_function(wrap_pyfunction!(canonical_concept_name, m)?)?;
     m.add_function(wrap_pyfunction!(parse_unit_ref, m)?)?;
+    m.add_function(wrap_pyfunction!(is_reserved_namespace, m)?)?;
+    m.add_function(wrap_pyfunction!(is_unit_namespace, m)?)?;
     m.add_function(wrap_pyfunction!(canonicalize_atom, m)?)?;
     m.add_function(wrap_pyfunction!(resolve_manifold_label, m)?)?;
     m.add_function(wrap_pyfunction!(resolve_manifold_name, m)?)?;

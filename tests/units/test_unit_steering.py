@@ -1,4 +1,4 @@
-"""Unit steering: ``!neuron/…`` / ``!head/…`` mean-ablation and ``α neuron/…`` pushes.
+"""Unit steering: ``!L8/mlp344`` / ``!L20/Q17`` mean-ablation and ``α L8/mlp344`` pushes.
 
 An ablation must equal a hand-patched forward (the unit's activation replaced
 by its neutral mean, blended by the coefficient) to 1e-5; a push must equal
@@ -61,7 +61,7 @@ def test_a_full_neuron_ablation_equals_a_hand_patched_forward(tiny_session: Any)
         tiny_session.model, _ids(tiny_session), {block.mlp.down: _neuron_patch(mean, 3)},
     )
     plain = forward_logits(tiny_session, TEXT)
-    with tiny_session.steering("!neuron/L1n3"):
+    with tiny_session.steering("!L1/mlp3"):
         ablated = forward_logits(tiny_session, TEXT)
     torch.testing.assert_close(ablated.float(), expected, rtol=1e-5, atol=1e-5)
     assert not torch.allclose(ablated.float(), plain.float(), atol=1e-6)
@@ -75,7 +75,7 @@ def test_a_partial_neuron_ablation_blends_toward_the_mean(tiny_session: Any, c: 
     expected = patched_forward_logits(
         tiny_session.model, _ids(tiny_session), {block.mlp.down: _neuron_patch(mean, 7, c)},
     )
-    with tiny_session.steering(f"{c:g} !neuron/L2n7" if c >= 0 else f"-{-c:g} !neuron/L2n7"):
+    with tiny_session.steering(f"{c:g} !L2/mlp7" if c >= 0 else f"-{-c:g} !L2/mlp7"):
         got = forward_logits(tiny_session, TEXT)
     torch.testing.assert_close(got.float(), expected, rtol=1e-5, atol=1e-5)
 
@@ -87,7 +87,7 @@ def test_a_head_ablation_replaces_its_z_slice(tiny_session: Any) -> None:
     expected = patched_forward_logits(
         tiny_session.model, _ids(tiny_session), {block.attn.o: _head_patch(mean, 2, hd)},
     )
-    with tiny_session.steering("!head/L0h2"):
+    with tiny_session.steering("!L0/Q2"):
         got = forward_logits(tiny_session, TEXT)
     torch.testing.assert_close(got.float(), expected, rtol=1e-5, atol=1e-5)
 
@@ -107,7 +107,7 @@ def test_units_on_one_module_share_one_hook_and_compose(tiny_session: Any) -> No
         tiny_session.model, _ids(tiny_session),
         {blocks[1].mlp.down: both, blocks[3].attn.o: _head_patch(hm, 1, hd)},
     )
-    with tiny_session.steering("!neuron/L1n3 + 0.5 !neuron/L1n5 + !head/L3h1"):
+    with tiny_session.steering("!L1/mlp3 + 0.5 !L1/mlp5 + !L3/Q1"):
         manager = tiny_session._steering
         assert len(manager.unit_hooks) == 2  # one per touched module
         assert not manager.hooks
@@ -137,7 +137,7 @@ def test_unit_ablation_leaves_the_attention_sink_alone(tiny_session: Any) -> Non
     finally:
         plain_handle.remove()
     plain = seen.pop()
-    with tiny_session.steering("!neuron/L1n3"):
+    with tiny_session.steering("!L1/mlp3"):
         handle = block.mlp.down.register_forward_pre_hook(record)  # after the unit hook
         try:
             forward_logits(tiny_session, TEXT)
@@ -168,7 +168,7 @@ def test_unit_ablation_honors_its_trigger(tiny_session: Any) -> None:
     )
     plain = forward_logits(tiny_session, TEXT).float()
     manager = tiny_session._steering
-    with tiny_session.steering("!neuron/L1n3@response"):
+    with tiny_session.steering("!L1/mlp3@response"):
         (hook,) = manager.unit_hooks.values()
         assert not hook.is_static
         manager.begin_forward(prefill=True)
@@ -177,7 +177,7 @@ def test_unit_ablation_honors_its_trigger(tiny_session: Any) -> None:
         torch.testing.assert_close(
             forward_logits(tiny_session, TEXT).float(), ablated, rtol=1e-5, atol=1e-5,
         )
-    with tiny_session.steering("!neuron/L1n3@first:2"):
+    with tiny_session.steering("!L1/mlp3@first:2"):
         manager.begin_forward(gen_step=1)
         torch.testing.assert_close(
             forward_logits(tiny_session, TEXT).float(), ablated, rtol=1e-5, atol=1e-5,
@@ -196,12 +196,12 @@ def test_a_gated_unit_ablation_follows_its_gate(tiny_session: Any) -> None:
     plain = forward_logits(tiny_session, TEXT).float()
     assert not torch.allclose(plain, ablated, rtol=1e-5, atol=1e-5)
     manager = tiny_session._steering
-    with tiny_session.steering("!neuron/L1n3@when:head/L0h0>1"):
-        manager.begin_forward(scores={"head/L0h0": 2.0})
+    with tiny_session.steering("!L1/mlp3@when:L0/Q0>1"):
+        manager.begin_forward(scores={"L0/Q0": 2.0})
         torch.testing.assert_close(
             forward_logits(tiny_session, TEXT).float(), ablated, rtol=1e-5, atol=1e-5,
         )
-        manager.begin_forward(scores={"head/L0h0": 0.5})
+        manager.begin_forward(scores={"L0/Q0": 0.5})
         torch.testing.assert_close(forward_logits(tiny_session, TEXT).float(), plain)
     manager.reset()
 
@@ -209,11 +209,11 @@ def test_a_gated_unit_ablation_follows_its_gate(tiny_session: Any) -> None:
 def test_unit_hooks_route_a_compiled_session_to_the_eager_module(tiny_session: Any) -> None:
     manager = tiny_session._steering
     assert manager.all_fast_path()
-    with tiny_session.steering("!neuron/L1n3"):
+    with tiny_session.steering("!L1/mlp3"):
         assert not manager.all_fast_path()
         assert manager.static_steerable()
         assert manager.plan is not None and manager.plan.static_offsets() is None
-    with tiny_session.steering("!neuron/L1n3@response"):
+    with tiny_session.steering("!L1/mlp3@response"):
         assert not manager.static_steerable()
     assert manager.all_fast_path()
 
@@ -234,9 +234,9 @@ def test_an_ablated_generation_runs_its_ops_and_leaves_no_hook(
     monkeypatch.setattr(UnitOp, "apply", counting)
     result = tiny_session.generate(
         "hello", stateless=True, sampling=SamplingConfig(max_tokens=4),
-        steering="!neuron/L1n3 + !neuron/L2n9 + !head/L1h0",
+        steering="!L1/mlp3 + !L2/mlp9 + !L1/Q0",
     ).first
-    assert result.applied_steering == "!neuron/L1n3 + !neuron/L2n9 + !head/L1h0"
+    assert result.applied_steering == "!L1/mlp3 + !L2/mlp9 + !L1/Q0"
     # Three modules (two down projections, one output projection), every
     # forward: the prefill over the whole prompt, then one position per step.
     # A reply that sampled its end token ran one forward more than it kept
@@ -258,29 +258,29 @@ def test_a_neuron_push_is_the_kernel_on_its_write_direction(tiny_session: Any) -
     write = neuron_write(lay(block), 11)
     tiny_session.registry.put_profile("local/w", {2: write.clone()})
     for alpha in ("0.7", "-0.7"):
-        with tiny_session.steering(f"{alpha} neuron/L2n11"):
+        with tiny_session.steering(f"{alpha} L2/mlp11"):
             assert set(tiny_session._steering.hooks) == {2}
             pushed = forward_logits(tiny_session, TEXT)
         with tiny_session.steering(f"{alpha} local/w"):
             reference = forward_logits(tiny_session, TEXT)
         torch.testing.assert_close(pushed, reference, rtol=1e-6, atol=1e-6)
-    registered = tiny_session.profiles["neuron/L2n11"]
+    registered = tiny_session.profiles["L2/mlp11"]
     assert set(registered) == {2}
     torch.testing.assert_close(registered[2].cpu(), write)
 
 
 def test_the_two_poles_push_opposite_ways(tiny_session: Any) -> None:
     plain = forward_logits(tiny_session, TEXT).float()
-    with tiny_session.steering("0.6 neuron/L1n4"):
+    with tiny_session.steering("0.6 L1/mlp4"):
         up = forward_logits(tiny_session, TEXT).float() - plain
-    with tiny_session.steering("-0.6 neuron/L1n4"):
+    with tiny_session.steering("-0.6 L1/mlp4"):
         down = forward_logits(tiny_session, TEXT).float() - plain
     assert torch.nn.functional.cosine_similarity(up, down, dim=0) < -0.5
 
 
 def test_a_push_and_an_ablation_compose(tiny_session: Any) -> None:
     register_vectors(tiny_session, "v")
-    with tiny_session.steering("0.3 v + !neuron/L1n3 - 0.2 neuron/L2n5@response"):
+    with tiny_session.steering("0.3 v + !L1/mlp3 - 0.2 L2/mlp5@response"):
         manager = tiny_session._steering
         assert manager.unit_hooks and manager.hooks
         plan = manager.plan
@@ -294,10 +294,10 @@ def test_a_push_and_an_ablation_compose(tiny_session: Any) -> None:
 
 
 @pytest.mark.parametrize(("expr", "fragment"), [
-    ("!neuron/L1n64", "MLP neuron 64 is outside block 1 (64 MLP neurons, 0..63)"),
-    ("!head/L0h4", "head 4 is outside block 0 (4 heads, 0..3)"),
-    ("!neuron/L4n0", "layer 4 is outside the model (4 blocks, 0..3)"),
-    ("0.3 neuron/L1n99", "neuron 99 is outside block 1"),
+    ("!L1/mlp64", "MLP neuron 64 is outside block 1 (64 MLP neurons, 0..63)"),
+    ("!L0/Q4", "head 4 is outside block 0 (4 heads, 0..3)"),
+    ("!L4/mlp0", "layer 4 is outside the model (4 blocks, 0..3)"),
+    ("0.3 L1/mlp99", "neuron 99 is outside block 1"),
 ])
 def test_an_unknown_unit_is_a_400_before_the_scope(
     tiny_session: Any, expr: str, fragment: str,
@@ -321,9 +321,9 @@ def test_units_on_an_undescribed_model_are_a_422(
     monkeypatch.setattr(runtime_mod, "model_anatomy", refuse)
     session = make_tiny_session()
     for call in (
-        lambda: session.steering("!neuron/L1n3"),
-        lambda: session.steering("0.3 neuron/L1n3"),
-        lambda: session.add_probe("head/L1h0"),
+        lambda: session.steering("!L1/mlp3"),
+        lambda: session.steering("0.3 L1/mlp3"),
+        lambda: session.add_probe("L1/Q0"),
     ):
         with pytest.raises(UnsupportedBlockError) as info:
             call()
@@ -337,9 +337,9 @@ def test_units_without_neutral_statistics_are_a_422(make_tiny_session: Any) -> N
     neutral = session._neutral
     neutral.adopt(dict(neutral.means), neutral.resident_whitener)  # drops the stats
     with pytest.raises(UnitsUnavailableError) as info:
-        with session.steering("!neuron/L1n3"):
+        with session.steering("!L1/mlp3"):
             pass
     status, text = info.value.user_message()
     assert status == 422 and "no unit statistics" in text
     with pytest.raises(UnitsUnavailableError):
-        session.add_probe("neuron/L1n3")
+        session.add_probe("L1/mlp3")

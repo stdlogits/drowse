@@ -30,7 +30,7 @@ function whitener() {
 const SITES = { dModel: D, layers: [{ headDim: 1 }, { headDim: 1 }] };
 const GATED = {
   prompt: false, generated: true, thinking: true, response: true,
-  first_n: null, after_n: null, gate: { probe: "neuron/L0n1", op: ">", threshold: 0.5 },
+  first_n: null, after_n: null, gate: { probe: "L0/mlp1", op: ">", threshold: 0.5 },
 };
 
 test("a whitener passed to a composer stays usable, and is optional", () => {
@@ -41,7 +41,7 @@ test("a whitener passed to a composer stays usable, and is optional", () => {
   assert.deepEqual(Array.from(w.layers()), [0, 1]);
   assert.equal(w.dim(1), D);
   const bare = new core.Composer(LAYERS, {});
-  bare.addUnit("neuron/L0n1", { layer: 0, point: "mlp.act", start: 1, stop: 2, width: 8, mean: [0.25] }, 1);
+  bare.addUnit("L0/mlp1", { layer: 0, point: "mlp.act", start: 1, stop: 2, width: 8, mean: [0.25] }, 1);
   assert.deepEqual(Array.from(bare.finish().layers()), [0]);
 });
 
@@ -68,30 +68,30 @@ test("matrices cross as rows; a bare vector is one row", () => {
 test("frames take aligned or keyed scores; a missing score leaves its gate shut", () => {
   const composer = new core.Composer(LAYERS, MEANS, whitener());
   composer.addVector("a", { 1: [1, 0, 0, 0] }, 0.5, { control: GATED });
-  composer.addUnit("neuron/L0n1", { layer: 0, point: "mlp.act", start: 1, stop: 2, width: 8, mean: [0] }, 1);
+  composer.addUnit("L0/mlp1", { layer: 0, point: "mlp.act", start: 1, stop: 2, width: 8, mean: [0] }, 1);
   const program = composer.finish();
-  assert.deepEqual(program.gateKeys, ["neuron/L0n1"]);
-  assert.deepEqual(program.gateSources(), [{ key: "neuron/L0n1", read: 0, channel: { kind: "axis", index: 0 } }]);
-  assert.deepEqual(program.reads(), [{ probe: "neuron/L0n1", channels: [{ kind: "axis", index: 0 }] }]);
+  assert.deepEqual(program.gateKeys, ["L0/mlp1"]);
+  assert.deepEqual(program.gateSources(), [{ key: "L0/mlp1", read: 0, channel: { kind: "axis", index: 0 } }]);
+  assert.deepEqual(program.reads(), [{ probe: "L0/mlp1", channels: [{ kind: "axis", index: 0 }] }]);
   const open = Uint8Array.from([1, 1]);
   const shut = Uint8Array.from([1, 0]);
   assert.deepEqual(program.frame(false, false, 1, [0.9]), open);
   assert.deepEqual(program.frame(false, false, 1, Float64Array.from([0.9])), open);
-  assert.deepEqual(program.frame(false, false, 1, { "neuron/L0n1": 0.9 }), open);
+  assert.deepEqual(program.frame(false, false, 1, { "L0/mlp1": 0.9 }), open);
   assert.deepEqual(program.frame(false, false, 1, [null]), shut);
   assert.deepEqual(program.frame(false, false, 1, [NaN]), shut);
   assert.deepEqual(program.frame(false, false, 1, {}), shut);
   assert.deepEqual(program.frame(false, false, 1), shut);
   assert.deepEqual(program.frame(true, false, 0, [0.9]), shut, "a gate never fires in the prefill");
   assert.deepEqual(program.frame(true, false, 0, [0.9], true, 4), shut, "nor at the prompt's end");
-  assert.equal(core.triggerFires(GATED, false, false, 1, { "neuron/L0n1": 0.9 }), true);
-  assert.equal(core.triggerFires(GATED, false, false, 1, new Map([["neuron/L0n1", 0.1]])), false);
+  assert.equal(core.triggerFires(GATED, false, false, 1, { "L0/mlp1": 0.9 }), true);
+  assert.equal(core.triggerFires(GATED, false, false, 1, new Map([["L0/mlp1", 0.1]])), false);
   assert.equal(core.triggerFires(GATED, false, false, 1), false);
 
   const wire = program.toMelatoninWire(SITES);
   assert.equal(wire.numActions, wire.actionControls.length);
   assert.deepEqual(wire.reads(), [
-    { kind: "unit", unit: { kind: "neuron", layer: 0, index: 1 }, tag: "drowse.read.0", proj_tag: null },
+    { kind: "unit", unit: "L0/mlp1", tag: "drowse.read.0", proj_tag: null },
   ]);
   assert.deepEqual(wire.state, []);
   assert.ok(wire.buffers.every((b) => b instanceof Float32Array));
@@ -102,15 +102,15 @@ test("frames take aligned or keyed scores; a missing score leaves its gate shut"
 });
 
 test("unit gates read a tap's readback", () => {
-  const neuron = new core.UnitGate("neuron", [2, 4]);
-  assert.equal(neuron.kind, "neuron");
+  const neuron = new core.UnitGate("mlp", [2, 4]);
+  assert.equal(neuron.kind, "mlp");
   assert.deepEqual(Array.from(neuron.scale), [2, 4]);
   assert.equal(neuron.value([1]), 0.5);
   assert.equal(neuron.value(Float32Array.from([-2])), -0.5);
   const head = new core.UnitGate("head", [1], [[4, 0], [0, 1]], [4, 0]);
   assert.equal(head.value([1, 0], [2, 2, 2, 2]), 1);
-  assert.throws(() => new core.UnitGate("query", [1, 1]), { name: "ValueError", message: /query/ });
-  assert.throws(() => new core.UnitGate("neuron", [1]), { name: "ValueError", message: /2 scale/ });
+  assert.throws(() => new core.UnitGate("qk", [1, 1]), { name: "ValueError", message: /QK neuron/ });
+  assert.throws(() => new core.UnitGate("mlp", [1]), { name: "ValueError", message: /2 scale/ });
   assert.throws(() => new core.UnitGate("nope", [1]), { name: "TypeError" });
 });
 

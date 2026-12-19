@@ -859,8 +859,8 @@ export const apiInstruments = {
     );
   },
 
-  /** One unit from its weights (the unit view): ``neuron/L8n344``,
-   *  ``head/L20h17``, ``attn/L3a165``, ``query/L7q440`` or ``expert/L5e12``;
+  /** One unit from its weights (the unit view): ``L8/mlp344``,
+   *  ``L20/Q17``, ``L3/ov165``, ``L7/qk440`` or ``L5/MLP12``;
    *  ``hideHubs`` ranks by the layer-contrastive z. */
   unitRead(
     unit: string,

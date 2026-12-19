@@ -119,11 +119,11 @@ export type BareAtom =
   | { kind: "name"; namespace: string; manifold_name: string; pole_label: string }
   | { kind: "pole"; canonical: string; variant: string };
 export interface MergeTerm { namespace: string; name: string; variant: string; coeff: number }
-export interface UnitRef { namespace: string; layer: number; index: number; name: string; qualified: string }
+export interface UnitRef { kind: "mlp" | "head" | "ov" | "qk" | "expert"; layer: number; index: number; deltanet: boolean; name: string }
 export type LayerSelector = readonly number[] | string | null;
 export interface Constants {
   DEFAULT_COEFF: number; DEFAULT_ABLATION_COEFF: number; MANIFOLD_COMPOSE_MSG: string;
-  UNIT_NAMESPACES: string[]; RESERVED_NAMESPACES: string[]; SAMPLE_COUNT: number; MAX_LAYER: number;
+  RESERVED_NAMESPACES: string[]; SAMPLE_COUNT: number; MAX_LAYER: number;
   PROGRAM_FORMAT: number; PROGRAM_JSON_VERSION: number; HOOK_WIRE_FORMAT: number;
   SUBSPACE_GAIN: number; MANIFOLD_ALONG_GAIN: number;
   MANIFOLD_ONTO_GAIN: number; CURVED_ORTHO_TOL: number; NORM_CAP: number;
@@ -480,24 +480,24 @@ pub fn canonical_concept_name(concept: &str, baseline: Option<String>) -> String
 
 #[derive(Serialize)]
 struct UnitWire {
-    namespace: &'static str,
+    kind: &'static str,
     layer: u32,
     index: u32,
+    deltanet: bool,
     name: String,
-    qualified: String,
 }
 
-/// `{namespace, layer, index, name, qualified}` of a unit name
-/// (`neuron`, `l8N0344` is `neuron/L8n344`).
+/// `{kind, layer, index, deltanet, name}` of a unit's name (`L08/mlp0344`
+/// is `L8/mlp344`).
 #[wasm_bindgen(js_name = parseUnitRef, unchecked_return_type = "UnitRef")]
-pub fn parse_unit_ref(namespace: &str, text: &str) -> JsResult<JsValue> {
-    let unit = core(naming::parse_unit_ref(namespace, text))?;
+pub fn parse_unit_ref(text: &str) -> JsResult<JsValue> {
+    let unit = core(naming::parse_unit(text))?;
     to_js(&UnitWire {
-        namespace: unit.kind.namespace(),
+        kind: unit.kind.name(),
         layer: unit.layer,
         index: unit.index,
+        deltanet: unit.deltanet,
         name: unit.to_string(),
-        qualified: unit.qualified(),
     })
 }
 
@@ -537,7 +537,6 @@ struct Constants {
     default_coeff: f64,
     default_ablation_coeff: f64,
     manifold_compose_msg: &'static str,
-    unit_namespaces: &'static [&'static str],
     reserved_namespaces: &'static [&'static str],
     sample_count: usize,
     max_layer: u32,
@@ -569,7 +568,6 @@ pub fn constants() -> JsResult<JsValue> {
         default_coeff: grammar::DEFAULT_COEFF,
         default_ablation_coeff: grammar::DEFAULT_ABLATION_COEFF,
         manifold_compose_msg: grammar::MANIFOLD_COMPOSE_MSG,
-        unit_namespaces: &naming::UNIT_NAMESPACES,
         reserved_namespaces: &naming::RESERVED_NAMESPACES,
         sample_count: layers::SAMPLE_COUNT,
         max_layer: layers::MAX_LAYER,

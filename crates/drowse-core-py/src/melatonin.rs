@@ -79,7 +79,7 @@ pub(crate) fn read_out<'py>(py: Python<'py>, read: &WireRead) -> PyResult<Bound<
             proj_tag,
         } => {
             out.set_item("kind", "unit")?;
-            out.set_item("unit", (unit.kind.namespace(), unit.layer, unit.index))?;
+            out.set_item("unit", unit.to_string())?;
             out.set_item("tag", tag)?;
             out.set_item("proj_tag", proj_tag)?;
         }
@@ -138,7 +138,7 @@ impl PyMelatoninWire {
     }
 
     /// Where each program read lands, parallel to `Program.reads()`: a dict
-    /// with `kind` `"unit"` (`unit` as `(namespace, layer, index)`, `tag`,
+    /// with `kind` `"unit"` (`unit` its name, `L8/mlp344`; `tag`,
     /// `proj_tag`), `"residual"` (`layers`: `[(layer, tag)]`) or
     /// `"unbound"`.
     fn reads<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {

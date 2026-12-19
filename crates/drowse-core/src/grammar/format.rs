@@ -81,7 +81,7 @@ pub struct TermPart {
     pub text: String,
     pub op: TermOp,
     /// The selector alone: `default/deceptive:sae`, `jlens/#12`,
-    /// `neuron/L8n344`, a projection's `a~b`, a position's manifold.
+    /// `L8/mlp344`, a projection's `a~b`, a position's manifold.
     pub target: String,
     /// A position's `along`.
     pub coeff: f64,
@@ -252,9 +252,9 @@ pub fn term_parts(steering: &Steering) -> Result<Vec<TermPart>> {
                 coeff,
                 control,
             } => part(
-                fmt_bang(&unit.qualified(), *coeff, control)?,
+                fmt_bang(&unit.to_string(), *coeff, control)?,
                 TermOp::Ablate,
-                unit.qualified(),
+                unit.to_string(),
                 (*coeff, 0.0),
                 None,
                 LayerScope::Fitted,

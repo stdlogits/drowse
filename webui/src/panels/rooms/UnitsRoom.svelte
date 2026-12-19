@@ -58,16 +58,17 @@
     scaleText,
     signedValue as signed,
     strongestColumns,
+    unitRef,
     unitTitle,
     type AtlasBar,
     type UnitKind,
   } from "../../lib/units";
   import type { ActivityPeak, UnitActivityJSON, UnitLabelJSON } from "../../lib/types";
 
-  type Kind = "neuron" | "head";
+  type Kind = "mlp" | "head";
   type Filter = "active" | "writes" | "labelled";
 
-  let kind = $state<Kind>("neuron");
+  let kind = $state<Kind>("mlp");
   let every = $state(false);
   let filter = $state<Filter>("active");
   let query = $state("");
@@ -153,7 +154,8 @@
       const order = Array.from(row.keys()).sort((a, b) => Math.abs(row[b]) - Math.abs(row[a])).slice(0, perLayer);
       for (const index of order) {
         if (row[index] === 0) continue;
-        out.push({ unit: unitKind === "neuron" ? `neuron/L${L}n${index}` : `head/L${L}h${index}`, kind: unitKind, layer: L, index, peak: row[index], raw_index: focusRaw ?? 0, label: null });
+        // The replay refuses Gated DeltaNet layers, so its heads are Q heads.
+        out.push({ unit: unitRef(unitKind, L, index), kind: unitKind, layer: L, index, peak: row[index], raw_index: focusRaw ?? 0, label: null });
       }
     });
     return out;
@@ -161,7 +163,7 @@
   /** The units read: whole, each unit's peak over the reply; at a token, the strongest there. */
   const peaks = $derived.by((): ActivityPeak[] => {
     if (whole || !pop) return data?.top ?? [];
-    return [...strongestAt(pop.neurons, pop.layers, "neuron", 40), ...strongestAt(pop.heads, pop.layers, "head", pop.nHeads)];
+    return [...strongestAt(pop.neurons, pop.layers, "mlp", 40), ...strongestAt(pop.heads, pop.layers, "head", pop.nHeads)];
   });
   const topLabels = $derived(new Map((data?.top ?? []).map(t => [t.unit, t])));
 
@@ -198,7 +200,7 @@
   interface Row { id: string; layer: number; kind: UnitKind; value: number | null; label: string | null; pole: "+" | "-" }
   const labelOf = (id: string, pole: "+" | "-", label?: UnitLabelJSON | null) => labelText(label) ?? unitLabelFor(id, pole);
   const activeRows = $derived<Row[]>([...peaks].sort((a, b) => Math.abs(b.peak) - Math.abs(a.peak)).map(t => {
-    const pole = t.kind === "neuron" && t.peak < 0 ? "-" : "+";
+    const pole = t.kind === "mlp" && t.peak < 0 ? "-" : "+";
     // A peak's catalog label is its peak pole's: it names this row only on the same side.
     const top = topLabels.get(t.unit);
     const label = t.label ?? (top && (top.peak < 0) === (t.peak < 0) ? top.label : null);
@@ -206,7 +208,7 @@
   }));
   const writerRows = $derived<Row[]>((writers?.value?.hits ?? []).map(h => {
     const pole = h.pole === "-" ? "-" : "+";
-    return { id: h.unit, layer: h.layer, kind: "neuron", value: h.score, label: labelOf(h.unit, pole, h.label), pole };
+    return { id: h.unit, layer: h.layer, kind: "mlp", value: h.score, label: labelOf(h.unit, pole, h.label), pole };
   }));
   const rows = $derived.by((): Row[] => {
     if (q.mode === "id") {
@@ -215,7 +217,7 @@
       const hit = activeRows.find(r => r.id === id);
       return [hit ?? { id, layer: q.ref.layer, kind: q.ref.kind, value: null, label: unitLabelFor(id), pole: "+" }];
     }
-    if (word) return kind === "neuron" ? writerRows : [];
+    if (word) return kind === "mlp" ? writerRows : [];
     const mine = activeRows.filter(r => r.kind === kind);
     return filter === "labelled" ? mine.filter(r => r.label) : mine;
   });
@@ -238,7 +240,7 @@
     return { pre: whole ? "Most active in this reply" : "Most active here", word: null, meta: units(rows.length) };
   });
   const headingTip = $derived([
-    !whole && pop && nLayers ? `of ${(nLayers * (kind === "neuron" ? pop.nNeurons : pop.nHeads)).toLocaleString()} ${kind === "neuron" ? "neurons" : "heads"}` : "",
+    !whole && pop && nLayers ? `of ${(nLayers * (kind === "mlp" ? pop.nNeurons : pop.nHeads)).toLocaleString()} ${kind === "mlp" ? "neurons" : "heads"}` : "",
     data?.scale && scaleText(data.scale.source) ? `values over each unit's ${scaleText(data.scale.source)}` : "",
     data?.scale?.detail ?? "",
   ].filter(Boolean).join(" · "));
@@ -253,7 +255,7 @@
     if (row.id !== selected) picks += 1;
     sel = row.id;
     layer = row.layer;
-    if (row.kind === "neuron" || row.kind === "head") kind = row.kind;
+    if (row.kind === "mlp" || row.kind === "head") kind = row.kind;
     if (phone.current) {
       void tick().then(() => detail?.scrollIntoView({
         block: "start",
@@ -270,7 +272,7 @@
   // A search by ID chooses its unit, as choosing its row does.
   $effect(() => {
     const ref = q.mode === "id" ? q.ref : null;
-    if (ref) untrack(() => { if (ref.id !== selected) picks += 1; sel = ref.id; layer = ref.layer; if (ref.kind === "neuron" || ref.kind === "head") kind = ref.kind; });
+    if (ref) untrack(() => { if (ref.id !== selected) picks += 1; sel = ref.id; layer = ref.layer; if (ref.kind === "mlp" || ref.kind === "head") kind = ref.kind; });
   });
   const atLayer = $derived(layer ?? selRef?.layer ?? 0);
 
@@ -282,7 +284,7 @@
     }
     const source = word && q.mode !== "id"
       ? writerRows.map(r => ({ unit: r.id, layer: r.layer, index: parseUnit(r.id)?.index ?? 0, peak: r.value ?? 0 }))
-      : peaks.filter(t => t.kind === "neuron" && (filter !== "labelled" || activeRows.some(r => r.id === t.unit && r.label)));
+      : peaks.filter(t => t.kind === "mlp" && (filter !== "labelled" || activeRows.some(r => r.id === t.unit && r.label)));
     return strongestColumns(source, nLayers, 40);
   });
   const rowsPerColumn = $derived(kind === "head" ? Math.max(1, pop?.nHeads ?? Math.max(1, ...columns.map(col => col.length))) : every ? 40 : Math.max(8, ...columns.map(col => col.length)));
@@ -291,13 +293,13 @@
     if (q.mode === "word" && kind === "head") return new Set();
     return null;
   });
-  const showAll = $derived(every && kind === "neuron" && pop !== null && !whole);
+  const showAll = $derived(every && kind === "mlp" && pop !== null && !whole);
   const field = $derived<AtlasField | null>(showAll && pop ? { layers: pop.neurons, cuts: pop.cuts } : null);
   const hits = $derived(showAll
-    ? q.mode === "id" ? (q.ref?.kind === "neuron" ? [{ layer: q.ref.layer, index: q.ref.index }] : [])
+    ? q.mode === "id" ? (q.ref?.kind === "mlp" ? [{ layer: q.ref.layer, index: q.ref.index }] : [])
       : q.mode === "word" ? writerRows.map(r => ({ layer: r.layer, index: parseUnit(r.id)?.index ?? 0 })) : []
     : []);
-  const pin = $derived(showAll && selRef?.kind === "neuron" ? { layer: selRef.layer, index: selRef.index } : null);
+  const pin = $derived(showAll && selRef?.kind === "mlp" ? { layer: selRef.layer, index: selRef.index } : null);
 
   const subset = $derived.by(() => {
     if (!pop) return "";
@@ -312,7 +314,7 @@
     if (!pop) return "";
     const values = kind === "head" ? pop.heads[atLayer] : pop.neurons[atLayer];
     if (!values) return "";
-    if (word && kind === "neuron" && q.mode !== "id") {
+    if (word && kind === "mlp" && q.mode !== "id") {
       // Until the search answers there is no count to state.
       if (!writers?.value) return "";
       const n = writerRows.filter(r => r.layer === atLayer).length;
@@ -373,7 +375,7 @@
     }
     const rate = selSide?.firing.rate;
     if (typeof rate === "number") return { pre: "fires on ", b: `${(rate * 100).toFixed(rate >= 0.1 ? 0 : 1)}%`, post: " of tokens" };
-    return selRead.kind === "query" ? null : { pre: "write norm ", b: formatValue(selRead.scalars.w_norm), post: "" };
+    return selRead.kind === "qk" ? null : { pre: "write norm ", b: formatValue(selRead.scalars.w_norm), post: "" };
   });
   const tint = $derived(selRef && nLayers > 1 ? depthTint(selRef.layer / (nLayers - 1)) : null);
 
@@ -414,13 +416,13 @@
   {:else}
     <TokenStrip />
     <div class="tools">
-      <Segmented label="Units" value={kind} onchange={(v) => { kind = v; if (v === "head" && filter === "writes") filter = "active"; }} options={[{ value: "neuron", label: "Neurons" }, { value: "head", label: "Heads" }]} />
+      <Segmented label="Units" value={kind} onchange={(v) => { kind = v; if (v === "head" && filter === "writes") filter = "active"; }} options={[{ value: "mlp", label: "Neurons" }, { value: "head", label: "Heads" }]} />
       <span class="seg-wrap" class:off={kind === "head" || whole} inert={kind === "head" || whole}>
         <Segmented label="Which neurons" value={every ? "all" : "strongest"} onchange={(v) => (every = v === "all")}
           options={[{ value: "strongest", label: "Strongest" }, { value: "all", label: "All" }]} />
       </span>
       <Segmented label="Units shown" value={filter} onchange={(v) => (filter = v)}
-        options={[{ value: "active", label: "Active here" }, ...(kind === "neuron" ? [{ value: "writes" as const, label: "Writes a word" }] : []), ...(bound ? [{ value: "labelled" as const, label: "Labelled" }] : [])]} />
+        options={[{ value: "active", label: "Active here" }, ...(kind === "mlp" ? [{ value: "writes" as const, label: "Writes a word" }] : []), ...(bound ? [{ value: "labelled" as const, label: "Labelled" }] : [])]} />
       <div class="search">
         <Icon name="search" size={18} />
         <label class="sr-only" for="unit-q">Search units</label>

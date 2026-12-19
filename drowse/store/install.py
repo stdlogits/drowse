@@ -33,7 +33,7 @@ from drowse.base.integrity import NAME_REGEX
 from drowse.base.paths import manifold_dir, manifolds_dir
 from drowse.base.staging import promote, recover_backup, staging_area
 from drowse.errors import DrowseError, RequestError, SourceSpecError
-from drowse.naming import RESERVED_NAMESPACES
+from drowse.naming import is_reserved_namespace
 from drowse.store.archive import (
     LOCAL_ONLY_MANIFOLD_KEYS,
     ArchiveClosure,
@@ -186,7 +186,7 @@ def _install_destination(namespace: str, name: str) -> Path:
                 f"install target {label} {component!r} doesn't match NAME_REGEX "
                 f"{NAME_REGEX.pattern}"
             )
-    if namespace in RESERVED_NAMESPACES:
+    if is_reserved_namespace(namespace):
         raise RequestError(f"install target namespace {namespace!r} is reserved")
     if namespace == _BUNDLED_NAMESPACE:
         raise RequestError(

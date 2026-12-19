@@ -56,7 +56,7 @@ selector   := atom [("~" | "|") atom | "%" position]
 position   := signed_num ("," signed_num)* | IDENT     # coord list | node label
 atom       := ("jlens" | "slens") "/" "#" INT          # exact vocab id
             | "sae" "/" INT                            # SAE feature
-            | ("neuron" | "head") "/" UNIT             # L8n344 / L20h17
+            | LAYER "/" UNIT                           # L8/mlp344, L20/Q17
             | [IDENT "/"] IDENT ["." IDENT] [":" IDENT]  # ns / name . name : variant
 trigger    := phase ["&" gate] | gate
 phase      := preset | ("first" | "after") ":" INT
@@ -65,10 +65,11 @@ gate       := "when" ":" probe op signed_num
 probe      := [IDENT "/"] pname ( ":" ("fraction" | "membership")
                                 | ("@" | "~") IDENT
                                 | ["." IDENT] ["[" INT "]"] )
-pname      := IDENT | "#" INT (jlens/slens) | INT (sae) | UNIT (neuron/head)
+pname      := IDENT | "#" INT (jlens/slens) | INT (sae) | UNIT (under a LAYER)
 op         := ">" | ">=" | "<" | "<="
 signed_num := ["+" | "-"] NUM
-UNIT       := "L" INT ("n" | "h") INT                  # any letter case; n under neuron/, h under head/
+LAYER      := "L" INT                                 # a unit's layer
+UNIT       := ("mlp" | "ov" | "qk" | "Q" | "V" | "MLP") INT  # case exact
 ```
 
 Lexical rules: `NUM` is unsigned (`1`, `.5`, `2.`, `1e-3`); every digit is
@@ -90,18 +91,22 @@ named twice (`4-8,6`), an unterminated `{`, a second clause, a `~`/`|`/`%`
 after the clause, a clause after `@` (gate probes take none), and a clause on
 a selector with a unit atom (units carry their own layer).
 
-**Unit atoms.** One per kind neuron-lens catalogs, each with its letter
-(drowse's; `units.catalog.unit_url` gives the site's address): `neuron/L8n344` an MLP neuron,
-`head/L20h17` a head, `attn/L3a165` an OV neuron, `query/L7q440` a
-QK neuron, `expert/L5e12` an expert. The name lexes as one `IDENT` and goes
-through `naming.parse_unit_ref` (any letter case, leading zeros dropped; a
-layer or index past `2**32` is malformed), so
-keys, `format_expr` and `referenced_selectors` carry the canonical text; the
-letter must match the namespace. Errors: a malformed unit (`neuron/L8h344`,
-`neuron/8`), a `.` after a unit, a `:variant`, a unit as an operand of `~`,
+**Unit atoms.** One per kind neuron-lens catalogs, named as neuron-lens.com
+addresses it (`units.catalog.unit_url` is the site, a slash and the name):
+units in lower case, blocks in capitals named by the weights they own.
+`L8/mlp344` an MLP neuron, `L3/ov165` an OV neuron, `L7/qk440` a QK neuron,
+`L20/Q17` an attention layer's head (a Q head), `L21/V19` a Gated DeltaNet
+layer's (a V head), `L24/MLP17` an expert. The namespace is the layer
+(`L<int>`, every such namespace reserved), and the name goes through
+`naming.parse_unit_ref` (the kind token's case exact, leading zeros dropped; a
+layer or index past `2**32` is malformed), so keys, `format_expr` and
+`referenced_selectors` carry the canonical text. A head's letter must be its
+layer's, which only the model knows: `UnitsRuntime.check` refuses `L21/Q19` on
+a DeltaNet layer and names the right one. Errors: a malformed unit
+(`L8/Mlp344`, `L8/8`), a `.` after a unit, a `:variant`, a unit as an operand of `~`,
 `|` or `%`, a layer clause, and `α` on a head, an expert or a QK neuron
 (the core's `UnitKind::unpushable_reason`: the first two have no single
-write direction, the third writes the recurrent state, not the residual); those take only `!`. Gate probes take units too (`@when:neuron/L8n344 > 2`); a unit
+write direction, the third writes the recurrent state, not the residual); those take only `!`. Gate probes take units too (`@when:L8/mlp344 > 2`); a unit
 probe is one scalar, so a channel suffix after it is a parse error.
 
 | Form | IR value (`Steering.alphas` key) | Lowered as |
@@ -109,8 +114,8 @@ probe is one scalar, so a channel suffix after it is a parse error.
 | `α x` | `ManifoldTerm` via the bare-atom ladder, else `α` / `(α, Trigger)` under `x` | push |
 | `α a~b` / `α a\|b` | `ProjectedTerm` under `a~b` / `a\|b` | Mahalanobis LEACE `project_profile`: keep / remove the component of `a` along `b`, then push |
 | `α !x` | `AblationTerm` under `!x` | LEACE toward neutral, `h' = h − α((h − μ)·Σ⁻¹d / d·Σ⁻¹d)·d`: reads with the covector, writes along `d`; bare `!x` is α = 1 |
-| `α neuron/L8n344`, `α attn/L3a165` | `α` / `(α, Trigger)` under `neuron/L8n344` | push along the neuron's (OV neuron's) `+`-pole write at its layer (a one-layer profile, pushed at the layer's output); a negative α pushes along the `−` pole's |
-| `α !neuron/L8n344`, `α !head/L20h17`, `α !attn/L3a165`, `α !expert/L5e12` | `UnitAblationTerm(unit, coeff, trigger)` under `!neuron/L8n344` | a `UnitOp` pre-hook on the down / output projection: the unit's activation (a neuron's `act`, a head's `z_h`, an OV neuron's coordinate) becomes `(1 − α)·x + α·mean`, its neutral mean; a sparse layer's neuron or expert: a `SparseUnitOp` forward hook on its experts adding the change times its write to their output (an expert's keep scaling its own neurons' edits); not a residual direction ablation. `!query/…` parses and is a 422 at composition (not tapped) |
+| `α L8/mlp344`, `α L3/ov165` | `α` / `(α, Trigger)` under `L8/mlp344` | push along the neuron's (OV neuron's) `+`-pole write at its layer (a one-layer profile, pushed at the layer's output); a negative α pushes along the `−` pole's |
+| `α !L8/mlp344`, `α !L20/Q17`, `α !L3/ov165`, `α !L5/MLP12` | `UnitAblationTerm(unit, coeff, trigger)` under `!L8/mlp344` | a `UnitOp` pre-hook on the down / output projection: the unit's activation (a neuron's `act`, a head's `z_h`, an OV neuron's coordinate) becomes `(1 − α)·x + α·mean`, its neutral mean; a sparse layer's neuron or expert: a `SparseUnitOp` forward hook on its experts adding the change times its write to their output (an expert's keep scaling its own neurons' edits); not a residual direction ablation. `!L7/qk440` parses and is a 422 at composition (not tapped) |
 | `along[,onto] m%pos` | `ManifoldTerm` under `m%pos` | affine fit: push fragment; curved fit: own term |
 | any of these but a unit atom, `+ {L}` | the same value with `layers` set (`LayerScope`), under the key plus the canonical clause (`deceptive{12-20}`, `!jlens/Paris{24-30}`, `m%x{workspace}`); a plain term carries it only in its key | the same, restricted to the selected layers |
 
@@ -171,7 +176,7 @@ attached probe's exact name plus a channel suffix (a probe attached as
 
 | Shape | Channel (`readout.types`) | Produced by |
 |---|---|---|
-| `p`, `a.b`, `p[i]` | `Axis(i)`; bare = axis 0 | geometry (one key per coord axis, domain-frame); `jlens/<w>` / `jlens/#id` (mean fitted-layer probability); `sae/<id>` (normalized strength); `neuron/L8n344`, `attn/L3a165` (activation over its pole's `act_top`, signed), `head/L20h17` (write norm over its `act_top`), `expert/L5e12` (output norm over its `out_top`). Lens and SAE emit axis 0 only; a higher index validates but never fires. A unit gate needs no attached probe. |
+| `p`, `a.b`, `p[i]` | `Axis(i)`; bare = axis 0 | geometry (one key per coord axis, domain-frame); `jlens/<w>` / `jlens/#id` (mean fitted-layer probability); `sae/<id>` (normalized strength); `L8/mlp344`, `L3/ov165` (activation over its pole's `act_top`, signed), `L20/Q17` (write norm over its `act_top`), `L5/MLP12` (output norm over its `out_top`). Lens and SAE emit axis 0 only; a higher index validates but never fires. A unit gate needs no attached probe. |
 | `p:fraction` | `Fraction` | geometry: share of the centered activation in the subspace, [0, 1] |
 | `p:membership` | `Membership` | geometry: tube-fit density, [0, 1] |
 | `p@label` | `Distance` | geometry: negated distance in typical label spacings (larger = closer); only for nodes in the reading's `nearest` list; `neutral` names the frame anchor |
@@ -215,14 +220,16 @@ terms and layer clauses (pack-install checks in `cli/config_file.py`).
   it. `NAME_REGEX = ^[a-z][a-z0-9._-]{0,63}$` (`base/integrity.py`) governs
   names and namespaces; node labels use `LABEL_REGEX` (no `.`) so `%label` and
   bare labels stay unambiguous; `@` is forbidden (HF revision separator).
-- **Reserved namespaces** (`RESERVED_NAMESPACES`: `jlens`, `slens`, `sae`,
-  `neuron`, `head`) name instrument units: the name is kept verbatim and
-  case-preserving (`jlens/Paris` ≠ `jlens/paris`; unit names are canonicalized
-  as above), takes no `:variant`, and skips every manifold tier. The session
-  wires resolvers for `jlens`, `slens` (the token's S-lens footprint direction,
-  `register_input_direction`), `sae` and `neuron` (`ArtifactRegistry.
-  set_atom_resolver`; `neuron` is `UnitsInstrument.register_direction`, which
-  checks the unit against the model: a 400 at `open_scope`).
+- **Reserved namespaces** (`RESERVED_NAMESPACES`: `jlens`, `slens`, `sae`; and
+  every unit layer, `L<int>`, through `is_reserved_namespace`) name instrument
+  units: the name is kept verbatim and case-preserving (`jlens/Paris` ≠
+  `jlens/paris`; unit names are canonicalized as above), takes no `:variant`,
+  and skips every manifold tier. The session wires resolvers for `jlens`,
+  `slens` (the token's S-lens footprint direction, `register_input_direction`)
+  and `sae` (`ArtifactRegistry.set_atom_resolver`), and one for units
+  (`set_unit_resolver`: `UnitsInstrument.register_direction`, which checks an
+  MLP or OV neuron against the model, a 400 at `open_scope`; the other kinds
+  stay unresolved).
 - **Variants**: `raw` (default), `sae` / `sae-<release>`, `role` /
   `role-<id>` (role-augmented fit; its role becomes the scope's assistant
   label), `from` / `from-<src>` (cross-model transfer). Non-`%` atoms are

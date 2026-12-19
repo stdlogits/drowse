@@ -163,16 +163,18 @@ export function anatomyLead(layers: readonly AnatomyLayer[], tokenId: number): n
   return lead;
 }
 
-/** A unit as the data writes it: `neuron/L31n4410` → `L31 n4410`, `head/L28h12` → `L28 h12`. */
+/** A unit as the catalog writes it: a unit spaced from its layer (`L31/mlp4410` → `L31 mlp4410`), a
+ *  block, whose token is in capitals, joined to it (`L28/Q12` → `L28Q12`). */
 export function unitShort(unit: string): string {
-  const match = /^(?:neuron|head)\/L(\d+)([nh])(\d+)$/.exec(unit);
-  return match ? `L${match[1]} ${match[2]}${match[3]}` : unit;
+  const match = /^(L\d+)\/(mlp|ov|qk|Q|V|MLP)(\d+)$/.exec(unit);
+  if (!match) return unit;
+  return `${match[1]}${/^[A-Z]/.test(match[2]) ? "" : " "}${match[2]}${match[3]}`;
 }
 
 export interface PushRow {
   unit: string;
   short: string;
-  kind: "neuron" | "head";
+  kind: "mlp" | "head";
   layer: number;
   contribution: number;
   /** |contribution| over the largest |contribution| in the list. */
@@ -189,10 +191,10 @@ export interface PushRow {
  *  source: the catalog or the neutral text), the number the Units
  *  room, the unit view and its probe show for the same unit, then the raw value. */
 export function activityText(
-  kind: "neuron" | "head", activation: number | null, overScale: number | null,
+  kind: "mlp" | "head", activation: number | null, overScale: number | null,
   scale: "catalog" | "neutral" | null = null,
 ): string {
-  const raw = activation === null ? "" : `${kind === "neuron" ? "activation" : "write norm"} ${activation.toFixed(2).replace("-", "−")}`;
+  const raw = activation === null ? "" : `${kind === "mlp" ? "activation" : "write norm"} ${activation.toFixed(2).replace("-", "−")}`;
   if (overScale === null) return raw;
   const of = scale === "catalog" ? "its typical firing in text" : scale === "neutral" ? "its typical firing on the neutral text" : "its scale";
   const scaled = `${formatContribution(overScale)} of ${of}`;
@@ -207,7 +209,7 @@ export function pushRows(units: readonly AnatomyUnit[], layers: readonly Anatomy
   const byLayer = new Map(layers.map(row => [row.layer, row]));
   return units.map(u => {
     const row = byLayer.get(u.layer);
-    const own = (u.kind === "neuron" ? row?.neurons : row?.heads)?.find(n => n.unit === u.unit);
+    const own = (u.kind === "mlp" ? row?.neurons : row?.heads)?.find(n => n.unit === u.unit);
     const activation = u.activation ?? own?.activation ?? null;
     const overScale = u.activation_over_scale ?? own?.activation_over_scale ?? null;
     return {
@@ -217,7 +219,7 @@ export function pushRows(units: readonly AnatomyUnit[], layers: readonly Anatomy
       layer: u.layer,
       contribution: u.contribution,
       share: Math.abs(u.contribution) / peak,
-      pole: u.kind === "neuron" && activation !== null && activation !== 0 ? (activation > 0 ? "+" : "-") : null,
+      pole: u.kind === "mlp" && activation !== null && activation !== 0 ? (activation > 0 ? "+" : "-") : null,
       activation,
       overScale,
     };

@@ -782,13 +782,13 @@ def test_chunked_replay_ablates_every_forced_column_past_the_first_chunk(
     ])
     session, _script = make_tiny_session.scripted(lambda _label, _prompt: next(replies))
     first = session.generate(
-        "Describe the sea.", steering="!neuron/L1n3",
+        "Describe the sea.", steering="!L1/mlp3",
         sampling=SamplingConfig(max_tokens=320, temperature=0.0),
     )
     a_id = first.node_ids[0]
     user_id = session.tree.get(a_id).parent_id
     second = session.generate(
-        None, parent_node_id=user_id, steering="!neuron/L1n3",
+        None, parent_node_id=user_id, steering="!L1/mlp3",
         sampling=SamplingConfig(max_tokens=320, temperature=0.0),
     )
     b_id = second.node_ids[0]

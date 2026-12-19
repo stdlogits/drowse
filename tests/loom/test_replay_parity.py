@@ -19,7 +19,7 @@ from drowse.generation.sampling import SamplingConfig
 
 pytestmark = pytest.mark.usefixtures("isolated_home")
 
-_UNIT = "neuron/L1n3"
+_UNIT = "L1/mlp3"
 
 
 def _captured(node: Any, raw_index: int, unit: str = _UNIT) -> float:
@@ -66,7 +66,7 @@ def test_a_gated_reply_replays_stepwise_as_generation_fired(
     after each forward as the decode loop does, so the token readout and the
     activity trace read what generation read.  The layer-2 unit gates a push
     on the layer-1 unit, which moves it: at ``0`` the gate opens mid-reply."""
-    read, push = "neuron/L2n3", "neuron/L1n3"
+    read, push = "L2/mlp3", "L1/mlp3"
     session, _script = make_tiny_session.scripted("abcd")
     session.add_probe(read)
     session.generate(

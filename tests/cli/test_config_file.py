@@ -242,7 +242,7 @@ def test_bare_pole_validates_against_installed_packs(monkeypatch: pytest.MonkeyP
     assert missing == []
 
 
-@pytest.mark.parametrize("namespace", sorted(RESERVED_NAMESPACES))
+@pytest.mark.parametrize("namespace", [*sorted(RESERVED_NAMESPACES), "L1"])
 def test_reserved_readout_atoms_are_never_hf_coordinates(
     namespace: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
@@ -257,11 +257,8 @@ def test_reserved_readout_atoms_are_never_hf_coordinates(
     monkeypatch.setattr("drowse.store.install.install_manifold", fail_install)
     term = {
         "sae": "0.3 sae/123",
-        "neuron": "0.3 neuron/L1n2",
-        "head": "!head/L1h2",  # a head has no push, only an ablation
-        "attn": "0.3 attn/L1a2",
-        "query": "!query/L1q2",
-        "expert": "!expert/L1e2",
+        # Every unit kind under its layer; a head has no push, only an ablation.
+        "L1": "0.3 L1/mlp2 + !L1/Q2 + 0.3 L1/ov2 + !L1/qk2 + !L1/MLP2",
     }.get(namespace, f"0.3 {namespace}/orange")
     assert cfg.ensure_vectors_installed(term, strict=True) == []
 

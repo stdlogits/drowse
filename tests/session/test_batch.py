@@ -927,7 +927,7 @@ class TestFastBatchOnTinySession:
 
         session, _script = make_tiny_session.scripted(_reply)
         calls = _spy_model_generate(monkeypatch, session)
-        expr = "!neuron/L1n3"
+        expr = "!L1/mlp3"
         scope = session.steering(expr) if scoped else contextlib.nullcontext()
         with scope:
             runset = session.generate_batch(

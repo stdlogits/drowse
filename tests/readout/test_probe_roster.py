@@ -75,8 +75,8 @@ def _roster(**owns: tuple[str, ...]) -> tuple[ProbeRoster, dict[str, _Family], l
 @pytest.mark.parametrize(("selector", "family", "kwargs"), [
     ("jlens/word", "lens", {"as_name": None}),
     ("sae/12", "sae", {"as_name": None}),
-    ("neuron/L1n2", "units", {"as_name": None}),
-    ("head/L0h1", "units", {"as_name": None}),
+    ("L1/mlp2", "units", {"as_name": None}),
+    ("L0/Q1", "units", {"as_name": None}),
     ("mood", "geometry", {"as_name": None, "top_n": 5}),
     ("local/mood:raw", "geometry", {"as_name": None, "top_n": 5}),
 ])

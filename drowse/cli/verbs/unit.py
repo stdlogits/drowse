@@ -179,11 +179,11 @@ def run_read(args: argparse.Namespace) -> None:
         emit_json({"model": args.model, **read})
         return
     kind = read["kind"]
-    if kind == "neuron":
+    if kind == "mlp":
         _print_neuron(read, args.top_k)
-    elif kind == "attn":
+    elif kind == "ov":
         _print_attn(read, args.top_k)
-    elif kind == "query":
+    elif kind == "qk":
         _print_query(read, args.top_k)
     elif kind == "expert":
         _print_expert(read)
@@ -311,8 +311,9 @@ def run_rm(args: argparse.Namespace) -> None:
 
 _UNIT = arg(
     "unit",
-    help="neuron/L<layer>n<index>, head/L<layer>h<index>, attn/L<layer>a<index>, "
-         "query/L<layer>q<index> or expert/L<layer>e<index> (e.g. neuron/L8n344)",
+    help="L<layer>/ then mlp, ov or qk and a neuron's index, Q or V and a head's (V on a "
+         "Gated DeltaNet layer), or MLP and an expert's: L8/mlp344, L3/ov165, L7/qk440, "
+         "L20/Q17, L21/V19, L24/MLP17 (neuron-lens.com's addresses)",
 )
 
 GROUP = Verb(
@@ -379,7 +380,7 @@ GROUP = Verb(
                         "neuron's pole and label).",
             args=(
                 arg("selector", help="Steerable direction (concept, ns/name, "
-                                     "jlens/<word>, slens/<word>, neuron/…)"),
+                                     "jlens/<word>, slens/<word>, L8/mlp344)"),
                 MODEL_REQ,
                 arg("-k", "--top-k", type=positive_int, default=16, metavar="K",
                     help="Sparsity budget (default 16)"),

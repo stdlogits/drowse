@@ -5,7 +5,7 @@ probe shape.  A Monitor probe is a :class:`~drowse.geometry.manifold.Manifold` �
 2-node concept axis is the rank-1 case, a discover / curved fit the rank-R case
 — attached via ``add_probe`` / ``remove_probe``; a ``jlens/<word>`` or
 ``sae/<id>`` selector lands on the session's readout-channel registries, and a
-unit (``neuron/…``, ``head/…``, ``attn/…``, ``expert/…``) on the units family, each listed alongside.
+unit (``L8/mlp344``, ``L20/Q17``, ``L3/ov165``, ``L24/MLP17``) on the units family, each listed alongside.
 
 Live per-token scoring during generation rides the WS ``measurements`` envelope
 and the OpenAI / Ollama reading extensions, not a route here.
@@ -142,7 +142,7 @@ def _units_probe_info(name: str, spec: dict[str, Any]) -> UnitsProbeInfo:
         "family": "units",
         "name": name,
         "unit": str(spec["unit"]),
-        "kind": "neuron" if spec["kind"] == "neuron" else "head",
+        "kind": "mlp" if spec["kind"] == "mlp" else "head",
         "layer": layer,
         "index": int(spec["index"]),
         "layers": [layer],

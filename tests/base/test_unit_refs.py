@@ -1,5 +1,5 @@
-"""Unit references: ``neuron/L8n344``, ``head/L20h17``, ``attn/L3a165``,
-``query/L7q440`` and ``expert/L5e12`` names."""
+"""Unit references, named as neuron-lens.com addresses units: ``L8/mlp344``,
+``L3/ov165``, ``L7/qk440``, ``L20/Q17`` / ``L21/V19`` and ``L24/MLP17``."""
 
 from __future__ import annotations
 
@@ -8,81 +8,82 @@ import pytest
 from drowse.errors import RequestError, UnitRefError
 from drowse.naming import (
     RESERVED_NAMESPACES,
-    UNIT_NAMESPACES,
-    AttnNeuronRef,
+    UNIT_KINDS,
     ExpertRef,
     HeadRef,
-    NeuronRef,
-    QueryNeuronRef,
+    MlpNeuronRef,
+    OvNeuronRef,
+    QkNeuronRef,
+    is_reserved_namespace,
+    is_unit_namespace,
     parse_unit_ref,
 )
 
 
-@pytest.mark.parametrize("text", ["L8n344", "l8N344", "L8N344", "l08n0344"])
-def test_neuron_refs_parse_case_insensitively_to_canonical_text(text: str) -> None:
-    ref = parse_unit_ref("neuron", text)
-    assert ref == NeuronRef(8, 344)
-    assert str(ref) == "L8n344"
-    assert ref.qualified == "neuron/L8n344"
-
-
-@pytest.mark.parametrize("text", ["L20h17", "l20H17", "L020h017"])
-def test_head_refs_parse_case_insensitively_to_canonical_text(text: str) -> None:
-    ref = parse_unit_ref("head", text)
-    assert ref == HeadRef(20, 17)
-    assert (str(ref), ref.qualified) == ("L20h17", "head/L20h17")
-
-
-@pytest.mark.parametrize("namespace,text,ref,canonical", [
-    ("attn", "l03A165", AttnNeuronRef(3, 165), "attn/L3a165"),
-    ("query", "L7Q440", QueryNeuronRef(7, 440), "query/L7q440"),
-    ("expert", "l5e012", ExpertRef(5, 12), "expert/L5e12"),
+@pytest.mark.parametrize("text,ref", [
+    ("L8/mlp344", MlpNeuronRef(8, 344)),
+    ("L08/mlp0344", MlpNeuronRef(8, 344)),
+    ("L3/ov165", OvNeuronRef(3, 165)),
+    ("L7/qk440", QkNeuronRef(7, 440)),
+    ("L20/Q17", HeadRef(20, 17)),
+    ("L21/V19", HeadRef(21, 19, deltanet=True)),
+    ("L24/MLP17", ExpertRef(24, 17)),
 ])
-def test_the_other_kinds_parse_to_canonical_text(
-    namespace: str, text: str, ref: object, canonical: str,
-) -> None:
-    """``L3a165``, ``L7q440``, ``L5e12``: one letter per kind."""
-    parsed = parse_unit_ref(namespace, text)
-    assert parsed == ref and parsed.qualified == canonical
+def test_unit_names_parse_to_canonical_text(text: str, ref: object) -> None:
+    """Leading zeros are dropped; ``str`` of the result is the canonical
+    name, the unit's neuron-lens.com address."""
+    parsed = parse_unit_ref(text)
+    assert parsed == ref
+    assert str(parsed) == text.replace("L08/mlp0344", "L8/mlp344")
 
 
-@pytest.mark.parametrize("namespace,text", [
-    ("neuron", "L8h344"),      # a head's letter under neuron/
-    ("head", "L20n17"),        # a neuron's letter under head/
-    ("neuron", "8n344"),
-    ("neuron", "L8n"),
-    ("neuron", "Ln344"),
-    ("neuron", "L8n344x"),
-    ("neuron", "L-1n3"),
-    ("neuron", " L8n344"),
-    ("neuron", ""),
-    ("neuron", "L\u0668n344"),   # an Arabic-Indic eight: units are ASCII
-    ("head", "L20h\uff11\uff17"),  # fullwidth digits
-    ("jlens", "L8n344"),       # not a unit namespace
-    ("attn", "L3n165"),        # a neuron's letter under attn/
-    ("expert", "L5q1"),
+@pytest.mark.parametrize("text", [
+    "L8/Mlp344",         # the kind token's case is exact
+    "L24/mlp17x",
+    "L21/QK9",           # a QK head is no drowse unit
+    "L8/q344",           # Q and K neurons are reserved, not built
+    "l8/mlp344",
+    "L8/mlp",
+    "L8/344",
+    "Lx/mlp344",
+    "L-1/mlp3",
+    " L8/mlp344",
+    "L8/ mlp344",
+    "",
+    "L\u0668/mlp344",    # an Arabic-Indic eight: units are ASCII
+    "L20/Q\uff11\uff17",  # fullwidth digits
+    "mlp344",
+    "neuron/L8n344",     # drowse 6.0-6.2's form (scripts/migrate_unit_refs.py)
+    "jlens/L8",
 ])
-def test_malformed_unit_names_raise_a_request_error(namespace: str, text: str) -> None:
+def test_malformed_unit_names_raise_a_request_error(text: str) -> None:
     with pytest.raises(UnitRefError) as info:
-        parse_unit_ref(namespace, text)
+        parse_unit_ref(text)
     assert isinstance(info.value, RequestError)
     assert info.value.user_message()[0] == 400
 
 
 def test_range_is_not_checked_here() -> None:
-    """Whether the layer and index exist is a check against the model."""
-    assert parse_unit_ref("neuron", "L999n123456") == NeuronRef(999, 123456)
+    """Whether the layer and index exist, and a head's letter is its
+    layer's, is a check against the model."""
+    assert parse_unit_ref("L999/mlp123456") == MlpNeuronRef(999, 123456)
+    assert parse_unit_ref("L0/V3") == HeadRef(0, 3, deltanet=True)
 
 
 def test_refs_are_frozen_ordered_and_distinct_by_kind() -> None:
-    assert sorted([NeuronRef(2, 1), NeuronRef(1, 5)]) == [NeuronRef(1, 5), NeuronRef(2, 1)]
-    assert NeuronRef(1, 2) != HeadRef(1, 2)
-    assert NeuronRef(1, 2) != AttnNeuronRef(1, 2)
-    assert len({NeuronRef(1, 2), NeuronRef(1, 2), HeadRef(1, 2), ExpertRef(1, 2)}) == 3
+    assert sorted([MlpNeuronRef(2, 1), MlpNeuronRef(1, 5)]) == [MlpNeuronRef(1, 5), MlpNeuronRef(2, 1)]
+    assert MlpNeuronRef(1, 2) != HeadRef(1, 2)
+    assert MlpNeuronRef(1, 2) != OvNeuronRef(1, 2)
+    assert HeadRef(1, 2) != HeadRef(1, 2, deltanet=True)
+    assert len({MlpNeuronRef(1, 2), MlpNeuronRef(1, 2), HeadRef(1, 2), ExpertRef(1, 2)}) == 3
     with pytest.raises(AttributeError):
-        NeuronRef(1, 2).layer = 3  # type: ignore[misc]
+        MlpNeuronRef(1, 2).layer = 3  # type: ignore[misc]
 
 
-def test_unit_namespaces_are_reserved() -> None:
-    assert UNIT_NAMESPACES == {"neuron", "head", "attn", "query", "expert"}
-    assert UNIT_NAMESPACES <= RESERVED_NAMESPACES
+def test_a_units_layer_is_a_reserved_namespace() -> None:
+    assert UNIT_KINDS == {"mlp", "head", "ov", "qk", "expert"}
+    assert RESERVED_NAMESPACES == {"jlens", "sae", "slens"}
+    assert is_unit_namespace("L8") and is_unit_namespace("L0")
+    assert not is_unit_namespace("l8") and not is_unit_namespace("L") and not is_unit_namespace("neuron")
+    assert is_reserved_namespace("L12") and is_reserved_namespace("jlens")
+    assert not is_reserved_namespace("neuron")

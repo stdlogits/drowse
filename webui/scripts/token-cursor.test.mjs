@@ -59,13 +59,13 @@ try {
   assert.equal(cursor.canStep(-1), false);
 
   // A unit or probe selected: the cursor rests on the last token.
-  selection.select({ kind: "unit", id: "neuron/L1n1" });
+  selection.select({ kind: "unit", id: "L1/mlp1" });
   assert.deepEqual(at(), { turnIdx: 0, seg: "response", tokenIdx: 0 });
   // Whole reply: the reply after the prompt the cursor rested in, not the latest.
   cursor.showWholeReply();
   assert.equal(tokenCursor.at, null);
   assert.equal(tokenCursor.reply.turnIdx, 1);
-  assert.deepEqual(selection.selection.current, { kind: "unit", id: "neuron/L1n1" }, "the unit stays selected");
+  assert.deepEqual(selection.selection.current, { kind: "unit", id: "L1/mlp1" }, "the unit stays selected");
 
   // A token selected in the workbench is the cursor (a fresh selection, not a step).
   selection.select({ kind: "token", params: { turnIdx: 3, tokenIdx: 0 } });
@@ -95,7 +95,7 @@ try {
   // After Clear chat and a new reply, the rooms opened at a token of the new reply nobody selected.
   // The position holds only while its turn holds the node it was made on.
   selection.select({ kind: "token", params: { turnIdx: 1, tokenIdx: 1 } });
-  selection.select({ kind: "unit", id: "neuron/L1n3" });
+  selection.select({ kind: "unit", id: "L1/mlp3" });
   selection.clearSelection();
   assert.deepEqual(at(), { turnIdx: 1, seg: "response", tokenIdx: 1 }, "resting on the token while nothing is selected");
   chatLog.turns = [];

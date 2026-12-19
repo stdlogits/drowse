@@ -383,12 +383,13 @@ class TestAblationPerformance:
             n_layers, d_ff = spec.n_layers, spec.d_ff
             n_heads = spec.blocks[0].n_heads
             neurons = [
-                f"!neuron/L{layer}n{(97 * layer) % d_ff}"
+                f"!L{layer}/mlp{(97 * layer) % d_ff}"
                 for layer in range(2, n_layers, max(1, (n_layers - 2) // 8))
             ][:8]
+            # A head's name says its layer's kind (Q, or V on a DeltaNet layer).
             heads = [
-                f"!head/L{n_layers // 3}h{1 % n_heads}",
-                f"!head/L{2 * n_layers // 3}h{5 % n_heads}",
+                f"!{session.units.runtime.ref('head', n_layers // 3, 1 % n_heads)}",
+                f"!{session.units.runtime.ref('head', 2 * n_layers // 3, 5 % n_heads)}",
             ]
             assert len(neurons) == 8
             expr = " + ".join(neurons + heads)

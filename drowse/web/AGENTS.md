@@ -294,8 +294,8 @@ runtime service method needs a `RUNTIME_SERVICE_CATALOGUE` entry there.
 
 - **Expression.** `lib/expression.ts` only serializes; the server grammar is the only parser.
   Order: subspace terms (shared `subspaceAlong`), projections (`α base~onto` / `α base|onto`),
-  `jlens/`/`slens/` atoms, `sae/` atoms, units (`neuron/...` pushed or silenced, `head/...`
-  only silenced), manifold terms (own `along[,onto]`). Timing is `trigger` (five presets, or
+  `jlens/`/`slens/` atoms, `sae/` atoms, units (MLP and OV neurons, `L8/mlp344`, pushed or silenced; heads,
+  experts and QK neurons, `L20/Q17`, only silenced), manifold terms (own `along[,onto]`). Timing is `trigger` (five presets, or
   `FIRST_N`/`AFTER_N` with `tokens`) plus `gate` (probe key, comparison, threshold);
   `triggerClause` writes it as `_trigger_name` does. A term's `layers` is its `{...}` clause
   (`lib/steering/layers.ts` mirrors `format_layer_indices`); a unit carries its layer and writes

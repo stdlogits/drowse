@@ -41,11 +41,11 @@ export type BareAtom =
 | { kind: "name"; namespace: string; manifold_name: string; pole_label: string }
 | { kind: "pole"; canonical: string; variant: string };
 export interface MergeTerm { namespace: string; name: string; variant: string; coeff: number }
-export interface UnitRef { namespace: string; layer: number; index: number; name: string; qualified: string }
+export interface UnitRef { kind: "mlp" | "head" | "ov" | "qk" | "expert"; layer: number; index: number; deltanet: boolean; name: string }
 export type LayerSelector = readonly number[] | string | null;
 export interface Constants {
     DEFAULT_COEFF: number; DEFAULT_ABLATION_COEFF: number; MANIFOLD_COMPOSE_MSG: string;
-    UNIT_NAMESPACES: string[]; RESERVED_NAMESPACES: string[]; SAMPLE_COUNT: number; MAX_LAYER: number;
+    RESERVED_NAMESPACES: string[]; SAMPLE_COUNT: number; MAX_LAYER: number;
     PROGRAM_FORMAT: number; PROGRAM_JSON_VERSION: number; HOOK_WIRE_FORMAT: number;
     SUBSPACE_GAIN: number; MANIFOLD_ALONG_GAIN: number;
     MANIFOLD_ONTO_GAIN: number; CURVED_ORTHO_TOL: number; NORM_CAP: number;
@@ -99,8 +99,7 @@ export interface MelatoninSites { dModel: number; layers: LayerSites[]; residual
 export type SparseDown = LayerMap<LayerMap<ArrayLike<number>>>;
 /** Where one of the program's reads lands in a forward's readback, by read tag. */
 export type WireRead =
-| { kind: "unit"; unit: { kind: "neuron" | "head" | "attn" | "query" | "expert"; layer: number; index: number };
-tag: string; proj_tag: string | null }
+| { kind: "unit"; unit: string; tag: string; proj_tag: string | null }
 | { kind: "residual"; layers: [number, string][] }
 | { kind: "unbound" };
 /** A state slot the wire declares in `state_slots` (melatonin allocates it zeroed; `Session.reset` zeroes it). */
@@ -126,9 +125,11 @@ export interface HeadGramOptions {
  *  positions `[firstPosition, firstPosition + rows)`. Positions `< 1` are sink/unproduced. */
 export interface ActivitySpan { firstRow: number; rows: number; firstPosition: number }
 /** One requested per-token trace `(kind, layer, index)`. */
-export interface ActivityTrace { kind: "neuron" | "head"; layer: number; index: number }
+export interface ActivityTrace { kind: "mlp" | "head"; layer: number; index: number }
 /** Per-layer scales, head write Grams and dimensions for unit-activity replay. */
 export interface ActivityLayer {
+    /** A Gated DeltaNet layer: its heads are V heads (`L21/V19`). */
+    deltanet: boolean;
     dFf: number;
     nHeads: number;
     headDim: number;
@@ -150,7 +151,7 @@ export interface ActivityPlan {
 /** One decoded unit peak (native `ActivityPeak`, plus `rank = |peak|`). */
 export interface ActivityPeak {
     unit: string;
-    kind: "neuron" | "head";
+    kind: "mlp" | "head";
     layer: number;
     index: number;
     peak: number;
@@ -689,7 +690,7 @@ export class UnitGate {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * `kind` a unit namespace; `scale` `[plus, minus]` for a neuron or an
+     * `kind` a unit kind (`mlp`, `head`, `ov`, `expert`); `scale` `[plus, minus]` for an MLP neuron or an
      * OV neuron, `[scale]` for an expert or a head; a head's square
      * `gram` (row-major, or its rows) and its normed mixer output's
      * `[dim, eps]`.
@@ -917,10 +918,10 @@ export function parseGateRef(key: string): GateRef;
 export function parseLayerSelector(text?: string | null, allow_sample?: boolean | null): number[] | "all" | "workspace" | "sample" | null;
 
 /**
- * `{namespace, layer, index, name, qualified}` of a unit name
- * (`neuron`, `l8N0344` is `neuron/L8n344`).
+ * `{kind, layer, index, deltanet, name}` of a unit's name (`L08/mlp0344`
+ * is `L8/mlp344`).
  */
-export function parseUnitRef(namespace: string, text: string): UnitRef;
+export function parseUnitRef(text: string): UnitRef;
 
 /**
  * A lens atom's read covectors `{layer: D values}` raised to its steering
@@ -1158,7 +1159,7 @@ export interface InitOutput {
     readonly parseExpr: (a: number, b: number, c: number) => [number, number, number];
     readonly parseGateRef: (a: number, b: number) => [number, number, number];
     readonly parseLayerSelector: (a: number, b: number, c: number) => [number, number, number];
-    readonly parseUnitRef: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly parseUnitRef: (a: number, b: number) => [number, number, number];
     readonly program_controls: (a: number) => [number, number, number];
     readonly program_dModel: (a: number) => number;
     readonly program_format: (a: number) => number;

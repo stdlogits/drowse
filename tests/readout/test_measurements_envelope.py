@@ -491,25 +491,25 @@ class TestUnitsChannel:
             unit="activation_over_scale",
             per_layer={8: -1.5},
             depth=DepthSummary(center=(0.25,), spread=(0.0,), basis="single_layer"),
-            meta={"unit": "neuron/L8n344", "activation": -0.75},
+            meta={"unit": "L8/mlp344", "activation": -0.75},
         )
 
     def test_channel_keys_and_scores(self) -> None:
         env = build_measurements(
             scope="aggregate",
-            units_readings={"neuron/L8n344": self._reading()},
-            steering="!head/L2h1",
+            units_readings={"L8/mlp344": self._reading()},
+            steering="!L2/Q1",
         )
         assert env is not None
         assert set(env["instruments"]) == {"units"}
         channel = env["instruments"].get("units")
         assert channel is not None
         assert set(channel) == {"binding", "readings"}
-        assert channel["binding"] == {"source": None, "steering": "!head/L2h1"}
-        reading = channel["readings"]["neuron/L8n344"]
+        assert channel["binding"] == {"source": None, "steering": "!L2/Q1"}
+        reading = channel["readings"]["L8/mlp344"]
         assert set(reading) == {"value", "unit", "per_layer", "depth", "meta"}
-        assert reading.get("meta") == {"unit": "neuron/L8n344", "activation": -0.75}
-        assert env.get("scores") == {"neuron/L8n344": -1.5}
+        assert reading.get("meta") == {"unit": "L8/mlp344", "activation": -0.75}
+        assert env.get("scores") == {"L8/mlp344": -1.5}
 
     def test_no_units_readings_no_channel(self) -> None:
         env = build_measurements(scope="token", units_readings={})
@@ -548,7 +548,7 @@ class TestTokenRow:
             sae_features=[(42, 3.5123456, "fruit", 121.1)] if token else None,
             sae_source="saelens:scope",
             sae_layer=14,
-            units_readings={"neuron/L8n344": TestUnitsChannel._reading()},
+            units_readings={"L8/mlp344": TestUnitsChannel._reading()},
             steering="0.3 formal.casual",
         )
         assert env is not None
@@ -568,7 +568,7 @@ class TestTokenRow:
         assert tuple(reading) == ROW_GEOMETRY_KEYS
         assert reading == {"fraction": 0.42, "coords": [0.61, -0.2]}
         assert row["scores"] == env["scores"]
-        assert set(row["scores"]) == {"formal.casual", "jlens/fake", "sae/548", "neuron/L8n344"}
+        assert set(row["scores"]) == {"formal.casual", "jlens/fake", "sae/548", "L8/mlp344"}
 
     def test_a_row_without_geometry_keeps_its_scores(self) -> None:
         from drowse.readout.measurements import token_row_measurements
@@ -602,7 +602,7 @@ class TestTokenRow:
         assert readout.get("layers", [])[0]["tokens"][0]["logprob"] == float(
             f"{math.log(0.78):.6g}",
         )
-        assert set(inst["units"]["readings"]["neuron/L8n344"]) == {
+        assert set(inst["units"]["readings"]["L8/mlp344"]) == {
             "value", "unit", "per_layer", "depth", "meta",
         }
         assert inst["lens"]["binding"] == {
@@ -625,8 +625,8 @@ class TestTokenRow:
         assert reading["nearest"] == [["formal", 1.25]]
         assert inst["lens"]["readout"]["aggregate"][0]["strength"] == 0.412346
         assert inst["sae"]["readout"]["features"][0]["activation"] == 3.51235
-        assert inst["units"]["readings"]["neuron/L8n344"].get("meta") == {
-            "unit": "neuron/L8n344", "activation": -0.75,
+        assert inst["units"]["readings"]["L8/mlp344"].get("meta") == {
+            "unit": "L8/mlp344", "activation": -0.75,
         }
         geometry = _geometry_reading()
         geometry.fraction = 0.123456789

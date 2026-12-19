@@ -23,9 +23,9 @@ from drowse.model.units import (
     Pole, head_read_rows, head_write_matrix, neuron_read, neuron_read_rows, neuron_reads, neuron_write,
     neuron_writes,
 )
-from drowse.naming import HeadRef, NeuronRef
+from drowse.naming import HeadRef, MlpNeuronRef
 from drowse.units.reads import (
-    HeadRead, NeuronRead, PlaceRead, copy_score, full_logits, logit_moments, own_token_z, token_logits,
+    HeadRead, MlpNeuronRead, PlaceRead, copy_score, full_logits, logit_moments, own_token_z, token_logits,
 )
 from tests.support.anatomy import lay
 
@@ -101,8 +101,8 @@ def test_neuron_writes_and_fires_on_by_hand(lensed: Any) -> None:
     spec = model_spec(session.model)
     L, n = 1, 5
     block = spec.blocks[L]
-    read = cast(NeuronRead, session.units.read(f"neuron/L{L}n{n}", k=4))
-    assert read.ref == NeuronRef(layer=L, index=n)
+    read = cast(MlpNeuronRead, session.units.read(f"L{L}/mlp{n}", k=4))
+    assert read.ref == MlpNeuronRef(layer=L, index=n)
     w = neuron_write(lay(block), n)
     w_s, w_r = kind_weights(len(session.layers), session.lens.band)[L]
     poles: tuple[tuple[Pole, float], ...] = (("+", 1.0), ("-", -1.0))
@@ -137,7 +137,7 @@ def test_unit_rows_take_the_lens_direction_read(lensed: Any) -> None:
     session, _r, _s = lensed
     spec = model_spec(session.model)
     L, n = 1, 5
-    read = cast(NeuronRead, session.units.read(f"neuron/L{L}n{n}", k=4))
+    read = cast(MlpNeuronRead, session.units.read(f"L{L}/mlp{n}", k=4))
     w = neuron_write(lay(spec.blocks[L]), n)
     direction = session.lens.read(w, L, "out", of="direction", k=4)
     residual = session.lens.read(w, L, "out", of="residual", k=4)
@@ -157,7 +157,7 @@ def test_neuron_scalars_by_hand(lensed: Any) -> None:
     spec = model_spec(session.model)
     L, n = 2, 9
     block = spec.blocks[L]
-    read = cast(NeuronRead, session.units.read(f"neuron/L{L}n{n}"))
+    read = cast(MlpNeuronRead, session.units.read(f"L{L}/mlp{n}"))
     w = neuron_write(lay(block), n)
     a = block.mlp.gate.weight.detach().float()[n] * block.mlp_in_norm.gain()
     b = block.mlp.up.weight.detach().float()[n] * block.mlp_in_norm.gain()
@@ -191,7 +191,7 @@ def test_neuron_scalars_by_hand(lensed: Any) -> None:
 def test_last_layer_write_reads_the_logit_lens(lensed: Any) -> None:
     session, _r, _s = lensed
     last = len(session.layers) - 1
-    read = cast(NeuronRead, session.units.read(f"neuron/L{last}n0", k=3))
+    read = cast(MlpNeuronRead, session.units.read(f"L{last}/mlp0", k=3))
     w = neuron_write(lay(model_spec(session.model).blocks[last]), 0)
     writes = read.poles[0].writes
     assert writes.r.present and writes.r.lens == "logit"
@@ -206,7 +206,7 @@ def test_hidden_hubs_rank_by_the_layer_contrast(lensed: Any) -> None:
     spec = model_spec(session.model)
     L, n = 1, 3
     block = spec.blocks[L]
-    read = cast(NeuronRead, session.units.read(f"neuron/L{L}n{n}", k=5, hide_hubs=True))
+    read = cast(MlpNeuronRead, session.units.read(f"L{L}/mlp{n}", k=5, hide_hubs=True))
     keep = _keep(session)
     writes = neuron_writes(lay(block)).T          # [f, d]
     # R: the lens logits of every + write, z-scored per token across the layer.
@@ -242,17 +242,17 @@ def test_hidden_hubs_rank_by_the_layer_contrast(lensed: Any) -> None:
 def test_contrast_cache_persists_and_follows_the_lens(lensed: Any) -> None:
     session, _r, _s = lensed
     reader = session.units.reads
-    first = session.units.read("neuron/L1n2", hide_hubs=True).to_dict()
+    first = session.units.read("L1/mlp2", hide_hubs=True).to_dict()
     from drowse.units.reads import contrast_dir
 
     shards = sorted(p.relative_to(contrast_dir(session.model_id)) for p in contrast_dir(session.model_id).rglob("L*.safetensors"))
     assert len(shards) == 4  # R and S, writes and fires, layer 1
     reader.contrast.clear()
-    assert session.units.read("neuron/L1n2", hide_hubs=True).to_dict() == first
+    assert session.units.read("L1/mlp2", hide_hubs=True).to_dict() == first
     # A new S lens (another identity) builds new S shards; R's are reused.
     _install_lens(session, "S", seed=7, last_out=True)
     session.lens.select_source("local:s")
-    session.units.read("neuron/L1n2", hide_hubs=True)
+    session.units.read("L1/mlp2", hide_hubs=True)
     after = list(contrast_dir(session.model_id).rglob("L*.safetensors"))
     assert len(after) == 6
 
@@ -277,14 +277,14 @@ def test_unit_reads_follow_a_token_mask_change(lensed: Any) -> None:
     # with hidden hubs subtracted an old-mask mean from a new-mask z (a size
     # mismatch, a 500).
     session, _r, _s = lensed
-    session.units.read("neuron/L1n2", hide_hubs=True)
-    session.units.read("head/L1h2", k=3, hide_hubs=True)
+    session.units.read("L1/mlp2", hide_hubs=True)
+    session.units.read("L1/Q2", k=3, hide_hubs=True)
     _count_some_tokens(session, dropped=9)
-    neuron = session.units.read("neuron/L1n2", hide_hubs=True).to_dict()
-    head = session.units.read("head/L1h2", k=3, hide_hubs=True).to_dict()
+    neuron = session.units.read("L1/mlp2", hide_hubs=True).to_dict()
+    head = session.units.read("L1/Q2", k=3, hide_hubs=True).to_dict()
     session.units.reads.contrast.clear()
-    assert session.units.read("neuron/L1n2", hide_hubs=True).to_dict() == neuron
-    assert session.units.read("head/L1h2", k=3, hide_hubs=True).to_dict() == head
+    assert session.units.read("L1/mlp2", hide_hubs=True).to_dict() == neuron
+    assert session.units.read("L1/Q2", k=3, hide_hubs=True).to_dict() == head
 
 
 def test_token_logits_match_the_readout(lensed: Any) -> None:
@@ -330,7 +330,7 @@ def test_head_ov_copies_and_copy_score_by_hand(lensed: Any) -> None:
     spec = model_spec(session.model)
     L, h = 2, 1
     block = spec.blocks[L]
-    read = cast(HeadRead, session.units.read(f"head/L{L}h{h}", k=4))
+    read = cast(HeadRead, session.units.read(f"L{L}/Q{h}", k=4))
     assert read.kv_head == block.attn.kv_head(h)
     keep = _keep(session)
     kept = keep.nonzero().squeeze(1)
@@ -367,7 +367,7 @@ def test_head_inputs_by_hand(lensed: Any) -> None:
     spec = model_spec(session.model)
     L, h = 2, 3
     block = spec.blocks[L]
-    read = cast(HeadRead, session.units.read(f"head/L{L}h{h}", k=4))
+    read = cast(HeadRead, session.units.read(f"L{L}/Q{h}", k=4))
     keep = _keep(session)
     kept = keep.nonzero().squeeze(1)
     X = _centred(session)[kept] @ s.matrix(L - 1, "out").T
@@ -389,7 +389,7 @@ def test_head_inputs_by_hand(lensed: Any) -> None:
         transposed = _energy_z(unembed @ J.T, P).topk(4).values
         assert not torch.allclose(transposed, _energy_z(Y, P).topk(4).values, rtol=1e-3)
     # A head at L0 reads the embedding: S over ẽ, no R read.
-    first = cast(HeadRead, session.units.read("head/L0h0", k=2))
+    first = cast(HeadRead, session.units.read("L0/Q0", k=2))
     assert first.inputs["key"].s.lens == "embedding" and not first.inputs["key"].r.present
     z = _energy_z(_centred(session)[kept], head_read_rows(spec.blocks[0], 0).key)
     assert _ids(first.inputs["key"].s) == [kept[i].item() for i in z.topk(2).indices]
@@ -411,7 +411,7 @@ def test_a_head_read_streams_the_vocabulary_through_small_factors(
     from drowse.units.reads import contrast_dir
 
     session, _r, _s = lensed
-    expected = cast(HeadRead, session.units.read("head/L2h1", k=4, hide_hubs=True)).to_dict()
+    expected = cast(HeadRead, session.units.read("L2/Q1", k=4, hide_hubs=True)).to_dict()
     session.units.reads.contrast.clear()
     shutil.rmtree(contrast_dir(session.model_id))
     monkeypatch.setattr(reads_module, "VOCAB_CHUNK", 16)
@@ -429,7 +429,7 @@ def test_a_head_read_streams_the_vocabulary_through_small_factors(
             return out
 
     with Shapes():
-        got = cast(HeadRead, session.units.read("head/L2h1", k=4, hide_hubs=True)).to_dict()
+        got = cast(HeadRead, session.units.read("L2/Q1", k=4, hide_hubs=True)).to_dict()
     wide = [
         shape for shape in shapes
         if shape and max(shape) >= n_vocab and math.prod(shape) >= n_vocab * width // 2
@@ -452,7 +452,7 @@ def test_head_hidden_hubs_contrast_across_heads(lensed: Any) -> None:
     spec = model_spec(session.model)
     L, h = 1, 2
     block = spec.blocks[L]
-    read = cast(HeadRead, session.units.read(f"head/L{L}h{h}", k=3, hide_hubs=True))
+    read = cast(HeadRead, session.units.read(f"L{L}/Q{h}", k=3, hide_hubs=True))
     kept = _keep(session).nonzero().squeeze(1)
     E = _centred(session)[kept]
     X = E @ s.matrix(L - 1, "out").T
@@ -463,7 +463,7 @@ def test_head_hidden_hubs_contrast_across_heads(lensed: Any) -> None:
     assert _ids(read.copies.s) == [kept[i].item() for i in zc.topk(3).indices]
     # Regression: inputs never contrast across heads (a KV group's heads share
     # key and value rows, so every token saturated at one z); they stay raw.
-    raw = cast(HeadRead, session.units.read(f"head/L{L}h{h}", k=3))
+    raw = cast(HeadRead, session.units.read(f"L{L}/Q{h}", k=3))
     for role in ("query", "key", "value"):
         assert read.inputs[role].hubs == "shown" and read.inputs[role].s.unit == "energy_z"
         assert read.inputs[role].to_dict() == raw.inputs[role].to_dict()
@@ -529,7 +529,7 @@ def test_find_recovers_a_neuron_write(lensed: Any) -> None:
     found = session.units.find(w, layer=L, k=3).to_dict()
     row = found["layers"][str(L)]
     assert row["share"] == pytest.approx(1.0, abs=1e-4)
-    assert row["neurons"][0]["unit"] == f"neuron/L{L}n{n}" and row["neurons"][0]["pole"] == "+"
+    assert row["neurons"][0]["unit"] == f"L{L}/mlp{n}" and row["neurons"][0]["pole"] == "+"
     negative = session.units.find(-w, layer=L, k=1).to_dict()["layers"][str(L)]["neurons"][0]
     assert negative["pole"] == "-" and negative["coeff"] < 0
     # A selector goes through the lens decomposition's neurons dictionary.
@@ -671,25 +671,27 @@ def test_refusals(lensed: Any) -> None:
     from drowse.model.units import UnitIndexError
 
     with pytest.raises(UnitIndexError, match="outside"):
-        session.units.read("neuron/L1n9999")
-    with pytest.raises(RequestError, match="neuron/L"):
+        session.units.read("L1/mlp9999")
+    with pytest.raises(RequestError, match="names no unit; write L<layer>/"):
         session.units.read("jlens/a")
+    with pytest.raises(RequestError, match="names no unit; write L<layer>/"):
+        session.units.read("neuron/L1n1")
     with pytest.raises(RequestError, match="k must be"):
-        session.units.read("neuron/L1n1", k=0)
+        session.units.read("L1/mlp1", k=0)
     with pytest.raises(RequestError, match="layer"):
         session.units.find(torch.ones(32))
 
 
 def test_reads_without_lenses_are_absent_halves(make_tiny_session: Any) -> None:
     session = make_tiny_session()
-    read = cast(NeuronRead, session.units.read("neuron/L1n0"))
+    read = cast(MlpNeuronRead, session.units.read("L1/mlp0"))
     writes: PlaceRead = read.poles[0].writes
     assert not writes.r.present and not writes.s.present
-    head = cast(HeadRead, session.units.read("head/L1h0"))
+    head = cast(HeadRead, session.units.read("L1/Q0"))
     assert not head.copies.r.present and "S lens" in str(head.copies.r.absent)
     payload = head.to_dict()
     assert payload["kind"] == "head" and payload["inputs"]["query"]["s"]["absent"]
-    assert HeadRef(layer=1, index=0).qualified == payload["unit"]
+    assert str(HeadRef(layer=1, index=0)) == payload["unit"]
 
 
 @pytest.mark.skipif(not torch.backends.mps.is_available(), reason="needs MPS")
@@ -752,7 +754,7 @@ def test_gemma4_head_reads_go_through_the_head_norms(tmp_path: Path) -> None:
         block = spec.blocks[L]
         attn = block.attn
         assert attn.v_norm is not None and not attn.v_norm.weighted and attn.q_norm is not None
-        read = cast(HeadRead, session.units.read(f"head/L{L}h{h}", k=4))
+        read = cast(HeadRead, session.units.read(f"L{L}/Q{h}", k=4))
 
         whitener = session.whitener
         centred, _small, _ridge = whitener.woodbury_factors(L - 1, device=torch.device("cpu"), dtype=torch.float32)
@@ -793,7 +795,7 @@ def test_gemma4_head_reads_go_through_the_head_norms(tmp_path: Path) -> None:
             assert _ids(read.inputs[role].s) == [kept[i].item() for i in z.topk(4).indices]
 
         # At L0 the norms average over the kept tokens' embeddings.
-        first = cast(HeadRead, session.units.read("head/L0h1", k=3))
+        first = cast(HeadRead, session.units.read("L0/Q1", k=3))
         block0 = spec.blocks[0]
         embedded = session.model.get_input_embeddings().weight.detach().float()[kept] * emb.scale
         D0 = _mean_norm_derivative(block0, "value", embedded)[block0.attn.kv_head(1)]
@@ -828,7 +830,7 @@ def test_head_norms_need_the_neutral_residuals(tmp_path: Path) -> None:
             exclusive=exclusive, catalog=reads.catalog, weights=lambda: "weights",
         )
         with pytest.raises(WhitenerError, match="neutral residuals at L0"):
-            bare.read("head/L1h0")
-        assert session.units.read("head/L1h0").to_dict()["kind"] == "head"
+            bare.read("L1/Q0")
+        assert session.units.read("L1/Q0").to_dict()["kind"] == "head"
     finally:
         factory.close()

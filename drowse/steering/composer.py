@@ -486,7 +486,7 @@ class SteeringComposer:
         stack mutation then is callback re-entry and is refused.
         ``on_prefill_steering_change`` runs when a push or pop leaves the
         prompt prefill steered (the cached prefix is unsteered).  ``units``
-        resolves ``!neuron/…`` / ``!head/…`` ablation sites (``None``: unit
+        resolves unit ablation sites (``!L8/mlp344``, ``!L20/Q17``) (``None``: unit
         ablation is unavailable, a 422 at composition).
         """
         self._units = units
@@ -546,7 +546,7 @@ class SteeringComposer:
         ``stacklevel`` frames above this call.
 
         Resolution loads artifacts onto the device and may read the model (a
-        ``jlens/`` or ``neuron/`` atom), so it holds the exclusive model lock
+        ``jlens/`` atom or a unit), so it holds the exclusive model lock
         the way :meth:`push` does: a resolve from another thread waits for an
         in-flight model op instead of sharing the device with it.
         """

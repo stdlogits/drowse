@@ -46,7 +46,7 @@
   });
   function unitChipLabel(name: string, entry: SteerEntry): string | null {
     if (entry.mode !== "unit") return null;
-    const unitKind = unitKindOf(name) ?? "neuron";
+    const unitKind = unitKindOf(name) ?? "mlp";
     const pole = !isPoled(unitKind) || entry.ablate || entry.alpha >= 0 ? "+" : "-";
     return unitLabels.label(name, unitKind, pole)?.text ?? unitTermLabel(name, entry);
   }

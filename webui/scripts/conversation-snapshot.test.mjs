@@ -323,23 +323,23 @@ try {
   // Unit terms: a neuron pushed either pole or ablated, a head only ablated; the reference exact.
   const unitRows = structuredClone(snapshot);
   unitRows.steerRack.push(
-    { name: "neuron/L31n4410", mode: "unit", ablate: false, alpha: -0.2, trigger: "BOTH", enabled: true },
-    { name: "head/L28h12", mode: "unit", ablate: true, alpha: 1, trigger: "RESPONSE", enabled: true },
+    { name: "L31/mlp4410", mode: "unit", ablate: false, alpha: -0.2, trigger: "BOTH", enabled: true },
+    { name: "L28/Q12", mode: "unit", ablate: true, alpha: 1, trigger: "RESPONSE", enabled: true },
   );
   assert.equal(isConversationSnapshot(unitRows, Object.keys(samplingState)), true);
   const unitPlan = buildConversationImportPlan(unitRows);
-  assert.match(unitPlan.steeringExpression, /- 0\.2 neuron\/L31n4410 \+ !head\/L28h12@response/);
+  assert.match(unitPlan.steeringExpression, /- 0\.2 L31\/mlp4410 \+ !L28\/Q12@response/);
   for (const [name, ablate, alpha] of [
-    ["head/L28h12", false, 0.2], ["neuron/L31h4", true, 0.2], ["neuron/L031n4", false, 0.2], ["unit/L1n2", true, 0.2],
+    ["L28/Q12", false, 0.2], ["L31/Mlp4", true, 0.2], ["L031/mlp4", false, 0.2], ["neuron/L1n2", true, 0.2],
     // An ablation blends toward the neutral mean; a negative α would amplify the unit instead.
-    ["neuron/L30n637", true, -0.2], ["head/L28h12", true, -1],
+    ["L30/mlp637", true, -0.2], ["L28/Q12", true, -1],
   ]) {
     const bad = structuredClone(snapshot);
     bad.steerRack.push({ name, mode: "unit", ablate, alpha, trigger: "BOTH", enabled: true });
     assert.equal(isConversationSnapshot(bad, Object.keys(samplingState)), false, `${name} ${ablate} ${alpha}`);
   }
   const blend = structuredClone(snapshot);
-  blend.steerRack.push({ name: "neuron/L30n637", mode: "unit", ablate: true, alpha: 0.5, trigger: "BOTH", enabled: true });
+  blend.steerRack.push({ name: "L30/mlp637", mode: "unit", ablate: true, alpha: 0.5, trigger: "BOTH", enabled: true });
   assert.equal(isConversationSnapshot(blend, Object.keys(samplingState)), true, "a partial ablation blends");
 
   const oldVersion = structuredClone(snapshot);

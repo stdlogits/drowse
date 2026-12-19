@@ -357,7 +357,7 @@ def test_the_reading_scale_is_soft_over_the_layers_typical_scale() -> None:
 def test_the_neutral_floor_does_not_collapse_with_the_layer() -> None:
     """Regression (Qwen3-8B): the neutral L2's median act_top was 0.0024 with
     4,856 of 24,576 poles at 0, so a floor of a quarter of the layer's median
-    read L2n7950+ (neutral act_top 0, catalog 0.867) at 849.  Over the
+    read L2 mlp7950 + (neutral act_top 0, catalog 0.867) at 849.  Over the
     neutral statistics the floor's base is the larger of the layer's and the
     model's typical scale; a layer above the model's keeps its own."""
     from drowse.units.stats import SCALE_FLOOR_SHARE, LayerUnitStats, UnitStats

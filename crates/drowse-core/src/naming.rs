@@ -11,22 +11,24 @@ use crate::error::{CoreError, ErrorKind, Result};
 /// Joins the two poles of a bipolar concept (`formal.casual`).
 pub const BIPOLAR_SEP: char = '.';
 
-/// The unit namespaces, one per kind neuron-lens catalogs, sorted.
-pub const UNIT_NAMESPACES: [&str; 5] = ["attn", "expert", "head", "neuron", "query"];
-
 /// Namespaces whose atoms name instrument units (J-/S-lens tokens, SAE
-/// features, the model's units), not fitted concepts: their names skip slug
-/// canonicalization and take no variant, and no manifold may live under one.
-pub const RESERVED_NAMESPACES: [&str; 8] = [
-    "attn", "expert", "head", "jlens", "neuron", "query", "sae", "slens",
-];
+/// features), not fitted concepts: their names skip slug canonicalization and
+/// take no variant, and no manifold may live under one. A unit namespace, a
+/// layer (`L8/`), is reserved too: [`is_reserved_namespace`].
+pub const RESERVED_NAMESPACES: [&str; 3] = ["jlens", "sae", "slens"];
 
+/// A unit atom's namespace is its layer, `L<digits>` (`L8/mlp344`), as
+/// neuron-lens.com addresses units.
 pub fn is_unit_namespace(namespace: &str) -> bool {
-    UNIT_NAMESPACES.contains(&namespace)
+    namespace.strip_prefix('L').is_some_and(is_digits)
 }
 
 pub fn is_reserved_namespace(namespace: &str) -> bool {
-    RESERVED_NAMESPACES.contains(&namespace)
+    RESERVED_NAMESPACES.contains(&namespace) || is_unit_namespace(namespace)
+}
+
+fn is_digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Collapse every run outside `[a-z0-9]` of the lower-cased, stripped text to
@@ -60,67 +62,70 @@ pub fn canonical_concept_name(concept: &str, baseline: Option<&str>) -> String {
     }
 }
 
-/// The unit kinds neuron-lens catalogs, each with its letter in a reference
-/// (`attn/L3a165`): the letters neuron-lens.com addressed units by before it
-/// renamed its kinds (drowse maps a unit to the site's address itself).
+/// The unit kinds neuron-lens catalogs. A unit is written as neuron-lens.com
+/// addresses it, `L<layer>/<id>`: a neuron's id in lower case, its kind and
+/// index (`L8/mlp344`), a block's in capitals, named by the weights it owns
+/// (a head `L20/Q17`, an expert `L24/MLP17`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UnitKind {
-    /// An MLP neuron (`neuron/L8n344`).
-    Neuron,
-    /// A head of the token mixer (`head/L20h17`).
+    /// An MLP neuron, a coordinate of the MLP's down projection's input
+    /// (`L8/mlp344`).
+    Mlp,
+    /// A head of the token mixer: an attention layer's Q head (`L20/Q17`), a
+    /// Gated DeltaNet's V head (`L21/V19`).
     Head,
-    /// An OV neuron, a coordinate of a gated mixer's output (`attn/L3a165`).
-    Attn,
-    /// A QK neuron of a Gated DeltaNet layer (`query/L7q440`).
-    Query,
-    /// A routed expert (`expert/L5e12`).
+    /// An OV neuron, a coordinate of a gated mixer's output (`L3/ov165`).
+    Ov,
+    /// A QK neuron, a key channel of a Gated DeltaNet layer (`L7/qk440`).
+    Qk,
+    /// A routed expert, an MLP of its own (`L24/MLP17`).
     Expert,
 }
 
 impl UnitKind {
     pub const ALL: [UnitKind; 5] = [
-        UnitKind::Neuron,
+        UnitKind::Mlp,
         UnitKind::Head,
-        UnitKind::Attn,
-        UnitKind::Query,
+        UnitKind::Ov,
+        UnitKind::Qk,
         UnitKind::Expert,
     ];
 
-    pub fn namespace(self) -> &'static str {
+    /// The kind's name on the wire (`mlp`, `head`, `ov`, `qk`, `expert`).
+    pub fn name(self) -> &'static str {
         match self {
-            UnitKind::Neuron => "neuron",
+            UnitKind::Mlp => "mlp",
             UnitKind::Head => "head",
-            UnitKind::Attn => "attn",
-            UnitKind::Query => "query",
+            UnitKind::Ov => "ov",
+            UnitKind::Qk => "qk",
             UnitKind::Expert => "expert",
         }
     }
 
-    pub fn letter(self) -> char {
+    /// The kind in a message's words.
+    pub fn noun(self) -> &'static str {
         match self {
-            UnitKind::Neuron => 'n',
-            UnitKind::Head => 'h',
-            UnitKind::Attn => 'a',
-            UnitKind::Query => 'q',
-            UnitKind::Expert => 'e',
+            UnitKind::Mlp => "MLP neuron",
+            UnitKind::Head => "head",
+            UnitKind::Ov => "OV neuron",
+            UnitKind::Qk => "QK neuron",
+            UnitKind::Expert => "expert",
         }
     }
 
     pub fn example(self) -> &'static str {
         match self {
-            UnitKind::Neuron => "L8n344",
-            UnitKind::Head => "L20h17",
-            UnitKind::Attn => "L3a165",
-            UnitKind::Query => "L7q440",
-            UnitKind::Expert => "L5e12",
+            UnitKind::Mlp => "L8/mlp344",
+            UnitKind::Head => "L20/Q17",
+            UnitKind::Ov => "L3/ov165",
+            UnitKind::Qk => "L7/qk440",
+            UnitKind::Expert => "L24/MLP17",
         }
     }
 
-    pub fn from_namespace(namespace: &str) -> Option<UnitKind> {
-        UnitKind::ALL
-            .into_iter()
-            .find(|kind| kind.namespace() == namespace)
+    pub fn from_name(name: &str) -> Option<UnitKind> {
+        UnitKind::ALL.into_iter().find(|kind| kind.name() == name)
     }
 
     /// A `+` term pushes along the unit's write; a head and an expert have no
@@ -130,78 +135,111 @@ impl UnitKind {
         match self {
             UnitKind::Head => Some("a head has no single write direction"),
             UnitKind::Expert => Some("an expert has no single write direction"),
-            UnitKind::Query => {
+            UnitKind::Qk => {
                 Some("a QK neuron writes its layer's recurrent state, not the residual")
             }
-            UnitKind::Neuron | UnitKind::Attn => None,
+            UnitKind::Mlp | UnitKind::Ov => None,
         }
     }
 }
 
-/// One unit: its kind, its layer and its index within the layer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+/// An id's kind token, the kind it names and whether it is a Gated
+/// DeltaNet's head. Case is part of the token: `mlp344` is an MLP neuron,
+/// `MLP17` an expert.
+const TOKENS: [(&str, UnitKind, bool); 6] = [
+    ("mlp", UnitKind::Mlp, false),
+    ("ov", UnitKind::Ov, false),
+    ("qk", UnitKind::Qk, false),
+    ("Q", UnitKind::Head, false),
+    ("V", UnitKind::Head, true),
+    ("MLP", UnitKind::Expert, false),
+];
+
+/// One unit: its kind, its layer and its index within the layer. It
+/// serializes as its name (`L8/mlp344`), which carries all four fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct UnitRef {
     pub kind: UnitKind,
     pub layer: u32,
     pub index: u32,
+    /// A head's: a Gated DeltaNet layer's V head rather than an attention
+    /// layer's Q head. False for every other kind.
+    pub deltanet: bool,
 }
 
 impl UnitRef {
-    /// The namespaced atom, `<namespace>/L<layer><letter><index>`.
-    pub fn qualified(&self) -> String {
-        format!("{}/{self}", self.kind.namespace())
+    /// The id's kind token: `mlp`, `ov`, `qk`, `Q` or `V` (a head), `MLP`
+    /// (an expert).
+    pub fn token(&self) -> &'static str {
+        TOKENS
+            .iter()
+            .find(|(_, kind, deltanet)| *kind == self.kind && *deltanet == self.deltanet)
+            .map_or("?", |(token, ..)| token)
     }
 }
 
 impl fmt::Display for UnitRef {
-    /// The canonical name, `L<layer><letter><index>`.
+    /// The canonical name, `L<layer>/<token><index>` (`L8/mlp344`).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "L{}{}{}", self.layer, self.kind.letter(), self.index)
+        write!(f, "L{}/{}{}", self.layer, self.token(), self.index)
     }
 }
 
-/// `L<digits><letter><digits>`, any letter case for the `L` and the letter,
-/// ASCII digits; `None` unless the whole text matches. A layer or index past
-/// `u32` counts as malformed.
-fn split_unit(text: &str) -> Option<(u32, char, u32)> {
-    let rest = text.strip_prefix(['L', 'l'])?;
-    let letter_at = rest.find(|c: char| !c.is_ascii_digit())?;
-    let (layer, rest) = rest.split_at(letter_at);
-    let mut chars = rest.chars();
-    let letter = chars.next()?;
-    let index = chars.as_str();
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    if !letter.is_ascii_alphabetic() || !digits(layer) || !digits(index) {
-        return None;
+impl Serialize for UnitRef {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
     }
-    Some((layer.parse().ok()?, letter, index.parse().ok()?))
 }
 
-/// Parse the name after a unit namespace (`L8n344`, any letter case, leading
-/// zeros dropped). The letter must be the namespace's. Whether the unit
-/// exists is checked against the model, not here.
-pub fn parse_unit_ref(namespace: &str, text: &str) -> Result<UnitRef> {
-    let Some(kind) = UnitKind::from_namespace(namespace) else {
-        return Err(CoreError::new(
+/// The help every malformed unit's error ends with.
+pub const UNIT_FORM: &str = "write L<layer>/ then mlp, ov or qk and a neuron's index \
+     (L8/mlp344), Q or V and a head's (L20/Q17; V on a Gated DeltaNet layer), or MLP and \
+     an expert's (L24/MLP17)";
+
+/// Parse a unit atom's namespace and name (`L8`, `mlp344`; leading zeros
+/// dropped). The kind token's case is exact. Whether the unit exists, and a
+/// head's letter matches its layer, is checked against the model, not here.
+/// A layer or index past `u32` counts as malformed.
+pub fn parse_unit_ref(namespace: &str, name: &str) -> Result<UnitRef> {
+    let malformed = || {
+        CoreError::new(
             ErrorKind::UnitRef,
-            format!(
-                "'{namespace}/' is not a unit namespace (units: {})",
-                UNIT_NAMESPACES.join(", ")
-            ),
-        ));
+            format!("'{namespace}/{name}' names no unit; {UNIT_FORM}"),
+        )
     };
-    match split_unit(text) {
-        Some((layer, letter, index)) if letter.to_ascii_lowercase() == kind.letter() => {
-            Ok(UnitRef { kind, layer, index })
-        }
-        _ => Err(CoreError::new(
+    if !is_unit_namespace(namespace) {
+        return Err(malformed());
+    }
+    let layer = namespace[1..].parse().map_err(|_| malformed())?;
+    let at = name
+        .find(|c: char| c.is_ascii_digit())
+        .unwrap_or(name.len());
+    let (token, index) = name.split_at(at);
+    let Some(&(_, kind, deltanet)) = TOKENS.iter().find(|(t, ..)| *t == token) else {
+        return Err(malformed());
+    };
+    if !is_digits(index) {
+        return Err(malformed());
+    }
+    let index = index.parse().map_err(|_| malformed())?;
+    Ok(UnitRef {
+        kind,
+        layer,
+        index,
+        deltanet,
+    })
+}
+
+/// Parse a whole unit name, `L<layer>/<id>` (`L8/mlp344`).
+pub fn parse_unit(text: &str) -> Result<UnitRef> {
+    match text.split_once('/') {
+        Some((namespace, name)) => parse_unit_ref(namespace, name),
+        None => Err(CoreError::new(
             ErrorKind::UnitRef,
-            format!(
-                "'{namespace}/{text}' is not a well-formed {namespace}/ name; write \
-                 L<layer>{}<index> (e.g. '{namespace}/{}')",
-                kind.letter(),
-                kind.example()
-            ),
+            format!("'{text}' names no unit; {UNIT_FORM}"),
         )),
     }
 }
@@ -224,17 +262,51 @@ mod tests {
 
     #[test]
     fn unit_refs() {
-        let unit = parse_unit_ref("neuron", "l08N0344").unwrap();
-        assert_eq!(unit.to_string(), "L8n344");
-        assert_eq!(unit.qualified(), "neuron/L8n344");
-        assert!(parse_unit_ref("neuron", "L8h344").is_err());
-        assert!(parse_unit_ref("neuron", "8").is_err());
-        assert!(parse_unit_ref("neuron", "L8n").is_err());
-        assert!(parse_unit_ref("neuron", "L99999999999n1").is_err());
-        let err = parse_unit_ref("bogus", "L1n1").unwrap_err();
-        assert_eq!(
-            err.message,
-            "'bogus/' is not a unit namespace (units: attn, expert, head, neuron, query)"
+        let unit = parse_unit_ref("L08", "mlp0344").unwrap();
+        assert_eq!(unit.to_string(), "L8/mlp344");
+        assert_eq!(unit.kind, UnitKind::Mlp);
+        let cases = [
+            ("L20", "Q17", UnitKind::Head, false),
+            ("L21", "V19", UnitKind::Head, true),
+            ("L3", "ov165", UnitKind::Ov, false),
+            ("L7", "qk440", UnitKind::Qk, false),
+            ("L24", "MLP17", UnitKind::Expert, false),
+        ];
+        for (ns, name, kind, deltanet) in cases {
+            let unit = parse_unit_ref(ns, name).unwrap();
+            assert_eq!((unit.kind, unit.deltanet), (kind, deltanet));
+            assert_eq!(unit.to_string(), format!("{ns}/{name}"));
+        }
+        for kind in UnitKind::ALL {
+            let (ns, name) = kind.example().split_once('/').unwrap();
+            assert_eq!(parse_unit_ref(ns, name).unwrap().kind, kind);
+        }
+        for (ns, name) in [
+            ("L8", "Mlp344"),
+            ("L8", "n344"),
+            ("L21", "QK9"),
+            ("L8", "mlp"),
+            ("L8", "344"),
+            ("l8", "mlp344"),
+            ("L", "mlp344"),
+            ("L99999999999", "mlp1"),
+        ] {
+            assert!(parse_unit_ref(ns, name).is_err(), "{ns}/{name}");
+        }
+        let err = parse_unit_ref("neuron", "L1n1").unwrap_err();
+        assert!(
+            err.message
+                .starts_with("'neuron/L1n1' names no unit; write L<layer>/")
+        );
+        assert!(is_unit_namespace("L0") && !is_unit_namespace("L") && !is_unit_namespace("l3"));
+        assert!(is_reserved_namespace("L12") && is_reserved_namespace("sae"));
+        assert!(!is_reserved_namespace("neuron"));
+        assert_eq!(parse_unit("L21/V19").unwrap().to_string(), "L21/V19");
+        assert!(
+            parse_unit("mlp344")
+                .unwrap_err()
+                .message
+                .starts_with("'mlp344' names no unit")
         );
     }
 }

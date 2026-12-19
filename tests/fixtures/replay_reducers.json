@@ -74,6 +74,7 @@
     "unsteered": {
       "layers": [
         {
+          "deltanet": false,
           "d_ff": 4,
           "n_heads": 2,
           "head_dim": 2,
@@ -106,6 +107,7 @@
           ]
         },
         {
+          "deltanet": false,
           "d_ff": 3,
           "n_heads": 2,
           "head_dim": 2,
@@ -151,12 +153,12 @@
       ],
       "traces": [
         [
-          "neuron",
+          "mlp",
           0,
           0
         ],
         [
-          "neuron",
+          "mlp",
           1,
           0
         ],
@@ -234,6 +236,7 @@
     "steered": {
       "layers": [
         {
+          "deltanet": false,
           "d_ff": 6,
           "n_heads": 4,
           "head_dim": 2,
@@ -280,6 +283,7 @@
           ]
         },
         {
+          "deltanet": false,
           "d_ff": 6,
           "n_heads": 4,
           "head_dim": 2,
@@ -326,6 +330,7 @@
           ]
         },
         {
+          "deltanet": false,
           "d_ff": 6,
           "n_heads": 4,
           "head_dim": 2,
@@ -372,6 +377,7 @@
           ]
         },
         {
+          "deltanet": false,
           "d_ff": 6,
           "n_heads": 4,
           "head_dim": 2,
@@ -428,7 +434,7 @@
       ],
       "traces": [
         [
-          "neuron",
+          "mlp",
           1,
           3
         ],
@@ -555,7 +561,7 @@
               "first_n": null,
               "after_n": 1,
               "gate": {
-                "probe": "neuron/L1n3",
+                "probe": "L1/mlp3",
                 "op": "<=",
                 "threshold": -0.25
               }
@@ -677,40 +683,40 @@
             "curve[0]": "nan",
             "curve@n1": "nan",
             "curve:fraction": "nan",
-            "neuron/L1n3": "nan",
+            "L1/mlp3": "nan",
             "jlens/#12": "nan"
           },
           {
             "curve[0]": -1.0,
             "curve@n1": -1.0,
             "curve:fraction": -1.0,
-            "neuron/L1n3": -1.0,
+            "L1/mlp3": -1.0,
             "jlens/#12": -1.0
           },
           {
             "curve[0]": 2.0,
             "curve@n1": 2.0,
             "curve:fraction": 2.0,
-            "neuron/L1n3": 2.0,
+            "L1/mlp3": 2.0,
             "jlens/#12": 2.0
           },
           {
             "curve[0]": 0.5,
             "curve@n1": 0.5,
             "curve:fraction": 0.5,
-            "neuron/L1n3": 0.5,
+            "L1/mlp3": 0.5,
             "jlens/#12": 0.5
           },
           {
             "curve[0]": 0.75,
             "curve@n1": "nan",
             "curve:fraction": -0.25,
-            "neuron/L1n3": 0.1,
+            "L1/mlp3": 0.1,
             "jlens/#12": 0.75
           },
           {
             "curve@n1": 0.0,
-            "neuron/L1n3": 0.0
+            "L1/mlp3": 0.0
           }
         ]
       },
@@ -799,6 +805,7 @@
         "op": "activity",
         "layers": [
           {
+            "deltanet": false,
             "d_ff": 4,
             "n_heads": 2,
             "head_dim": 2,
@@ -831,6 +838,7 @@
             ]
           },
           {
+            "deltanet": false,
             "d_ff": 3,
             "n_heads": 2,
             "head_dim": 2,
@@ -871,12 +879,12 @@
         ],
         "traces": [
           [
-            "neuron",
+            "mlp",
             0,
             1
           ],
           [
-            "neuron",
+            "mlp",
             0,
             1
           ]
@@ -889,6 +897,7 @@
         "op": "activity",
         "layers": [
           {
+            "deltanet": false,
             "d_ff": 4,
             "n_heads": 2,
             "head_dim": 2,
@@ -921,6 +930,7 @@
             ]
           },
           {
+            "deltanet": false,
             "d_ff": 3,
             "n_heads": 2,
             "head_dim": 2,
@@ -970,6 +980,7 @@
         "op": "activity",
         "layers": [
           {
+            "deltanet": false,
             "d_ff": 0,
             "n_heads": 1,
             "head_dim": 513,
@@ -1158,8 +1169,8 @@
       "decoded": {
         "top": [
           {
-            "unit": "neuron/L1n0",
-            "kind": "neuron",
+            "unit": "L1/mlp0",
+            "kind": "mlp",
             "layer": 1,
             "index": 0,
             "peak": 3.25,
@@ -1167,8 +1178,8 @@
             "rank": 3.25
           },
           {
-            "unit": "neuron/L1n1",
-            "kind": "neuron",
+            "unit": "L1/mlp1",
+            "kind": "mlp",
             "layer": 1,
             "index": 1,
             "peak": -3.25,
@@ -1176,8 +1187,8 @@
             "rank": 3.25
           },
           {
-            "unit": "neuron/L0n0",
-            "kind": "neuron",
+            "unit": "L0/mlp0",
+            "kind": "mlp",
             "layer": 0,
             "index": 0,
             "peak": -2.0,
@@ -1185,7 +1196,7 @@
             "rank": 2.0
           },
           {
-            "unit": "head/L1h1",
+            "unit": "L1/Q1",
             "kind": "head",
             "layer": 1,
             "index": 1,
@@ -1194,7 +1205,7 @@
             "rank": 4.0
           },
           {
-            "unit": "head/L0h0",
+            "unit": "L0/Q0",
             "kind": "head",
             "layer": 0,
             "index": 0,
@@ -1203,7 +1214,7 @@
             "rank": 1.5
           },
           {
-            "unit": "head/L1h0",
+            "unit": "L1/Q0",
             "kind": "head",
             "layer": 1,
             "index": 0,
@@ -1379,11 +1390,7 @@
           },
           {
             "kind": "unit",
-            "unit": {
-              "kind": "neuron",
-              "layer": 1,
-              "index": 3
-            },
+            "unit": "L1/mlp3",
             "tag": "drowse.read.1",
             "proj_tag": null
           },

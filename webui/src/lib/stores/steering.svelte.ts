@@ -582,7 +582,7 @@ export function addSaeToRack(featureId: number): void {
 export type UnitTermValue = { ablate: boolean; alpha: number };
 
 /** Put a unit's one term into the recipe, or take it out (``null``). ``id`` names the unit in any
- *  form ``parseUnit`` reads (``neuron/L31n4410``, ``L28 h12``); the rack key is the engine's
+ *  form ``parseUnit`` reads (``L31/mlp4410``, ``L28 h12``); the rack key is the engine's
  *  reference. A push runs along the neuron's write (``alpha`` signed, the − pole's below zero), an
  *  ablation blends the unit toward its neutral mean (``alpha`` 1 is exact mean-ablation). A unit
  *  holds one term at a time, so a push replaces an ablation and back, keeping its trigger. The one

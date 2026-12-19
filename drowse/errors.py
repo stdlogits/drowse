@@ -218,10 +218,11 @@ class UnsupportedBlockError(RuntimeError, DrowseError):
 
 
 class UnitRefError(RequestError):
-    """Raised when a unit name is malformed (the form is ``L<layer>`` then
-    the kind's letter and the index: ``L8n344``, ``L20h17``, ``L3a165``,
-    ``L7q440``, ``L5e12``).  Whether the layer
-    and index exist is checked later, against the loaded model."""
+    """Raised when a unit name is malformed (the form is ``L<layer>/``, the
+    kind's token and the index: ``L8/mlp344``, ``L3/ov165``, ``L7/qk440``,
+    ``L20/Q17``, ``L21/V19``, ``L5/MLP12``).  Whether the layer and index
+    exist, and a head's letter is its layer's, is checked later, against the
+    loaded model."""
 
 
 class UnsupportedProbeChannelError(RequestError):

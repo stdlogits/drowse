@@ -40,12 +40,12 @@ def _program(*, sparse: bool = False) -> _core.Program:
     composer.add_push(
         {1: np.eye(D)[:2]}, {1: np.array([0.5, -0.25])}, 1.0,
     )
-    composer.add_ablate({2: rng.normal(size=(1, D))}, 1.0, _gate("neuron/L1n3", ">", 0.5))
-    composer.add_unit("neuron/L1n3", 1, "mlp.act", 3, 4, 16, np.array([0.25]), 1.0)
+    composer.add_ablate({2: rng.normal(size=(1, D))}, 1.0, _gate("L1/mlp3", ">", 0.5))
+    composer.add_unit("L1/mlp3", 1, "mlp.act", 3, 4, 16, np.array([0.25]), 1.0)
     if sparse:
-        composer.add_unit("neuron/L2n5", 2, "mlp.experts", 5, 6, 64, np.array([0.5]), 1.0)
+        composer.add_unit("L2/mlp5", 2, "mlp.experts", 5, 6, 64, np.array([0.5]), 1.0)
         composer.add_unit(
-            "expert/L2e1", 2, "mlp.experts", 1, 2, 4, np.full(D, 0.1), 0.5, expert=True,
+            "L2/MLP1", 2, "mlp.experts", 1, 2, 4, np.full(D, 0.1), 0.5, expert=True,
         )
     return composer.finish()
 
@@ -70,10 +70,10 @@ def test_the_wire_lists_writes_then_reads_with_their_controls() -> None:
     assert wire.action_controls == [0, 0, 1, 1, 0]
     assert wire.control_actions == [[0, 1, 4], [2, 3]]
     assert wire.reads() == [
-        {"kind": "unit", "unit": ("neuron", 1, 3), "tag": "drowse.read.0", "proj_tag": None},
+        {"kind": "unit", "unit": "L1/mlp3", "tag": "drowse.read.0", "proj_tag": None},
     ]
-    shut = program.frame(prefill=False, gen_step=1, scores={"neuron/L1n3": 0.1})
-    fired = program.frame(prefill=False, gen_step=1, scores={"neuron/L1n3": 0.9})
+    shut = program.frame(prefill=False, gen_step=1, scores={"L1/mlp3": 0.1})
+    fired = program.frame(prefill=False, gen_step=1, scores={"L1/mlp3": 0.9})
     assert wire.mask(shut) == [True, True, False, False, True]
     assert wire.mask(fired) == [True] * 5
     assert wire.state == []
@@ -106,7 +106,7 @@ def test_the_target_must_match_the_program() -> None:
 
 
 def test_unit_gates_read_as_the_torch_tap_does() -> None:
-    neuron = UnitGate("neuron", (2.0, 4.0))
+    neuron = UnitGate("mlp", (2.0, 4.0))
     assert neuron.value(np.array([[[1.0]]])) == 0.5
     assert neuron.value(np.array([-2.0])) == -0.5
     assert UnitGate("expert", (0.0,)).value(np.array([3e-6])) == pytest.approx(3.0)
@@ -117,10 +117,10 @@ def test_unit_gates_read_as_the_torch_tap_does() -> None:
     assert normed.value(np.array([1.0, 0.0]), np.full(4, 2.0)) == pytest.approx(1.0)
     assert (normed.kind, normed.scale, normed.norm) == ("head", (1.0,), (4.0, 0.0))
     np.testing.assert_array_equal(normed.gram, gram)
-    with pytest.raises(ValueError, match="query"):
-        UnitGate("query", (1.0, 1.0))
+    with pytest.raises(ValueError, match="QK neuron"):
+        UnitGate("qk", (1.0, 1.0))
     with pytest.raises(ValueError, match="2 scale"):
-        UnitGate("neuron", (1.0,))
+        UnitGate("mlp", (1.0,))
 
 
 def test_unit_gates_score_as_the_numpy_reading_did() -> None:

@@ -41,10 +41,8 @@ format, repository or commit is not read (``fetch`` again); there is no
 migration.
 
 Labels are data, shown with :data:`LABEL_CREDIT` and the unit's page on
-neuron-lens.com (:func:`unit_url`), which names a head by its layer's kind:
-the binding's QK neuron tables say which layers are Gated DeltaNet layers
-(:attr:`UnitCatalog.deltanet_layers`).  Reading and fetching need ``pyarrow``
-(the ``drowse.ai[hf]`` extra).
+neuron-lens.com (:func:`unit_url`), whose address is the unit's name.
+Reading and fetching need ``pyarrow`` (the ``drowse.ai[hf]`` extra).
 """
 
 from __future__ import annotations
@@ -150,9 +148,9 @@ HEAD_KEYS = ("layer", "head", "kv_head")
 CHANNEL_KEYS = ("layer", "neuron", "pole", "head", "channel")
 EXPERT_KEYS = ("layer", "expert")
 
-#: Every kind's tables, by unit namespace.
+#: Every kind's tables, by unit kind.
 KINDS: Mapping[str, KindTables] = {
-    "neuron": KindTables("mlp_neurons", True, NEURON_KEYS, {
+    "mlp": KindTables("mlp_neurons", True, NEURON_KEYS, {
         "labels": None, "acts": NEURON_KEYS + _POLE_FIRING,
     }),
     "head": KindTables("heads", False, HEAD_KEYS, {
@@ -162,10 +160,10 @@ KINDS: Mapping[str, KindTables] = {
             "sink", "prev", "self", "induction", "duplicate",
         ),
     }),
-    "attn": KindTables("ov_neurons", True, CHANNEL_KEYS, {
+    "ov": KindTables("ov_neurons", True, CHANNEL_KEYS, {
         "labels": None, "acts": CHANNEL_KEYS + _POLE_FIRING,
     }),
-    "query": KindTables("qk_neurons", True, CHANNEL_KEYS, {
+    "qk": KindTables("qk_neurons", True, CHANNEL_KEYS, {
         "labels": None,
         "acts": CHANNEL_KEYS + tuple(f"{side}_{name}" for side in "kq" for name in _POLE_FIRING),
     }),
@@ -248,24 +246,10 @@ def _pole_split(poles: list[Any], where: str) -> tuple[int, int]:
     return plus, len(poles) - plus
 
 
-#: How neuron-lens.com addresses each kind in a layer: units in lower case
-#: (an MLP, OV or QK neuron), blocks in capitals, named by the weights they
-#: own (an expert is an MLP; a head is a Q head, or a V head in a Gated
-#: DeltaNet layer: :func:`unit_url`).
-SITE_ADDRESS: Mapping[str, str] = {
-    "neuron": "mlp", "attn": "ov", "query": "qk", "expert": "MLP", "head": "Q",
-}
-_DELTANET_HEAD = "V"
-
-
-def unit_url(slug: str, ref: UnitRef, *, deltanet: bool = False) -> str:
-    """The unit's neuron-lens.com page, ``/<slug>/L<L>/<address><index>``:
-    ``mlp344`` (MLP neuron), ``ov165`` (OV neuron), ``qk440`` (QK neuron),
-    ``MLP12`` (expert), and a head ``Q17``, or ``V17`` when ``deltanet``
-    says its layer is a Gated DeltaNet layer (whose heads are value heads)."""
-    kind = ref.namespace
-    address = _DELTANET_HEAD if kind == "head" and deltanet else SITE_ADDRESS[kind]
-    return f"{SITE}/{slug}/L{int(ref.layer)}/{address}{int(ref.index)}"
+def unit_url(slug: str, ref: UnitRef) -> str:
+    """The unit's neuron-lens.com page, ``/<slug>/<ref>``: drowse names a
+    unit as the site addresses it (``L8/mlp344``, ``L21/V19``)."""
+    return f"{SITE}/{slug}/{ref}"
 
 
 # ---------------------------------------------------------------------------
@@ -373,7 +357,7 @@ def fetch_catalog(
             return existing
         report(f"listing {where} ({entry.slug})…")
         remote = _remote_files(entry)
-        mlp_acts = f"{entry.slug}/{KINDS['neuron'].folder}/acts/"
+        mlp_acts = f"{entry.slug}/{KINDS['mlp'].folder}/acts/"
         if not any(path.startswith(mlp_acts) for path in remote):
             raise UnitCatalogError(f"{where} holds no {entry.slug} MLP neuron tables")
         if not any(path.endswith("/" + TOKEN_COUNTS_UPSTREAM) for path in remote):
@@ -603,20 +587,8 @@ class UnitCatalog:
             row = found
         return {k: _clean(v) for k, v in data.slice(row, 1).to_pylist()[0].items()}
 
-    @functools.cached_property
-    def deltanet_layers(self) -> frozenset[int]:
-        """The model's Gated DeltaNet layers: those the binding holds QK
-        neuron tables for (neuron-lens builds them on every DeltaNet layer and
-        on no attention layer).  From ``catalog.json``'s file list."""
-        prefix = f"{KINDS['query'].folder}/acts/L"
-        return frozenset(
-            int(name[len(prefix):-len(".parquet")])
-            for name in self.record.get("files") or ()
-            if name.startswith(prefix) and name.endswith(".parquet")
-        )
-
     def url(self, ref: UnitRef) -> str:
-        return unit_url(self.slug, ref, deltanet=int(ref.layer) in self.deltanet_layers)
+        return unit_url(self.slug, ref)
 
     def label(self, ref: UnitRef, pole: int | None = None) -> dict[str, Any] | None:
         """A unit's label (a pole's, for the kinds with poles: MLP, OV and QK
@@ -625,7 +597,7 @@ class UnitCatalog:
         confidences and ``labelled_on``; the credit and the unit's page.
         ``None`` where the catalog has no label (an unlabelled model, a pole
         of the wrong sign)."""
-        row = self._row(ref.namespace, "labels", ref.layer, ref.index, pole)
+        row = self._row(ref.kind, "labels", ref.layer, ref.index, pole)
         if row is None:
             return None
         return {
@@ -638,10 +610,10 @@ class UnitCatalog:
         """A unit's (or pole's) activation statistics row, its identity
         (layer, index, pole) dropped; a head's KV head, an OV or QK neuron's
         head and channel kept."""
-        row = self._row(ref.namespace, "acts", ref.layer, ref.index, pole)
+        row = self._row(ref.kind, "acts", ref.layer, ref.index, pole)
         if row is None:
             return None
-        identity = ("layer", KINDS[ref.namespace].keys[1], "pole")
+        identity = ("layer", KINDS[ref.kind].keys[1], "pole")
         return {key: value for key, value in row.items() if key not in identity}
 
     @property
@@ -729,15 +701,15 @@ class UnitCatalog:
             raise UnitCatalogError("the bound catalog's head table does not cover every layer")
         neuron_top = {}
         for layer in range(n_layers):
-            top = self.pole_tops("neuron", layer)
+            top = self.pole_tops("mlp", layer)
             if top is None:
                 raise UnitCatalogError(
-                    f"the bound catalog has no {KINDS['neuron'].folder}/acts/L{layer:02d}.parquet"
+                    f"the bound catalog has no {KINDS['mlp'].folder}/acts/L{layer:02d}.parquet"
                 )
             neuron_top[layer] = top
         attn_top = {
             layer: top for layer in range(n_layers)
-            if (top := self.pole_tops("attn", layer)) is not None
+            if (top := self.pole_tops("ov", layer)) is not None
         }
         return reading_scales(
             neuron_top, head_top,
@@ -858,7 +830,6 @@ __all__ = [
     "LABEL_CREDIT",
     "NoUnitCatalogError",
     "SITE",
-    "SITE_ADDRESS",
     "UnitCatalog",
     "UnitCatalogDependencyError",
     "UnitCatalogError",

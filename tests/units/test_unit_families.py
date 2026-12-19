@@ -25,7 +25,7 @@ from drowse.model.units import (
     neuron_write,
     query_neuron_rows,
 )
-from drowse.naming import AttnNeuronRef, ExpertRef, HeadRef, NeuronRef
+from drowse.naming import OvNeuronRef, ExpertRef, HeadRef, MlpNeuronRef
 from drowse.steering.composer import PlanBuilder
 from drowse.steering.hooks import SteeringManager
 from drowse.steering.triggers import Trigger
@@ -45,15 +45,15 @@ def _ids(seed: int = 3, n: int = 10) -> torch.Tensor:
 def _site(lay: Any, ref: Any) -> UnitSite:
     """A site with a zero mean (what the tap needs; ablation sets its own)."""
     mixer, mlp = lay.mixer, lay.mlp
-    if isinstance(ref, NeuronRef):
+    if isinstance(ref, MlpNeuronRef):
         sparse = isinstance(mlp, SparseMLP)
-        return UnitSite(ref, "neuron", ref.layer, mlp.experts if sparse else mlp.down,
+        return UnitSite(ref, "mlp", ref.layer, mlp.experts if sparse else mlp.down,
                         ref.index, ref.index + 1, lay.d_ff, torch.zeros(1), sparse=sparse, anatomy=lay)
     if isinstance(ref, ExpertRef):
         return UnitSite(ref, "expert", ref.layer, mlp.experts, ref.index, ref.index + 1,
                         mlp.n_experts, torch.zeros(proj_out(lay.mixer.out)), sparse=True, anatomy=lay)
-    if isinstance(ref, AttnNeuronRef):
-        return UnitSite(ref, "attn", ref.layer, mixer.out, ref.index, ref.index + 1,
+    if isinstance(ref, OvNeuronRef):
+        return UnitSite(ref, "ov", ref.layer, mixer.out, ref.index, ref.index + 1,
                         mixer.width, torch.zeros(1), anatomy=lay)
     hd = mixer.head_dim
     return UnitSite(ref, "head", ref.layer, mixer.out, ref.index * hd, (ref.index + 1) * hd,
@@ -64,9 +64,10 @@ def _refs(an: Any) -> list[Any]:
     refs: list[Any] = []
     for lay in an.layers:
         L = lay.layer
-        refs += [NeuronRef(L, 0), NeuronRef(L, lay.d_ff - 1), HeadRef(L, lay.mixer.n_heads - 1)]
+        refs += [MlpNeuronRef(L, 0), MlpNeuronRef(L, lay.d_ff - 1),
+                 HeadRef(L, lay.mixer.n_heads - 1, lay.mixer.deltanet)]
         if lay.mixer.gated:
-            refs.append(AttnNeuronRef(L, lay.mixer.width - 3))
+            refs.append(OvNeuronRef(L, lay.mixer.width - 3))
         if isinstance(lay.mlp, SparseMLP):
             refs += [ExpertRef(L, e) for e in range(lay.mlp.n_experts)]
     return refs
@@ -78,8 +79,8 @@ def test_the_tap_reads_each_units_coefficient_of_its_write(family: str) -> None:
     an = model_anatomy(model)
     refs = _refs(an)
     units = [
-        TapUnit(ref.qualified, _site(an.layers[ref.layer], ref),
-                torch.ones(2) if isinstance(ref, (NeuronRef, AttnNeuronRef)) else torch.ones(()))
+        TapUnit(str(ref), _site(an.layers[ref.layer], ref),
+                torch.ones(2) if isinstance(ref, (MlpNeuronRef, OvNeuronRef)) else torch.ones(()))
         for ref in refs
     ]
     tap = UnitTap(units, device=torch.device("cpu"), dtype=torch.float32, depth=2, scale_source="neutral")
@@ -106,22 +107,22 @@ def test_the_tap_reads_each_units_coefficient_of_its_write(family: str) -> None:
     raw = dict(zip(tap.names, got[1].tolist(), strict=True))
     for ref in refs:
         lay = an.layers[ref.layer]
-        if isinstance(ref, (HeadRef, AttnNeuronRef)):
+        if isinstance(ref, (HeadRef, OvNeuronRef)):
             args, _kw, out = caps[("out", ref.layer)]
             z = args[0][0, -1]
-            if isinstance(ref, AttnNeuronRef):
-                assert raw[ref.qualified] == pytest.approx(float(z[ref.index]), abs=1e-6)
+            if isinstance(ref, OvNeuronRef):
+                assert raw[str(ref)] == pytest.approx(float(z[ref.index]), abs=1e-6)
                 continue
             hd = lay.mixer.head_dim
             write = head_write_matrix(lay, ref.index) @ z[ref.index * hd:(ref.index + 1) * hd]
             if lay.mixer_out_norm is not None:
                 write = write * lay.mixer_out_norm.rscale(out[0, -1:])[0]
-            assert raw[ref.qualified] == pytest.approx(float(write.norm()), rel=1e-4, abs=1e-6)
+            assert raw[str(ref)] == pytest.approx(float(write.norm()), rel=1e-4, abs=1e-6)
             continue
         mlp = lay.mlp
         if not isinstance(mlp, SparseMLP):
             args, _kw, _out = caps[("mlp", ref.layer)]
-            assert raw[ref.qualified] == pytest.approx(float(args[0][0, -1, ref.index]), abs=1e-6)
+            assert raw[str(ref)] == pytest.approx(float(args[0][0, -1, ref.index]), abs=1e-6)
             continue
         args, kwargs, out = caps[("mlp", ref.layer)]
         x, idx, w = experts_call(args, kwargs)
@@ -129,7 +130,7 @@ def test_the_tap_reads_each_units_coefficient_of_its_write(family: str) -> None:
         full = mlp.experts(x, idx, w)
         if isinstance(ref, ExpertRef):
             without = mlp.experts(x, idx, torch.where(idx == ref.index, torch.zeros_like(w), w))
-            assert raw[ref.qualified] == pytest.approx(float((full - without).norm()), rel=1e-4, abs=1e-6)
+            assert raw[str(ref)] == pytest.approx(float((full - without).norm()), rel=1e-4, abs=1e-6)
             continue
         # A neuron: its down column removed, the output moves by act × column.
         routed = mlp.n_experts * mlp.expert_dim
@@ -139,7 +140,7 @@ def test_the_tap_reads_each_units_coefficient_of_its_write(family: str) -> None:
             assert shared.up is not None
             gate = torch.sigmoid(mlp.shared_gate(x)) if mlp.shared_gate is not None else 1.0
             act = (shared.act(shared.gate(x)) * shared.up(x))[0, ref.index - routed] * gate
-            assert raw[ref.qualified] == pytest.approx(float(act), rel=1e-4, abs=1e-6)
+            assert raw[str(ref)] == pytest.approx(float(act), rel=1e-4, abs=1e-6)
             continue
         e, i = divmod(ref.index, mlp.expert_dim)
         saved = mlp.down.data[e, :, i].clone()
@@ -147,7 +148,7 @@ def test_the_tap_reads_each_units_coefficient_of_its_write(family: str) -> None:
         without = mlp.experts(x, idx, w)
         mlp.down.data[e, :, i] = saved
         coeff = (full - without)[0] @ saved / saved.pow(2).sum()
-        assert raw[ref.qualified] == pytest.approx(float(coeff), rel=1e-4, abs=1e-6)
+        assert raw[str(ref)] == pytest.approx(float(coeff), rel=1e-4, abs=1e-6)
 
 
 @pytest.mark.parametrize("expert_coeff", [1.0, 0.5])
@@ -176,8 +177,8 @@ def test_a_sparse_ablation_is_the_activation_replaced(family: str, expert_coeff:
     e = int(idx[3, 0])
     n = e * mlp.expert_dim + 2
     builder = PlanBuilder(n_layers=4)
-    builder.add_unit_ablation(ExpertRef(1, e).qualified, _site(lay, ExpertRef(1, e)), expert_coeff)
-    builder.add_unit_ablation(NeuronRef(1, n).qualified, _site(lay, NeuronRef(1, n)), 1.0)
+    builder.add_unit_ablation(str(ExpertRef(1, e)), _site(lay, ExpertRef(1, e)), expert_coeff)
+    builder.add_unit_ablation(str(MlpNeuronRef(1, n)), _site(lay, MlpNeuronRef(1, n)), 1.0)
     plan = builder.build()
     manager = SteeringManager()
     manager.install(plan, torch.nn.ModuleList(), torch.device("cpu"), torch.float32)
@@ -191,7 +192,7 @@ def test_a_sparse_ablation_is_the_activation_replaced(family: str, expert_coeff:
     with torch.no_grad():
         want = mlp.experts(x, idx, torch.where(idx == e, (1.0 - expert_coeff) * w, w))
     mlp.gate_up.data[e, 2] = saved
-    neuron = _site(lay, NeuronRef(1, n))
+    neuron = _site(lay, MlpNeuronRef(1, n))
     assert neuron.sparse
     torch.testing.assert_close(caps["out"][1:], want[1:], rtol=1e-4, atol=1e-5)
     torch.testing.assert_close(caps["out"][0], mlp.experts(x[:1], idx[:1], w[:1])[0], rtol=1e-4, atol=1e-5)
@@ -216,8 +217,8 @@ def _tap_raw(model: Any, units: list[TapUnit], manager: SteeringManager | None =
 
 
 def _unit(lay: Any, ref: Any) -> TapUnit:
-    scale = torch.ones(2) if isinstance(ref, (NeuronRef, AttnNeuronRef)) else torch.ones(())
-    return TapUnit(ref.qualified, _site(lay, ref), scale)
+    scale = torch.ones(2) if isinstance(ref, (MlpNeuronRef, OvNeuronRef)) else torch.ones(())
+    return TapUnit(str(ref), _site(lay, ref), scale)
 
 
 @pytest.mark.parametrize("family", UNIT_FAMILIES)
@@ -234,18 +235,18 @@ def test_the_tap_reads_a_unit_before_its_own_ablation(family: str) -> None:
         if ref.layer != 1:
             continue
         unit = _unit(lay, ref)
-        clean = _tap_raw(model, [unit])[ref.qualified]
+        clean = _tap_raw(model, [unit])[str(ref)]
         if clean == pytest.approx(0.0, abs=1e-6):
             continue  # a routed unit its expert's router passed over: nothing to ablate
         read += 1
         builder = PlanBuilder(n_layers=len(an.layers))
-        builder.add_unit_ablation(ref.qualified, _site(lay, ref), 1.0)
+        builder.add_unit_ablation(str(ref), _site(lay, ref), 1.0)
         manager = SteeringManager()
         manager.install(builder.build(), torch.nn.ModuleList(), torch.device("cpu"), torch.float32)
         outs: list[torch.Tensor] = []
         handle = lay.mixer.out.register_forward_hook(lambda _m, _a, out: outs.append(out[0, -1].clone()))
         try:
-            got = _tap_raw(model, [unit], manager)[ref.qualified]
+            got = _tap_raw(model, [unit], manager)[str(ref)]
         finally:
             handle.remove()
             manager.clear_all()
@@ -260,7 +261,7 @@ def test_the_tap_reads_a_unit_before_its_own_ablation(family: str) -> None:
             handle.remove()
             norm = lay.mixer_out_norm
             clean = clean / float(norm.rscale(clean_outs[0][None])[0]) * float(norm.rscale(outs[0][None])[0])
-        assert got == pytest.approx(clean, rel=1e-4, abs=1e-6), ref.qualified
+        assert got == pytest.approx(clean, rel=1e-4, abs=1e-6), str(ref)
     assert read >= 3
 
 
@@ -295,7 +296,7 @@ def test_an_experts_read_sees_its_own_neurons_ablation(family: str) -> None:
 
     def read_under(trigger: Trigger, *, response: bool) -> float:
         builder = PlanBuilder(n_layers=len(an.layers))
-        builder.add_unit_ablation(NeuronRef(1, n).qualified, _site(lay, NeuronRef(1, n)), 1.0, trigger=trigger)
+        builder.add_unit_ablation(str(MlpNeuronRef(1, n)), _site(lay, MlpNeuronRef(1, n)), 1.0, trigger=trigger)
         manager = SteeringManager()
         manager.install(builder.build(), torch.nn.ModuleList(), torch.device("cpu"), torch.float32)
         try:
@@ -340,8 +341,8 @@ def test_groups_under_two_controls_compose_as_one(family: str) -> None:
 
     def outputs(expert_trigger: Trigger) -> torch.Tensor:
         builder = PlanBuilder(n_layers=len(an.layers))
-        builder.add_unit_ablation(ExpertRef(1, e).qualified, site(ExpertRef(1, e)), 0.5, trigger=expert_trigger)
-        builder.add_unit_ablation(NeuronRef(1, n).qualified, site(NeuronRef(1, n)), 0.75)
+        builder.add_unit_ablation(str(ExpertRef(1, e)), site(ExpertRef(1, e)), 0.5, trigger=expert_trigger)
+        builder.add_unit_ablation(str(MlpNeuronRef(1, n)), site(MlpNeuronRef(1, n)), 0.75)
         plan = builder.build()
         manager = SteeringManager()
         manager.install(plan, torch.nn.ModuleList(), torch.device("cpu"), torch.float32)
@@ -421,9 +422,9 @@ def test_a_mixer_carrying_heads_and_attention_neurons_advances_the_tap_once() ->
     model = tiny_model("qwen3_5_text")
     an = model_anatomy(model)
     lay = an.layers[-1]
-    refs = [HeadRef(lay.layer, 1), AttnNeuronRef(lay.layer, 9)]
+    refs = [HeadRef(lay.layer, 1), OvNeuronRef(lay.layer, 9)]
     units = [
-        TapUnit(ref.qualified, _site(lay, ref), torch.ones(2) if isinstance(ref, AttnNeuronRef) else torch.ones(()))
+        TapUnit(str(ref), _site(lay, ref), torch.ones(2) if isinstance(ref, OvNeuronRef) else torch.ones(()))
         for ref in refs
     ]
     tap = UnitTap(units, device=torch.device("cpu"), dtype=torch.float32, depth=4, scale_source="neutral")

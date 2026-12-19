@@ -252,7 +252,7 @@
     const box = plot.getBoundingClientRect();
     // The first waits for the pointer to rest, as every tip does; once one shows, the rest follow the pointer at once.
     showTip(new DOMRect(box.left + cell.x, box.top + cell.y, Math.max(1, cell.w), Math.max(1, cell.h)),
-      { body: unitTitle(unitRef("neuron", hit.layer, hit.index)), sub: signedValue(field.layers[hit.layer][hit.index] ?? 0) },
+      { body: unitTitle(unitRef("mlp", hit.layer, hit.index)), sub: signedValue(field.layers[hit.layer][hit.index] ?? 0) },
       { wait: true });
   }
   /** A column's own button: its layer, or (All, by pointer) the neuron in the cell under it. */
@@ -260,7 +260,7 @@
     const at = pressAt ?? { x: event.clientX, y: event.clientY };
     pressAt = null;
     const hit = event.detail > 0 ? cellAt(at.x, at.y) : null;
-    if (hit) onunit(unitRef("neuron", hit.layer, hit.index), hit.layer);
+    if (hit) onunit(unitRef("mlp", hit.layer, hit.index), hit.layer);
     else onlayer(L);
   }
 

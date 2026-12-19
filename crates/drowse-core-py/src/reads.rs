@@ -510,7 +510,7 @@ impl PyUnitGate {
         gram: Option<Mat<'_>>,
         norm: Option<(f64, f64)>,
     ) -> PyResult<Self> {
-        let unit = UnitKind::from_namespace(kind).ok_or_else(|| {
+        let unit = UnitKind::from_name(kind).ok_or_else(|| {
             pyo3::exceptions::PyValueError::new_err(format!("no gate reading for a {kind} unit"))
         })?;
         let gram = gram.map(|g| mat(&g)).map(|m| {
@@ -537,7 +537,7 @@ impl PyUnitGate {
 
     #[getter]
     fn kind(&self) -> &'static str {
-        self.inner.kind().namespace()
+        self.inner.kind().name()
     }
 
     #[getter]
@@ -584,7 +584,7 @@ impl PyUnitGate {
     fn __repr__(&self) -> String {
         format!(
             "UnitGate(kind={:?}, scale={:?})",
-            self.inner.kind().namespace(),
+            self.inner.kind().name(),
             self.inner.scale()
         )
     }

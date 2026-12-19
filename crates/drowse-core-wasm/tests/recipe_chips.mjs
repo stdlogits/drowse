@@ -68,8 +68,9 @@ test("errors carry Python's class, text and column", () => {
     message: "layer 6 is named twice in '4-8,6'",
     col: 4,
   });
-  assert.throws(() => core.parseUnitRef("neuron", "L8h1"), { name: "UnitRefError" });
-  assert.throws(() => core.parseExpr("!neuron/L8h1", null), { name: "SteeringExprError", col: 8 });
+  assert.throws(() => core.parseUnitRef("L8/q1"), { name: "UnitRefError" });
+  assert.throws(() => core.parseUnitRef("neuron/L8n1"), { name: "UnitRefError" });
+  assert.throws(() => core.parseExpr("!L8/Mlp1", null), { name: "SteeringExprError", col: 4 });
   assert.throws(() => core.mergeTerms("a"), { name: "MergeError" });
   assert.throws(
     () => core.resolveBareAtom("wonder", { manifolds: [...resolution.manifolds, { namespace: "x", name: "e", labels: ["wonder"] }] }),
@@ -102,8 +103,11 @@ test("the rest of the surface", () => {
   assert.equal(core.formatLayerIndices([20, 4, 5, 6]), "4-6,20");
   assert.deepStrictEqual(core.resolveModelLayers("workspace", 11), [4, 5, 6, 7, 8, 9]);
   assert.deepStrictEqual(core.resolveLayerSelector("sample", [0, 1, 2], 3), [0, 1, 2]);
-  assert.deepStrictEqual(core.parseUnitRef("attn", "l3A0165"), {
-    namespace: "attn", layer: 3, index: 165, name: "L3a165", qualified: "attn/L3a165",
+  assert.deepStrictEqual(core.parseUnitRef("L03/ov0165"), {
+    kind: "ov", layer: 3, index: 165, deltanet: false, name: "L3/ov165",
+  });
+  assert.deepStrictEqual(core.parseUnitRef("L21/V19"), {
+    kind: "head", layer: 21, index: 19, deltanet: true, name: "L21/V19",
   });
   assert.equal(core.canonicalConceptName("Happy Face", "Sad"), "happy_face.sad");
   assert.deepStrictEqual(core.mergeTerms("0.5 default/a - 0.3 alice/b:sae"), [

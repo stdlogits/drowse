@@ -104,7 +104,7 @@ fn bare_atoms_climb_the_ladder() {
 
 #[test]
 fn ablations_projections_and_units() {
-    let s = parse("!a + 0.5 !b{4,5}@response - !neuron/l8N0344 + 0.3 a~b - 0.2 c|d{workspace}");
+    let s = parse("!a + 0.5 !b{4,5}@response - !L08/mlp0344 + 0.3 a~b - 0.2 c|d{workspace}");
     assert_eq!(
         s.get("!a"),
         Some(&Term::Ablation {
@@ -116,12 +116,13 @@ fn ablations_projections_and_units() {
     );
     assert!(s.get("!b{4-5}").is_some());
     assert_eq!(
-        s.get("!neuron/L8n344"),
+        s.get("!L8/mlp344"),
         Some(&Term::UnitAblation {
             unit: UnitRef {
-                kind: UnitKind::Neuron,
+                kind: UnitKind::Mlp,
                 layer: 8,
-                index: 344
+                index: 344,
+                deltanet: false,
             },
             coeff: -1.0,
             control: Control::BOTH
@@ -133,7 +134,7 @@ fn ablations_projections_and_units() {
     ));
     assert_eq!(
         format_expr(&s).unwrap(),
-        "!a + 0.5 !b{4-5}@response - !neuron/L8n344 + 0.3 a~b - 0.2 c|d{workspace}"
+        "!a + 0.5 !b{4-5}@response - !L8/mlp344 + 0.3 a~b - 0.2 c|d{workspace}"
     );
 }
 
@@ -147,7 +148,7 @@ fn triggers_round_trip() {
         "0.5 x@when:angry.calm>0.4",
         "0.5 x@when:default/emotions@happy>-1.5",
         "0.5 x@after&when:p[3]<=0",
-        "0.5 x@both&when:neuron/L8n344>=-0.5",
+        "0.5 x@both&when:L8/mlp344>=-0.5",
         "0.5 x@first:16&when:jlens/#12<0.05",
         "0.5 x@when:m:fraction>0.3",
         "0.5 x@when:m~a>0.3",
@@ -203,26 +204,27 @@ fn errors_point_at_columns() {
         ("x{4}{5}", "a term takes one layer clause", Some(4)),
         ("x@response{4}", "the layer clause goes before", Some(10)),
         (
-            "neuron/L8n344{4}",
-            "'neuron/' atoms carry their own layer",
-            Some(13),
+            "L8/mlp344{4}",
+            "a unit ('L8/…') carries its own layer",
+            Some(9),
         ),
         (
-            "0.5 head/L20h3",
-            "a head has no single write direction; silence it with !head/L20h3",
+            "0.5 L20/Q3",
+            "a head has no single write direction; silence it with !L20/Q3",
             Some(4),
         ),
         (
-            "neuron/L8h344",
-            "'neuron/L8h344' is not a well-formed neuron/ name",
-            Some(7),
+            "L8/Mlp344",
+            "'L8/Mlp344' names no unit; write L<layer>/",
+            Some(3),
         ),
+        ("L21/QK9", "'L21/QK9' names no unit", Some(4)),
         (
-            "neuron/L8n344.x",
-            "'neuron/L8n344' is a whole unit and takes no '.'",
-            Some(13),
+            "L8/mlp344.x",
+            "'L8/mlp344' is a whole unit and takes no '.'",
+            Some(9),
         ),
-        ("neuron/L8n344~a", "a unit atom", Some(13)),
+        ("L8/mlp344~a", "a unit ('L8/mlp344', 'L20/Q17', …)", Some(9)),
         (
             "jlens/a:raw",
             "'jlens/' atoms name instrument units and take no ':raw' variant",
@@ -251,9 +253,9 @@ fn errors_point_at_columns() {
             Some(8),
         ),
         (
-            "x@when:neuron/L8n344:fraction>1",
-            "a unit probe ('neuron/L8n344') is one scalar and takes no channel suffix (':')",
-            Some(20),
+            "x@when:L8/mlp344:fraction>1",
+            "a unit probe ('L8/mlp344') is one scalar and takes no channel suffix (':')",
+            Some(16),
         ),
         (
             "x@when:m:frac>1",
@@ -409,7 +411,7 @@ fn vector_key(pushable_units: bool) -> impl Strategy<Value = String> {
             key
         });
     let unit_kinds: Vec<UnitKind> = if pushable_units {
-        vec![UnitKind::Neuron, UnitKind::Attn]
+        vec![UnitKind::Mlp, UnitKind::Ov]
     } else {
         UnitKind::ALL.to_vec()
     };
@@ -418,9 +420,12 @@ fn vector_key(pushable_units: bool) -> impl Strategy<Value = String> {
         1 => "[A-Za-z][A-Za-z0-9_]{0,5}".prop_map(|n| format!("jlens/{n}")),
         1 => (0u32..50_000).prop_map(|n| format!("slens/#{n}")),
         1 => (0u32..50_000).prop_map(|n| format!("sae/{n}")),
-        1 => (prop::sample::select(unit_kinds), 0u32..80, 0u32..20_000).prop_map(|(kind, layer, index)| {
-            UnitRef { kind, layer, index }.qualified()
-        }),
+        1 => (prop::sample::select(unit_kinds), 0u32..80, 0u32..20_000, any::<bool>()).prop_map(
+            |(kind, layer, index, v)| {
+                let deltanet = v && kind == UnitKind::Head;
+                UnitRef { kind, layer, index, deltanet }.to_string()
+            }
+        ),
     ]
 }
 
@@ -448,7 +453,7 @@ fn probe() -> impl Strategy<Value = String> {
             .prop_map(|(a, m, l)| format!("{a}{m}{l}")),
         (0u32..9999).prop_map(|n| format!("jlens/#{n}")),
         (0u32..9999).prop_map(|n| format!("sae/{n}")),
-        Just("neuron/L8n344".to_owned()),
+        Just("L8/mlp344".to_owned()),
     ]
 }
 
@@ -482,7 +487,10 @@ fn position() -> impl Strategy<Value = Position> {
 fn entry() -> impl Strategy<Value = Entry> {
     let vector = (vector_key(true), scope(), g_exact(), control()).prop_map(
         |(key, scope, coeff, control)| {
-            let units = key.starts_with("neuron/") || key.starts_with("attn/");
+            let units = key
+                .split('/')
+                .next()
+                .is_some_and(crate::naming::is_unit_namespace);
             let clause = if units { String::new() } else { scope.clause() };
             Entry {
                 key: format!("{key}{clause}"),
@@ -633,7 +641,7 @@ fn ir_json_reads_fields_in_any_order() {
                                 "along": -0.0, "manifold": "m", "layers": "workspace"}},
         {"key": "a~b", "term": {"onto": "b", "kind": "projected", "coeff": 0.5,
                                 "operator": "~", "base": "a", "layers": [3, 1]}},
-        {"key": "!neuron/L8n344", "term": {"kind": "unit_ablation", "unit": "neuron/L8n344",
+        {"key": "!L8/mlp344", "term": {"kind": "unit_ablation", "unit": "L8/mlp344",
                                            "coeff": 1.0, "control": {"prompt": false}}},
         {"key": "x", "term": {"kind": "vector", "coeff": 2}}
     ]}"#;
@@ -659,14 +667,11 @@ fn ir_json_reads_fields_in_any_order() {
     assert_eq!(s.control, Control::BOTH);
     assert_eq!(
         format_expr(&s).unwrap(),
-        "-0 m%0.5,-0{workspace} + 0.5 a~b{1,3} + !neuron/L8n344@response + 2 x"
+        "-0 m%0.5,-0{workspace} + 0.5 a~b{1,3} + !L8/mlp344@response + 2 x"
     );
     let bad = r#"{"terms": [{"key": "x", "term": {"kind": "unit_ablation", "unit": "neuron/8", "coeff": 1}}]}"#;
     let error = serde_json::from_str::<Steering>(bad)
         .unwrap_err()
         .to_string();
-    assert!(
-        error.contains("is not a well-formed neuron/ name"),
-        "{error}"
-    );
+    assert!(error.contains("'neuron/8' names no unit"), "{error}");
 }

@@ -341,7 +341,7 @@ pub struct JsUnitGate {
 
 #[wasm_bindgen(js_class = UnitGate)]
 impl JsUnitGate {
-    /// `kind` a unit namespace; `scale` `[plus, minus]` for a neuron or an
+    /// `kind` a unit kind (`mlp`, `head`, `ov`, `expert`); `scale` `[plus, minus]` for an MLP neuron or an
     /// OV neuron, `[scale]` for an expert or a head; a head's square
     /// `gram` (row-major, or its rows) and its normed mixer output's
     /// `[dim, eps]`.
@@ -357,7 +357,7 @@ impl JsUnitGate {
             JsValue,
         >,
     ) -> JsResult<JsUnitGate> {
-        let unit = UnitKind::from_namespace(kind)
+        let unit = UnitKind::from_name(kind)
             .ok_or_else(|| type_error(format!("no gate reading for a {kind} unit")))?;
         let gram = match gram.filter(|g| !is_absent(g)) {
             None => None,
@@ -380,7 +380,7 @@ impl JsUnitGate {
 
     #[wasm_bindgen(getter)]
     pub fn kind(&self) -> String {
-        self.inner.kind().namespace().to_owned()
+        self.inner.kind().name().to_owned()
     }
 
     #[wasm_bindgen(getter)]

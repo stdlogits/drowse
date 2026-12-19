@@ -4,18 +4,19 @@
 // the views draw. The atlas, the activity and the word search are neurons' and heads'; the other
 // kinds are named by ID and read in the unit view.
 //
-// A unit's reference is the engine's (``neuron/L31n4410``, ``head/L28h12``, ``attn/L3a165``,
-// ``query/L7q440``, ``expert/L5e12``) and its ID as the views write it is ``L31 n4410``.
+// A unit's reference is the engine's, its neuron-lens.com address (``L31/mlp4410``, ``L3/ov165``,
+// ``L7/qk440``, ``L28/Q12``, ``L21/V19``, ``L5/MLP12``), and its ID as the views write it is the
+// catalog's: a unit ``L31 mlp4410``, a block ``L28Q12``.
 import { formatValue, stem } from "@stdlogits/ledger";
-import { UNIT_LETTERS, type UnitKind } from "./unitTerms";
+import { UNIT_TOKENS, type UnitKind } from "./unitTerms";
 import type {
   ActivityPeak,
-  AttnPoleJSON,
-  AttnReadJSON,
-  NeuronPoleJSON,
-  NeuronReadJSON,
-  QueryPoleJSON,
-  QueryReadJSON,
+  OvNeuronPoleJSON,
+  OvNeuronReadJSON,
+  MlpNeuronPoleJSON,
+  MlpNeuronReadJSON,
+  QkNeuronPoleJSON,
+  QkNeuronReadJSON,
   UnitHalfJSON,
   UnitLabelJSON,
   UnitPlaceJSON,
@@ -27,37 +28,35 @@ import type {
 export type { UnitKind } from "./unitTerms";
 
 /** A read with two poles. */
-export type PoledReadJSON = NeuronReadJSON | AttnReadJSON | QueryReadJSON;
-
-const KIND_OF_LETTER = Object.fromEntries(Object.entries(UNIT_LETTERS).map(([kind, letter]) => [letter, kind])) as Record<string, UnitKind>;
+export type PoledReadJSON = MlpNeuronReadJSON | OvNeuronReadJSON | QkNeuronReadJSON;
 
 export interface UnitRef {
   kind: UnitKind;
   layer: number;
   index: number;
-  /** The engine's reference: ``neuron/L31n4410``. */
+  /** The engine's reference: ``L31/mlp4410``. */
   id: string;
 }
 
-/** A unit's reference from what a person types or a route names: ``neuron/L31n4410``, ``L31 n4410``,
- *  ``l31n4410``, ``L28 h12``, ``head/L28h12``, ``attn/L3a165``, ``L5 e12``. Null when it names no
- *  unit. */
+/** A unit's reference from what a person types or a route names: its name (``L31/mlp4410``,
+ *  ``L28/Q12``), the views' ID (``L31 mlp4410``, ``L28Q12``) or anything between (``l31 mlp4410``).
+ *  The kind token's case is exact, as the name's is (``mlp`` a neuron, ``MLP`` an expert). Null
+ *  when it names no unit. */
 export function parseUnit(text: string): UnitRef | null {
-  const t = text.trim().replace(/^(neuron|head|attn|query|expert)\//i, (_, kind: string) => `${UNIT_LETTERS[kind.toLowerCase() as UnitKind]}:`);
-  const m = /^(?:([nhaqe]):)?l\s*(\d{1,3})\s*[\s/]?\s*([nhaqe])\s*(\d{1,6})$/i.exec(t);
+  const m = /^[Ll]\s*(\d{1,3})\s*\/?\s*(mlp|ov|qk|MLP|Q|V)\s*(\d{1,6})$/.exec(text.trim());
   if (!m) return null;
-  const letter = m[3].toLowerCase();
-  if (m[1] && m[1] !== letter) return null;
-  const kind = KIND_OF_LETTER[letter];
-  const layer = Number(m[2]);
-  const index = Number(m[4]);
-  return { kind, layer, index, id: `${kind}/L${layer}${letter}${index}` };
+  const layer = Number(m[1]);
+  const index = Number(m[3]);
+  return { kind: UNIT_TOKENS[m[2]], layer, index, id: `L${layer}/${m[2]}${index}` };
 }
 
-/** The ID as the views write it: ``L31 n4410``. A reference that does not parse comes back as is. */
+/** The ID as the views write it, the catalog's: a unit ``L31 mlp4410``, a block ``L28Q12``. A
+ *  reference that does not parse comes back as is. */
 export function unitTitle(id: string): string {
   const ref = parseUnit(id);
-  return ref ? `L${ref.layer} ${UNIT_LETTERS[ref.kind]}${ref.index}` : id;
+  if (!ref) return id;
+  const [layer, name] = ref.id.split("/");
+  return ref.kind === "head" || ref.kind === "expert" ? `${layer}${name}` : `${layer} ${name}`;
 }
 
 // ---------------------------------------------------------------- reads
@@ -116,16 +115,16 @@ export function withAgreement(groups: readonly (readonly UnitTokenJSON[])[]): Re
 
 /** Whether a read has two poles (an MLP, OV or QK neuron). */
 export function isPoledRead(read: UnitReadJSON): read is PoledReadJSON {
-  return read.kind === "neuron" || read.kind === "attn" || read.kind === "query";
+  return read.kind === "mlp" || read.kind === "ov" || read.kind === "qk";
 }
 
 /** A poled unit's pole (``+`` or ``−``) from a read. */
-export function poleOf(read: NeuronReadJSON, pole: "+" | "-"): NeuronPoleJSON | null;
-export function poleOf(read: AttnReadJSON, pole: "+" | "-"): AttnPoleJSON | null;
-export function poleOf(read: QueryReadJSON, pole: "+" | "-"): QueryPoleJSON | null;
-export function poleOf(read: PoledReadJSON, pole: "+" | "-"): NeuronPoleJSON | AttnPoleJSON | QueryPoleJSON | null;
-export function poleOf(read: PoledReadJSON, pole: "+" | "-"): NeuronPoleJSON | AttnPoleJSON | QueryPoleJSON | null {
-  return (read.poles as (NeuronPoleJSON | AttnPoleJSON | QueryPoleJSON)[]).find(p => p.pole === pole) ?? null;
+export function poleOf(read: MlpNeuronReadJSON, pole: "+" | "-"): MlpNeuronPoleJSON | null;
+export function poleOf(read: OvNeuronReadJSON, pole: "+" | "-"): OvNeuronPoleJSON | null;
+export function poleOf(read: QkNeuronReadJSON, pole: "+" | "-"): QkNeuronPoleJSON | null;
+export function poleOf(read: PoledReadJSON, pole: "+" | "-"): MlpNeuronPoleJSON | OvNeuronPoleJSON | QkNeuronPoleJSON | null;
+export function poleOf(read: PoledReadJSON, pole: "+" | "-"): MlpNeuronPoleJSON | OvNeuronPoleJSON | QkNeuronPoleJSON | null {
+  return (read.poles as (MlpNeuronPoleJSON | OvNeuronPoleJSON | QkNeuronPoleJSON)[]).find(p => p.pole === pole) ?? null;
 }
 
 /** A read's label: a poled unit's for ``pole``, a head's or an expert's. */
@@ -137,9 +136,9 @@ export function readLabel(read: UnitReadJSON, pole: "+" | "-"): UnitLabelJSON | 
  *  head's copies. Null for an expert, which has no lens read. */
 export function primaryPlace(read: UnitReadJSON, pole: "+" | "-"): UnitPlaceJSON | null {
   switch (read.kind) {
-    case "neuron": return poleOf(read, pole)?.writes ?? null;
-    case "attn": return poleOf(read, pole)?.writes ?? null;
-    case "query": return poleOf(read, pole)?.key ?? null;
+    case "mlp": return poleOf(read, pole)?.writes ?? null;
+    case "ov": return poleOf(read, pole)?.writes ?? null;
+    case "qk": return poleOf(read, pole)?.key ?? null;
     case "head": return read.copies;
     case "expert": return null;
   }
@@ -177,7 +176,7 @@ export function unitFacts(read: UnitReadJSON, pole: "+" | "-" = "+"): UnitFacts 
       typical: num(p?.firing.scale?.value),
       scale: p?.firing.scale ?? null,
       rate: num(p?.firing.rate),
-      writeNorm: read.kind === "query" ? null : num(read.scalars.w_norm),
+      writeNorm: read.kind === "qk" ? null : num(read.scalars.w_norm),
       copy: null,
     };
   }
@@ -355,9 +354,12 @@ export function fieldCellAt(layout: FieldLayout, x: number, y: number, totals: r
   return index < total ? { layer, index } : null;
 }
 
-/** A unit's engine reference from its kind, layer and index: ``neuron/L31n4410``. */
-export function unitRef(kind: UnitKind, layer: number, index: number): string {
-  return `${kind}/L${layer}${UNIT_LETTERS[kind]}${index}`;
+const TOKEN_OF: Record<UnitKind, string> = { mlp: "mlp", ov: "ov", qk: "qk", head: "Q", expert: "MLP" };
+
+/** A unit's engine reference from its kind, layer and index: ``L31/mlp4410``; a head on a Gated
+ *  DeltaNet layer (``deltanet``) is a V head, ``L21/V19``. */
+export function unitRef(kind: UnitKind, layer: number, index: number, deltanet = false): string {
+  return `L${layer}/${kind === "head" && deltanet ? "V" : TOKEN_OF[kind]}${index}`;
 }
 
 /** A unit's value as the views write it, with a true minus. */
@@ -401,7 +403,7 @@ export function parseQuery(raw: string): UnitQuery {
   if (!text) return { mode: "active" };
   const ref = parseUnit(text);
   if (ref) return { mode: "id", ref, text };
-  if (/^(neuron|head|attn|query|expert)\//i.test(text) || /^l\s*\d+\s*[nhaqe]\s*\d*$/i.test(text)) return { mode: "id", ref: null, text };
+  if (/^[Ll]\s*\d+\s*\/?\s*[A-Za-z]{0,3}\s*\d*$/.test(text)) return { mode: "id", ref: null, text };
   const word = text.replace(/^·/, " ");
   return { mode: "word", word: raw.startsWith(" ") || text.startsWith("·") ? ` ${word.trim()}` : word };
 }

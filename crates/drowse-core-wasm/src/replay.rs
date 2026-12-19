@@ -29,9 +29,11 @@ export interface HeadGramOptions {
  *  positions `[firstPosition, firstPosition + rows)`. Positions `< 1` are sink/unproduced. */
 export interface ActivitySpan { firstRow: number; rows: number; firstPosition: number }
 /** One requested per-token trace `(kind, layer, index)`. */
-export interface ActivityTrace { kind: "neuron" | "head"; layer: number; index: number }
+export interface ActivityTrace { kind: "mlp" | "head"; layer: number; index: number }
 /** Per-layer scales, head write Grams and dimensions for unit-activity replay. */
 export interface ActivityLayer {
+  /** A Gated DeltaNet layer: its heads are V heads (`L21/V19`). */
+  deltanet: boolean;
   dFf: number;
   nHeads: number;
   headDim: number;
@@ -53,7 +55,7 @@ export interface ActivityPlan {
 /** One decoded unit peak (native `ActivityPeak`, plus `rank = |peak|`). */
 export interface ActivityPeak {
   unit: string;
-  kind: "neuron" | "head";
+  kind: "mlp" | "head";
   layer: number;
   index: number;
   peak: number;
@@ -119,12 +121,12 @@ fn f32_of(value: &JsValue, what: &str) -> JsResult<f32> {
 fn parse_kind(value: &JsValue) -> JsResult<ActivityKind> {
     let s = value
         .as_string()
-        .ok_or_else(|| type_error("trace kind must be 'neuron' or 'head'"))?;
+        .ok_or_else(|| type_error("trace kind must be 'mlp' or 'head'"))?;
     match s.as_str() {
-        "neuron" => Ok(ActivityKind::Neuron),
+        "mlp" => Ok(ActivityKind::Mlp),
         "head" => Ok(ActivityKind::Head),
         other => Err(type_error(format!(
-            "activity unit kind must be 'neuron' or 'head', got {other:?}"
+            "activity unit kind must be 'mlp' or 'head', got {other:?}"
         ))),
     }
 }
@@ -151,6 +153,7 @@ pub(crate) fn plan_of(value: &JsValue) -> JsResult<ActivityPlan> {
         known_keys(
             &item,
             &[
+                "deltanet",
                 "dFf",
                 "nHeads",
                 "headDim",
@@ -162,6 +165,9 @@ pub(crate) fn plan_of(value: &JsValue) -> JsResult<ActivityPlan> {
             ],
             "activity layer",
         )?;
+        let deltanet = field(&item, "deltanet")?
+            .as_bool()
+            .ok_or_else(|| type_error("activity layer deltanet must be a boolean"))?;
         let d_ff = u32_of(&field(&item, "dFf")?, "dFf")?;
         let n_heads = u32_of(&field(&item, "nHeads")?, "nHeads")?;
         let head_dim = u32_of(&field(&item, "headDim")?, "headDim")?;
@@ -174,6 +180,7 @@ pub(crate) fn plan_of(value: &JsValue) -> JsResult<ActivityPlan> {
         let head_scale = f32_vec(&field(&item, "headScale")?, "headScale")?;
         let head_grams = f32_vec(&field(&item, "headGrams")?, "headGrams")?;
         layers.push(ActivityLayer {
+            deltanet,
             d_ff,
             n_heads,
             head_dim,
@@ -421,7 +428,7 @@ impl JsActivityWire {
         let top_arr = Array::new();
         for peak in &res.top {
             let entry = Object::new();
-            put(&entry, "unit", &JsValue::from_str(&peak.unit_name()));
+            put(&entry, "unit", &JsValue::from_str(&peak.unit().to_string()));
             put(&entry, "kind", &JsValue::from_str(peak.kind.as_str()));
             put(&entry, "layer", &JsValue::from_f64(f64::from(peak.layer)));
             put(&entry, "index", &JsValue::from_f64(f64::from(peak.index)));

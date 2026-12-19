@@ -19,10 +19,10 @@ from drowse.generation.melatonin import layer_sites
 pytestmark = pytest.mark.melatonin
 
 EXPRESSIONS = {
-    "qwen3": "0.5 local/temp%hot + 0.5 !a@when:local/mood:fraction>0.3 + !neuron/L1n3"
-             " + 0.3 b@when:head/L2h1>0.5",
-    "gemma3_text": "!head/L1h0 + 0.3 a@when:head/L2h1>0.5",
-    "qwen3_moe": "!neuron/L1n5 + 0.5 !expert/L2e3@when:expert/L3e2>0.2 + 0.3 a",
+    "qwen3": "0.5 local/temp%hot + 0.5 !a@when:local/mood:fraction>0.3 + !L1/mlp3"
+             " + 0.3 b@when:L2/Q1>0.5",
+    "gemma3_text": "!L1/Q0 + 0.3 a@when:L2/Q1>0.5",
+    "qwen3_moe": "!L1/mlp5 + 0.5 !L2/MLP3@when:L3/MLP2>0.2 + 0.3 a",
 }
 
 

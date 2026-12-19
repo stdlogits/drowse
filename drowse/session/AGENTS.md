@@ -160,7 +160,8 @@ in two namespaces is `AmbiguousSelectorError`. Admitted
 manifolds are promoted to fp32 on the model device. `concretize_key` pins a bare
 `:sae`/`:role`/`:from` to the unique fitted tensor. `ensure_profile_registered`
 tries an in-memory profile, then a reserved-namespace atom resolver (`jlens`,
-`slens`, `sae`, `neuron`; `head` is reserved but not steerable), then a fitted
+`slens`, `sae`, and an MLP or OV neuron through the unit resolver; a head, a QK
+neuron and an expert are reserved but not steerable), then a fitted
 manifold folded to one direction. Both lazy loads run their miss path in the
 exclusive section (it uploads to the device, and an atom resolver reads the
 model).
@@ -193,7 +194,7 @@ iterate it. `ProbeRoster`, `ReadPlane`, `FinalReads` and `TokenTap` name the
 families explicitly, so a new family touches them too.
 
 `add_probe(selector, *, as_name=None, top_n=3)` routes through `ProbeRoster`:
-`jlens/`/`slens/` → lens, `sae/` → SAE, `neuron/`/`head/` → units, anything
+`jlens/`/`slens/` → lens, `sae/` → SAE, units (`L8/mlp344`, `L20/Q17`) → units, anything
 else → geometry. Geometry resolution (`_resolve_probe_manifold`): a registered
 profile (folded to a 1-node ray), else a fitted manifold on disk, else an
 installed manifold not fitted for this model, which it **fits in place** inside

@@ -74,7 +74,7 @@ class _Lens:
     def decompose(self, selector: str, **kwargs: Any) -> Any:
         self.calls.append(("decompose", {"selector": selector, **kwargs}))
         if kwargs.get("dictionary") == "neurons":
-            return {2: (0.5, [("neuron/L2n7", 0.75), ("neuron/L2n3", -0.25)])}
+            return {2: (0.5, [("L2/mlp7", 0.75), ("L2/mlp3", -0.25)])}
         return {2: (0.5, [(" owl", 1.0)])}
 
 
@@ -122,10 +122,10 @@ def test_decompose_takes_the_dictionary(
     # Regression: the neuron atoms were nested under "tokens" and the text
     # dropped their signs, which are the poles.
     assert payload["layers"]["2"] == {"share": 0.5, "neurons": [
-        {"unit": "neuron/L2n7", "pole": "+", "coeff": 0.75},
-        {"unit": "neuron/L2n3", "pole": "-", "coeff": -0.25},
+        {"unit": "L2/mlp7", "pole": "+", "coeff": 0.75},
+        {"unit": "L2/mlp3", "pole": "-", "coeff": -0.25},
     ]}
     main(["lens", "decompose", "x", "-m", "m/x", "--dictionary", "neurons"])
-    assert "+neuron/L2n7 0.75  -neuron/L2n3 0.25" in capsys.readouterr().out
+    assert "+L2/mlp7 0.75  -L2/mlp3 0.25" in capsys.readouterr().out
     with pytest.raises(SystemExit):
         main(["lens", "decompose", "x", "-m", "m/x", "--dictionary", "heads"])

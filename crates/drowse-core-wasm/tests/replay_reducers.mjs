@@ -45,6 +45,7 @@ function refused(call) {
 function planOf(spec) {
   return {
     layers: spec.layers.map((l) => ({
+      deltanet: l.deltanet,
       dFf: l.d_ff,
       nHeads: l.n_heads,
       headDim: l.head_dim,

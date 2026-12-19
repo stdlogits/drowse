@@ -585,7 +585,7 @@ def test_a_geometry_replay_places_its_token_in_the_probe_geometry(
             assert coords[layer] == pytest.approx(value, rel=1e-4, abs=1e-5)
 
 
-_UNITS = ("neuron/L1n3", "head/L2h1")
+_UNITS = ("L1/mlp3", "L2/Q1")
 
 
 def _assert_activity_is_the_unit_probes(
@@ -613,7 +613,7 @@ def _assert_activity_is_the_unit_probes(
     neurons = {layer["layer"]: layer["neurons"] for layer in population["layers"]}
     from drowse.loom.node_replay import decode_population
     assert float(decode_population(neurons[1])[3]) == pytest.approx(
-        traces["neuron/L1n3"][1], rel=2e-3, abs=2e-3,
+        traces["L1/mlp3"][1], rel=2e-3, abs=2e-3,
     )
     return traces
 
@@ -636,7 +636,7 @@ def test_an_authored_turn_has_unit_activity_steered(
             if name in scores:
                 assert steered[name][k] == pytest.approx(scores[name], abs=1e-4), (name, k)
     unsteered = _assert_activity_is_the_unit_probes(session, node.id, apply_steering=False)
-    assert unsteered["neuron/L1n3"] != pytest.approx(steered["neuron/L1n3"], rel=1e-3)
+    assert unsteered["L1/mlp3"] != pytest.approx(steered["L1/mlp3"], rel=1e-3)
 
 
 def test_an_authored_turn_has_unit_activity_unsteered(

@@ -29,8 +29,8 @@ if TYPE_CHECKING:
 #: alpha (inherits ``Steering.trigger``), a ``(alpha, Trigger)`` tuple, a
 #: :class:`~drowse.steering.grammar.ProjectedTerm` (``~``/``|`` projection),
 #: an :class:`~drowse.steering.grammar.AblationTerm` (``!``), a
-#: :class:`~drowse.steering.grammar.UnitAblationTerm` (``!neuron/…``,
-#: ``!head/…``), or a :class:`~drowse.steering.grammar.ManifoldTerm` (``%``).
+#: :class:`~drowse.steering.grammar.UnitAblationTerm` (``!L8/mlp344``,
+#: ``!L20/Q17``), or a :class:`~drowse.steering.grammar.ManifoldTerm` (``%``).
 AlphaEntry = Union[
     float,
     "tuple[float, Trigger]",
