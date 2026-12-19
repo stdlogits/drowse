@@ -1,6 +1,6 @@
 {
   "name": "@stdlogits/drowse",
-  "version": "6.2.0",
+  "version": "6.2.1",
   "description": "drowse's shared browser surface: the dashboard source and drowse-core's wasm build, taken by drowse.ai from a release tag",
   "private": true,
   "license": "AGPL-3.0-or-later",

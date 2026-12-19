@@ -6,7 +6,7 @@ build-backend = "maturin"
 name = "drowse.ai"
 # The one version. package.json mirrors it (CI checks), and a push to main that
 # changes it releases (release.yml).
-version = "6.2.0"
+version = "6.2.1"
 description = "Activation steering and trait monitoring for HuggingFace transformers"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
