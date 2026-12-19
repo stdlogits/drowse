@@ -3,6 +3,7 @@ import {
   type ConversationSnapshotV8,
 } from "./conversationSnapshot";
 import { migrateLegacyDatabase } from "./brandMigration";
+import { renameStoredUnitRefs } from "./unitRefMigration";
 
 /** The accent ids a saved record may carry. The dashboard no longer colours chats, but the record
  *  format keeps the field, so saved chats and backups round-trip unchanged. */
@@ -12,7 +13,8 @@ const isConversationAccent = (value: unknown): value is ConversationAccent =>
   CONVERSATION_ACCENTS.some(accent => accent === value);
 
 const DATABASE_NAME = "drowse-saved-conversations";
-const DATABASE_VERSION = 1;
+/** 2: drowse 6.2.1's unit names (`renameStoredUnitRefs`). */
+const DATABASE_VERSION = 2;
 const CONVERSATIONS_STORE = "conversations";
 const CONVERSATION_LOCK = "drowse-saved-conversations-v1";
 const MAX_RECORD_BYTES = 64 * 1024 * 1024;
@@ -708,11 +710,12 @@ async function openDatabase(): Promise<IDBDatabase> {
   const database = await new Promise<IDBDatabase>((resolve, reject) => {
     let settled = false;
     const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = (event) => {
       const database = request.result;
       if (!database.objectStoreNames.contains(CONVERSATIONS_STORE)) {
         database.createObjectStore(CONVERSATIONS_STORE, { keyPath: "id" });
       }
+      if (event.oldVersion >= 1 && event.oldVersion < 2) renameStoredUnitRefs(request.transaction!, CONVERSATIONS_STORE, "snapshot");
     };
     request.onsuccess = () => {
       if (settled) {

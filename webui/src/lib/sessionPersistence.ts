@@ -8,11 +8,13 @@ import type {
 } from "./types";
 import { FINISH_REASONS } from "./types";
 import { migrateLegacyDatabase } from "./brandMigration";
+import { renameStoredUnitRefs } from "./unitRefMigration";
 import { isRoleSlug } from "./roleSlug";
 import { aggregateMeasurementsProblem, promptCaptureProblem, tokenRowProblem, type CapturedNodeFields } from "./tokenRows";
 
 const DATABASE_NAME = "drowse-hosted-sessions";
-const DATABASE_VERSION = 2;
+/** 3: drowse 6.2.1's unit names (`renameStoredUnitRefs`). */
+const DATABASE_VERSION = 3;
 const SESSIONS_STORE = "sessions";
 const SESSION_LOCK = "drowse-hosted-session-state-v1";
 export const SESSION_SCHEMA_VERSION = 2 as const;
@@ -1020,11 +1022,12 @@ function isClosedDatabaseError(error: unknown): boolean {
 
 async function openDatabase(): Promise<IDBDatabase> {
   const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
-  request.onupgradeneeded = () => {
+  request.onupgradeneeded = (event) => {
     const database = request.result;
     if (!database.objectStoreNames.contains(SESSIONS_STORE)) {
       database.createObjectStore(SESSIONS_STORE, { keyPath: "modelVariantId" });
     }
+    if (event.oldVersion >= 1 && event.oldVersion < 3) renameStoredUnitRefs(request.transaction!, SESSIONS_STORE, "tree");
   };
   const database = await new Promise<IDBDatabase>((resolve, reject) => {
     let blocked = false;

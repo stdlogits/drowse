@@ -684,7 +684,8 @@ units are named as neuron-lens.com addresses them (`L8/mlp344`, `L20/Q17`, where
 6.0-6.2 wrote `neuron/L8n344`, `head/L20h17`); convert saved recipes, loom trees,
 exported conversations and scripts once with
 `python scripts/migrate_unit_refs.py --model <model> PATH...` (try `--dry-run`
-first).
+first). The dashboard renames the units in the conversations and sessions your browser
+saved by itself, the first time it opens them (a head becomes a Q head there).
 
 ## Development
 
