@@ -131,7 +131,7 @@ pub enum ReadFamily {
     Lens,
     /// `sae/` probes: the strength axis.
     Sae,
-    /// Unit taps (neurons, heads, attention and query neurons, experts):
+    /// Unit taps (MLP, OV and QK neurons, heads, experts):
     /// the strength axis.
     Units,
 }

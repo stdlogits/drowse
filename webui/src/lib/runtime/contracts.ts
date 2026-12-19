@@ -644,8 +644,8 @@ export interface RuntimeInstrumentsService {
    * Unit reads (optional: a runtime without them omits these members, and
    * `unitReadsAvailable` hides the unit views). `unitRead` is one unit from
    * its weights: per neuron pole its writes and what it fires on, per head
-   * its copies, suppressions and inputs, per attention neuron pole its write
-   * and value row (and its gate), per query neuron pole its key and query
+   * its copies, suppressions and inputs, per OV neuron pole its write
+   * and value row (and its gate), per QK neuron pole its key and query
    * rows, each through the depth rule's S/R pair, with firing statistics and
    * the catalog label; an expert's firing and label.
    */

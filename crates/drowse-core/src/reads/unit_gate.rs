@@ -7,11 +7,11 @@
 //!
 //! | Unit | Value |
 //! |---|---|
-//! | neuron, attention neuron | its activation over its pole's scale (`+` for `x ≥ 0`, else `−`) |
+//! | MLP neuron, OV neuron | its activation over its pole's scale (`+` for `x ≥ 0`, else `−`) |
 //! | expert | its output norm over its scale |
 //! | head | its write norm `sqrt(zᵀGz)` over its scale, where `G = MᵀM` is the gram of the head's slice `M` of the mixer's output projection; when a norm follows that projection, the norm also divides by `sqrt(‖o‖²/dim + eps)` of the projection's output row `o` |
 //!
-//! Every scale is floored at [`UNIT_SCALE_FLOOR`]. A query neuron has no
+//! Every scale is floored at [`UNIT_SCALE_FLOOR`]. A QK neuron has no
 //! gate reading here (the emitter refuses its tap). Both bindings score
 //! through [`UnitGate::score`], so Python's reference host loop
 //! (`drowse/generation/melatonin.py`) and the browser's agree to the bit.
@@ -46,7 +46,7 @@ pub struct MixerNorm {
 /// How one unit tap's readback becomes its gate value.
 #[derive(Clone, Debug, PartialEq)]
 pub enum UnitGate {
-    /// A neuron or attention neuron: `x / max(pole, floor)`, the `plus`
+    /// An MLP or OV neuron: `x / max(pole, floor)`, the `plus`
     /// pole for `x ≥ 0`.
     Pole {
         kind: UnitKind,
@@ -68,7 +68,7 @@ pub enum UnitGate {
 
 impl UnitGate {
     /// A unit kind's gate. `scale` is `(plus, minus)` for a neuron or an
-    /// attention neuron and `(scale,)` for an expert or a head; a head also
+    /// OV neuron and `(scale,)` for an expert or a head; a head also
     /// needs its square `gram` (row-major) and, behind a normed mixer
     /// output, the norm's `(dim, eps)`.
     pub fn new(

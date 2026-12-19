@@ -4,7 +4,7 @@ Pure functions of a layer's :class:`~drowse.model.anatomy.LayerAnatomy` (the
 head *input* rows of :func:`head_read_rows` of a dense
 :class:`~drowse.model.blocks.BlockSpec`), in fp32 on CPU, with the
 definitions neuron-lens catalogs (``design.md`` "The units",
-``neuron_lens/attn_neurons.py``, ``query_neurons.py``, ``experts.py``):
+``neuron_lens/ov_neurons.py``, ``qk_neurons.py``, ``experts.py``):
 
 - **Neuron** ``n`` of layer ``L`` is coordinate ``n`` of the MLP's down
   projection input, ``act = act(a·x̂)(b·x̂)`` (an ungated MLP's, GPT-NeoX's,
@@ -21,12 +21,12 @@ definitions neuron-lens catalogs (``design.md`` "The units",
 - **Head** ``h`` is its ``head_dim`` slice of the mixer's output projection
   input (a Gated DeltaNet's value head); it writes ``γ_mix_out ⊙
   W_O[:, h·hd:(h+1)·hd] z`` into the residual at ``mid``.
-- **Attention neuron** ``n = h·hd + c`` is one coordinate of a gated mixer's
+- **OV neuron** ``n = h·hd + c`` is one coordinate of a gated mixer's
   output projection input: it writes ``γ_mix_out ⊙ W_O[:, n]`` at ``mid``,
   reads its **value** row (its key-value head's ``W_V`` row; a DeltaNet's own,
   its convolution's taps summed) at the positions its head attends to, and
   its **gate** row (``q_proj``'s gate half; a DeltaNet's ``z``) at its own.
-- **Query neuron** ``n = h·d_k + c`` is channel ``c`` of a DeltaNet key head:
+- **QK neuron** ``n = h·d_k + c`` is channel ``c`` of a DeltaNet key head:
   its **key** row writes the memory's slot ``c`` where it fires, its
   **query** row reads it back (each projection row times its convolution's
   taps summed).  Its write into the residual depends on what the context
@@ -137,7 +137,7 @@ def neuron_writes(lay: LayerAnatomy) -> torch.Tensor:
 
 def neuron_write(lay: LayerAnatomy, n: int) -> torch.Tensor:
     """Neuron ``n``'s ``+``-pole write ``s · γ_out ⊙ W_down[:, n]``, ``[d_model]``."""
-    n = _check("neuron", n, lay.d_ff, lay.layer)
+    n = _check("MLP neuron", n, lay.d_ff, lay.layer)
     return _writes(lay, slice(n, n + 1))[:, 0]
 
 
@@ -189,13 +189,13 @@ def neuron_reads(lay: LayerAnatomy, pole: Pole) -> torch.Tensor:
 def neuron_read(lay: LayerAnatomy, n: int, pole: Pole) -> torch.Tensor:
     """Neuron ``n``'s read direction for ``pole``: ``â + b̂`` or ``â − b̂``
     (ungated: ``±â``), ``[d_model]``."""
-    n = _check("neuron", n, lay.d_ff, lay.layer)
+    n = _check("MLP neuron", n, lay.d_ff, lay.layer)
     sign = _pole_sign(pole)
     a, b = _read_rows(lay, slice(n, n + 1))
     return a[0] + sign * b[0] if lay.mlp.poles == 2 else sign * a[0]
 
 
-# -- heads and attention neurons ------------------------------------------------------
+# -- heads and OV neurons ------------------------------------------------------
 
 def attn_neuron_writes(lay: LayerAnatomy) -> torch.Tensor:
     """Every output projection input coordinate's write ``γ_mix_out ⊙ W_O[:, n]``,
@@ -205,8 +205,8 @@ def attn_neuron_writes(lay: LayerAnatomy) -> torch.Tensor:
 
 
 def attn_neuron_write(lay: LayerAnatomy, n: int) -> torch.Tensor:
-    """Attention neuron ``n``'s write ``γ_mix_out ⊙ W_O[:, n]``, ``[d_model]``."""
-    n = _check("attention neuron", n, lay.mixer.width, lay.layer)
+    """OV neuron ``n``'s write ``γ_mix_out ⊙ W_O[:, n]``, ``[d_model]``."""
+    n = _check("OV neuron", n, lay.mixer.width, lay.layer)
     write = _rows(proj_weight(lay.mixer.out).T, slice(n, n + 1)).T
     return _as_written(lay, write, _gain(lay.mixer_out_norm), scalar=False)[:, 0]
 
@@ -248,7 +248,7 @@ def _delta_rows(lay: LayerAnatomy) -> tuple[torch.Tensor, torch.Tensor, torch.Te
 
 
 class AttnRows(NamedTuple):
-    """Every attention neuron's read rows at the mixer's input, ``[n, d]``,
+    """Every OV neuron's read rows at the mixer's input, ``[n, d]``,
     times its input norm's gain: ``value`` (at the positions its head
     attends to) and ``gate`` (at its own)."""
 
@@ -257,10 +257,10 @@ class AttnRows(NamedTuple):
 
 
 def attn_neuron_rows(lay: LayerAnatomy) -> AttnRows:
-    """The value and gate rows of a gated layer's attention neurons."""
+    """The value and gate rows of a gated layer's OV neurons."""
     mixer = lay.mixer
     if not mixer.gated:
-        raise UnitIndexError(f"layer {lay.layer}'s mixer is not gated: it has no attention neurons")
+        raise UnitIndexError(f"layer {lay.layer}'s mixer is not gated: it has no OV neurons")
     mix, hd = mixer.module, mixer.head_dim
     if mixer.deltanet:
         value = _delta_rows(lay)[2]
@@ -285,7 +285,7 @@ def attn_neuron_rows(lay: LayerAnatomy) -> AttnRows:
 
 
 class QueryRows(NamedTuple):
-    """Every query neuron's rows at the mixer's input, ``[n, d]``, times the
+    """Every QK neuron's rows at the mixer's input, ``[n, d]``, times the
     input norm's gain and the convolution's summed taps: ``key`` (writes
     its slot) and ``query`` (reads it back)."""
 
@@ -294,9 +294,9 @@ class QueryRows(NamedTuple):
 
 
 def query_neuron_rows(lay: LayerAnatomy) -> QueryRows:
-    """The key and query rows of a DeltaNet layer's query neurons."""
+    """The key and query rows of a DeltaNet layer's QK neurons."""
     if not lay.mixer.deltanet:
-        raise UnitIndexError(f"layer {lay.layer} is not a Gated DeltaNet layer: it has no query neurons")
+        raise UnitIndexError(f"layer {lay.layer} is not a Gated DeltaNet layer: it has no QK neurons")
     q, k, _v = _delta_rows(lay)
     return QueryRows(
         key=_as_read(lay, k, lay.mixer_in_norm), query=_as_read(lay, q, lay.mixer_in_norm),

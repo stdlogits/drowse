@@ -253,7 +253,7 @@ class UnitsInstrument:
 
         The unit is checked against the model (400 with the valid range) and
         needs the neutral unit statistics (422 on a model without them; a
-        query neuron, whose activation is not tapped, is a 422 too).
+        QK neuron, whose activation is not tapped, is a 422 too).
         """
         ref = unit_ref(selector)
         if ref is None:
@@ -538,7 +538,7 @@ class UnitsInstrument:
     # ------------------------------------------------------------ steering
 
     def register_direction(self, atom: str, namespace: str = NeuronRef.namespace) -> str:
-        """Register a neuron's or an attention neuron's ``+``-pole write at
+        """Register an MLP neuron's or an OV neuron's ``+``-pole write at
         its layer as the profile ``neuron/<atom>`` / ``attn/<atom>`` (the
         resolver behind those steering atoms; the push's sign picks the
         pole).  Idempotent."""
@@ -547,7 +547,7 @@ class UnitsInstrument:
         if self._has_direction(name):
             return name
         if not isinstance(ref, NeuronRef | AttnNeuronRef):
-            raise ValueError(f"{name}: only neurons and attention neurons have a write to push along")
+            raise ValueError(f"{name}: only MLP and OV neurons have a write to push along")
         self._put_direction(name, self.runtime.write_profile(ref))
         return name
 

@@ -191,7 +191,7 @@ impl SitePoint {
 /// listed coordinate of a `width`-wide input, at positions from
 /// `from_position` on (the attention sink keeps its own activation; unit
 /// means count positions from 1). Per coordinate rather than per unit
-/// because heads and attention neurons share one input.
+/// because heads and OV neurons share one input.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DenseUnits {
     pub control: ControlId,

@@ -690,7 +690,7 @@ export class UnitGate {
     [Symbol.dispose](): void;
     /**
      * `kind` a unit namespace; `scale` `[plus, minus]` for a neuron or an
-     * attention neuron, `[scale]` for an expert or a head; a head's square
+     * OV neuron, `[scale]` for an expert or a head; a head's square
      * `gram` (row-major, or its rows) and its normed mixer output's
      * `[dim, eps]`.
      */

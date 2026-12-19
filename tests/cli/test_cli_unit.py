@@ -103,7 +103,7 @@ def test_fetch_reports_the_binding(monkeypatch: pytest.MonkeyPatch, capsys: pyte
     monkeypatch.setattr(cat, "fetch_catalog", fetch)
     main(["unit", "fetch", "Qwen/Qwen3-8B", "-f"])
     captured = capsys.readouterr()
-    assert "Bound stdlogits/neuron-lens-qwen3@9b242901cf84" in captured.out
+    assert f"Bound stdlogits/neuron-lens-qwen3@{cat.CATALOG_REVISIONS['qwen3'][:12]}" in captured.out
     assert "Labels by Claude Haiku 5.5" in captured.out
     assert "1/1 qwen3-8b/heads/labels.parquet" in captured.err
     main(["unit", "fetch", "Qwen/Qwen3-8B", "-j"])

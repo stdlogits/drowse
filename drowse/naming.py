@@ -19,7 +19,7 @@ BIPOLAR_SEP = "."
 
 #: The reserved namespaces whose names are model units, the kinds
 #: neuron-lens catalogs: MLP neurons (:class:`NeuronRef`), attention heads
-#: (:class:`HeadRef`), attention neurons (:class:`AttnNeuronRef`), query
+#: (:class:`HeadRef`), OV neurons (:class:`AttnNeuronRef`), QK
 #: neurons (:class:`QueryNeuronRef`) and experts (:class:`ExpertRef`).  A unit
 #: name carries its layer.
 UNIT_NAMESPACES = frozenset(_core.UNIT_NAMESPACES)
@@ -101,10 +101,10 @@ class HeadRef(_Unit):
 
 @dataclass(frozen=True, order=True)
 class AttnNeuronRef(_Unit):
-    """Attention neuron ``index`` of block ``layer``: coordinate ``index`` of
+    """OV neuron ``index`` of block ``layer``: coordinate ``index`` of
     a gated mixer's output projection's input, gate applied, so ``index =
     h·d_head + c`` is channel ``c`` of head ``h``.  ``str(ref)`` is the
-    canonical ``L3a165`` (neuron-lens.com's ``/L3/a165``)."""
+    canonical ``L3a165`` (neuron-lens.com's ``/L3/ov165``)."""
 
     namespace: ClassVar[str] = "attn"
     letter: ClassVar[str] = "a"
@@ -113,7 +113,7 @@ class AttnNeuronRef(_Unit):
 
 @dataclass(frozen=True, order=True)
 class QueryNeuronRef(_Unit):
-    """Query neuron ``index`` of a Gated DeltaNet layer ``layer``: key
+    """QK neuron ``index`` of a Gated DeltaNet layer ``layer``: key
     channel ``c`` of key head ``h``, ``index = h·d_k + c``, a slot of the
     layer's recurrent state, written on its key side and read on its query
     side.  ``str(ref)`` is the canonical ``L7q440``."""
@@ -137,7 +137,7 @@ class ExpertRef(_Unit):
 UnitRef = NeuronRef | HeadRef | AttnNeuronRef | QueryNeuronRef | ExpertRef
 
 #: The unit kinds with two poles, by the activation's sign (neurons,
-#: attention neurons, query neurons); a head's or an expert's activation is a
+#: OV neurons, QK neurons); a head's or an expert's activation is a
 #: norm, one-signed.
 POLED_NAMESPACES = frozenset({"neuron", "attn", "query"})
 

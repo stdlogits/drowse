@@ -32,7 +32,7 @@ def test_every_family_is_described() -> None:
     hybrid = [("deltanet", True), ("deltanet", True), ("attention", True), ("deltanet", True)]
     assert [k[:2] for k in kinds["qwen3_5_text"]] == hybrid
     assert {k[2] for k in kinds["qwen3_5_moe_text"]} == {"SparseMLP"}
-    # Olmo Hybrid's attention is ungated: only its DeltaNet layers have attention neurons.
+    # Olmo Hybrid's attention is ungated: only its DeltaNet layers have OV neurons.
     assert [k[1] for k in kinds["olmo_hybrid"]] == [True, True, False, True]
     assert {k for k in kinds["qwen3_moe"]} == {("attention", False, "SparseMLP")}
     assert {k for k in kinds["gpt_neox"]} == {("attention", False, "DenseMLP")}

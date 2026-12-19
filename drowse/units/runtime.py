@@ -11,13 +11,13 @@ what the rest of drowse needs of a unit:
 - :meth:`UnitsRuntime.site` — where its activation lives and its neutral
   mean, for mean-ablation and for the probe tap: a coordinate span of a
   module's input (a dense neuron's of the down projection, a head's or an
-  attention neuron's of the mixer's output projection), or a sparse layer's
+  OV neuron's of the mixer's output projection), or a sparse layer's
   experts module, whose input (with the model's routing) the activation is
   recomputed from (a sparse neuron, an expert);
-- :meth:`UnitsRuntime.write_profile` — a neuron's or an attention neuron's
+- :meth:`UnitsRuntime.write_profile` — an MLP neuron's or an OV neuron's
   ``+``-pole write at its layer, the one-layer direction a push steers along.
 
-A query neuron's activation lives inside its DeltaNet's recurrence: it is
+A QK neuron's activation lives inside its DeltaNet's recurrence: it is
 read from its weights and the catalog, and a site asks for it refuse
 (:class:`UnitsUnavailableError`, 422).  A model whose anatomy is refused
 answers every call with :class:`~drowse.errors.UnsupportedBlockError` (422);
@@ -70,7 +70,7 @@ class UnitSite:
 
     A dense site is coordinates ``[start, stop)`` of ``module``'s input
     (``width`` wide): a dense neuron's one coordinate of the down
-    projection's, a head's ``head_dim`` slice or an attention neuron's one
+    projection's, a head's ``head_dim`` slice or an OV neuron's one
     coordinate of the mixer's output projection's.  A ``sparse`` site is a
     sparse layer's experts module: a neuron ``start`` (of ``width = d_ff``)
     or an expert ``start`` (of ``width = n_experts``, its mean the expert's
@@ -190,9 +190,9 @@ class UnitsRuntime:
             layer = scales.layer(lay.layer)
             mixer = lay.mixer
             expected = {
-                "poles": ((2, lay.d_ff), tuple(layer.neuron.shape)),
+                "MLP neuron poles": ((2, lay.d_ff), tuple(layer.neuron.shape)),
                 "heads": ((mixer.n_heads,), tuple(layer.head.shape)),
-                "attention neurons": (
+                "OV neuron poles": (
                     (2, mixer.width if mixer.gated else 0), tuple(layer.attn.shape),
                 ),
                 "experts": (
@@ -263,7 +263,7 @@ class UnitsRuntime:
         self.check(ref)
         if isinstance(ref, QueryNeuronRef):
             raise UnitsUnavailableError(
-                f"{ref.qualified}: a query neuron's activation lives inside its "
+                f"{ref.qualified}: a QK neuron's activation lives inside its "
                 "DeltaNet's recurrence; it is read from its weights and the "
                 "catalog, and is not tapped, gated on or ablated yet"
             )
@@ -305,10 +305,10 @@ class UnitsRuntime:
         )
 
     def write_profile(self, ref: NeuronRef | AttnNeuronRef) -> dict[int, torch.Tensor]:
-        """A neuron's or an attention neuron's ``+``-pole write at its layer,
+        """An MLP neuron's or an OV neuron's ``+``-pole write at its layer,
         fp32 on the session device: the one-layer profile a push folds and
         steers along (pushed at the layer's output, like every one-layer
-        atom: an attention neuron's own MLP does not read it)."""
+        atom: an OV neuron's own MLP does not read it)."""
         self.check(ref)
         lay = self.layer(ref.layer)
         write = (
@@ -319,8 +319,8 @@ class UnitsRuntime:
 
 
 _NOUNS = {
-    "neuron": "neuron", "head": "head", "attn": "attention neuron",
-    "query": "query neuron", "expert": "expert",
+    "neuron": "MLP neuron", "head": "head", "attn": "OV neuron",
+    "query": "QK neuron", "expert": "expert",
 }
 _WHY_NONE = {
     "neuron": "an empty MLP",

@@ -1,6 +1,6 @@
 # drowse/units
 
-A model's units (MLP neurons, attention heads, attention neurons, query
+A model's units (MLP neurons, attention heads, OV neurons, QK
 neurons, experts) as objects drowse reads, gates on and steers: the fourth read
 family (`units`), its neutral statistics, its probe tap, and the runtime that
 resolves a unit reference against the loaded model. Unit directions
@@ -31,9 +31,12 @@ drowse.ai's offline unit packs call `UnitReader.population_artifacts`,
 
 A unit reference is a `naming` ref: `NeuronRef` (`neuron/L8n344`), `HeadRef`
 (`head/L20h17`), `AttnNeuronRef` (`attn/L3a165`), `QueryNeuronRef`
-(`query/L7q440`), `ExpertRef` (`expert/L5e12`); `parse_unit_ref`. The letters
-are neuron-lens.com's. Definitions follow neuron-lens (`design.md` "The units",
-`attn_neurons.py`, `query_neurons.py`, `experts.py`):
+(`query/L7q440`), `ExpertRef` (`expert/L5e12`); `parse_unit_ref`. The
+namespaces and letters are drowse's (neuron-lens.com's before it renamed its
+kinds MLP, OV and QK neurons; drowse kept them rather than change the steering
+grammar, its recipes and drowse.ai), and `catalog.unit_url` maps each to the
+site's address. Definitions follow neuron-lens (`design.md` "The units",
+`ov_neurons.py`, `qk_neurons.py`, `experts.py`):
 
 - neuron `n` of block `L` is coordinate `n` of the down projection's input,
   `act = act(gate(x^)) * up(x^)`; it takes both signs, so it has two poles (an
@@ -46,9 +49,9 @@ are neuron-lens.com's. Definitions follow neuron-lens (`design.md` "The units",
   projection's input (a Gated DeltaNet layer's heads are its value heads, so a
   hybrid's head counts are ragged); its write is `W_O^h z_h` (with a norm on the
   mixer's output: its gain, the per-position scale held constant, the LN rule);
-- attention neuron `n = h * hd + c` of a gated layer (Qwen3.5's gated attention,
+- OV neuron `n = h * hd + c` of a gated layer (Qwen3.5's gated attention,
   every DeltaNet) is one coordinate of that input, the gate applied; two poles;
-- query neuron `n = h * d_k + c` of a DeltaNet layer is channel `c` of key head
+- QK neuron `n = h * d_k + c` of a DeltaNet layer is channel `c` of key head
   `h`: its key writes its slot of the memory, its query reads it back. Its
   activation lives inside the recurrence (read from weights and the catalog);
 - expert `e` of a sparse layer: its activation is the norm of its weighted
@@ -108,7 +111,7 @@ A reading (`activation_over_scale`) divides by one source's `act_top`
 (`stats.UnitScales`, `UnitsRuntime.scales()`):
 
 - `"catalog"`: with a neuron-lens catalog bound (`unit fetch`), its `act_top` per
-  neuron and attention neuron pole and `out_top` per head and expert (the same
+  MLP and OV neuron pole and `out_top` per head and expert (the same
   statistic over 15.4M positions;
   `UnitCatalog.reading_scales`, checked against the model's shape). 1.0 is the
   pole's typical high firing in text.
@@ -140,11 +143,11 @@ numeric guard for a layer whose units never fired.
 
 A unit probe is one `ScalarReading` in `activation_over_scale` at one layer
 (`per_layer = {L: value}`, depth basis `single_layer`, center `L/(n_layers-1)`),
-with the raw firing in `meta` (`activation` for a neuron or attention neuron,
+with the raw firing in `meta` (`activation` for an MLP or OV neuron,
 `write_norm` for a head, `output_norm` for an expert), `meta.unit` the
 canonical reference and `meta.scale` the scale's source:
 
-- neuron, attention neuron: `act / scale[pole]`, the pole the sign of `act`
+- MLP neuron, OV neuron: `act / scale[pole]`, the pole the sign of `act`
   picks, so 1.0 is the pole's typical high firing on either side (`< 0` on the
   `-` pole);
 - expert: its output norm over its `out_top`, never negative;
@@ -190,7 +193,7 @@ units plan declares no residual layers, so the family is invisible to
 `plan_capture`. `UnitsInstrument.hooks_attached` (via `ReadPlane.transient_hooks`)
 routes a compiled session to its eager module.
 
-A query neuron is not tapped: attaching or gating on one is a
+A QK neuron is not tapped: attaching or gating on one is a
 `UnitsUnavailableError` (422) naming why.
 
 **Other surfaces.** `attach(selector, as_name=)` (the roster routes every unit
@@ -222,7 +225,7 @@ through the R lens. Details: `drowse/loom/AGENTS.md`.
   pole's write (`neuron_write`, `attn_neuron_write`) at layer `L`, registered as
   profile `neuron/L8n344`, then folded, normalized and pushed like a one-layer
   `jlens/` atom at the layer's output (the one kernel, the affine fast path). A
-  negative alpha pushes along the `-` pole's write. Heads, experts and query
+  negative alpha pushes along the `-` pole's write. Heads, experts and QK
   neurons have no single write direction, so they have no push (the grammar
   says so).
 - **Ablation.** `alpha !neuron/...`, `!head/...`, `!attn/...`, `!expert/...`
@@ -349,7 +352,7 @@ Olmicro and Pythia, base and post-trained checkpoints alike), one dataset per
 family, `stdlogits/neuron-lens-<family>` (the 2.x `stdlogits/neuron-lens` holds
 only a card). `unit fetch` binds a model at its family's `CATALOG_REVISIONS`
 commit, copying each kind's `labels` whole and its `acts` projected to scalar
-columns (`KINDS`: `neurons/`, `attn_neurons/`, `query_neurons/` per layer,
+columns (`KINDS`: `mlp_neurons/`, `ov_neurons/`, `qk_neurons/` per layer,
 `L<LL>.parquet`, `+` poles then `−`; `heads/`, `experts/` one keyed table)
 over HTTP ranges, so bulk columns never download, plus `token_counts.pt`'s
 total counts (loaded `weights_only`, stored as `token_counts.safetensors`: the
@@ -360,14 +363,17 @@ sparse models and Pythia are unlabelled, experts everywhere. A hybrid model's
 head table is ragged (a DeltaNet layer's value heads beside an attention
 layer's query heads), so keyed tables are read through their `(layer, unit)`
 keys, never a stride. The binding is staged and promoted to
-`models/<id>/units/catalog/` with `catalog.json` (`CATALOG_FORMAT` 3); one of
+`models/<id>/units/catalog/` with `catalog.json` (`CATALOG_FORMAT` 4); one of
 another format, repository or commit is not read (fetch again with `-f`).
 `UnitCatalog.label(ref, pole)` and `acts(ref, pole)` answer every kind;
 `pole_tops(kind, layer, column)` and `expert_tops()` give the per-kind
 `act_top`/`out_top` a reading scale divides by. Every label carries
 `LABEL_CREDIT` ("Labels by Claude Haiku 5.5") and the unit's page,
-`https://neuron-lens.com/<slug>/L<layer>/<letter><index>` (`n`, `h`, `a`, `q`,
-`e`: `unit_url`). An uncatalogued model is `NoUnitCatalogError` (404); reading
+`https://neuron-lens.com/<slug>/L<layer>/<address><index>` (`unit_url`): units
+in lower case, `mlp344`, `ov165`, `qk440`; blocks in capitals, named by the
+weights they own, an expert `MLP12` and a head `Q17`, or `V17` on a Gated
+DeltaNet layer (a value head), the binding's QK neuron tables marking those
+layers (`UnitCatalog.deltanet_layers`). An uncatalogued model is `NoUnitCatalogError` (404); reading
 or fetching needs pyarrow (`drowse.ai[hf]`), else `UnitCatalogDependencyError`
 (503).
 `CatalogBinding` opens lazily and checks `catalog.json`'s on-disk identity (inode,

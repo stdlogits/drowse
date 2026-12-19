@@ -515,7 +515,7 @@ the GPU suite is one smoke test plus the throughput gates (`tests/AGENTS.md`).
   unit activity read it too, on every model whose layers are softmax
   attention and a dense MLP (GPT-2 and GPT-NeoX included), and refuse
   DeltaNet and MoE layers.
-- A query neuron's activation lives inside its DeltaNet's recurrence: it is
+- A QK neuron's activation lives inside its DeltaNet's recurrence: it is
   read from its weights and the catalog, and is not tapped, gated on or
   ablated.
 - Unit ablations and taps are hooks the compiled graph was not traced with,

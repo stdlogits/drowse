@@ -498,7 +498,7 @@ pub struct PyUnitGate {
 #[pymethods]
 impl PyUnitGate {
     /// `kind` a unit namespace; `scale` `(plus, minus)` for a neuron or an
-    /// attention neuron, `(scale,)` for an expert or a head; a head's
+    /// OV neuron, `(scale,)` for an expert or a head; a head's
     /// `gram` (`[head_dim, head_dim]`) and its normed mixer output's
     /// `(dim, eps)`.
     #[new]

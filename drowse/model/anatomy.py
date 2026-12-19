@@ -28,7 +28,7 @@ input is its heads' outputs side by side: a DeltaNet's heads are its value
 heads.  A *gated* mixer multiplies each
 of those coordinates by its own gate (Qwen3.5's attention, whose ``q_proj``
 holds per head the query rows and then the gate's; every DeltaNet's
-``silu(z)``), so each coordinate is an attention neuron.
+``silu(z)``), so each coordinate is an OV neuron.
 
 The MLP is dense (``gate``/``up``/``down``; GPT-NeoX's ungated
 ``dense_h_to_4h``/``dense_4h_to_h`` and GPT-2's ``c_fc``/``c_proj``, one pole)
@@ -150,7 +150,7 @@ class Mixer:
     n_kv_heads: int
     #: A query or key head's width (a DeltaNet's ``d_k``; else ``head_dim``).
     key_dim: int
-    #: Each ``out`` input coordinate has its own gate: an attention neuron.
+    #: Each ``out`` input coordinate has its own gate: an OV neuron.
     gated: bool
     #: Gated attention's gate rows sit in ``q_proj``, per head after the query's.
     gate_in_q: bool
@@ -170,7 +170,7 @@ class Mixer:
 
     @property
     def query_width(self) -> int:
-        """A DeltaNet's query neurons, ``key heads · d_k`` (0 for attention)."""
+        """A DeltaNet's QK neurons, ``key heads · d_k`` (0 for attention)."""
         return self.n_kv_heads * self.key_dim if self.deltanet else 0
 
 

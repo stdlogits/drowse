@@ -90,16 +90,16 @@ named twice (`4-8,6`), an unterminated `{`, a second clause, a `~`/`|`/`%`
 after the clause, a clause after `@` (gate probes take none), and a clause on
 a selector with a unit atom (units carry their own layer).
 
-**Unit atoms.** One per kind neuron-lens catalogs, the letter its site's
-(`neuron-lens.com/<model>/L3/a165`): `neuron/L8n344` an MLP neuron,
-`head/L20h17` a head, `attn/L3a165` an attention neuron, `query/L7q440` a
-query neuron, `expert/L5e12` an expert. The name lexes as one `IDENT` and goes
+**Unit atoms.** One per kind neuron-lens catalogs, each with its letter
+(drowse's; `units.catalog.unit_url` gives the site's address): `neuron/L8n344` an MLP neuron,
+`head/L20h17` a head, `attn/L3a165` an OV neuron, `query/L7q440` a
+QK neuron, `expert/L5e12` an expert. The name lexes as one `IDENT` and goes
 through `naming.parse_unit_ref` (any letter case, leading zeros dropped; a
 layer or index past `2**32` is malformed), so
 keys, `format_expr` and `referenced_selectors` carry the canonical text; the
 letter must match the namespace. Errors: a malformed unit (`neuron/L8h344`,
 `neuron/8`), a `.` after a unit, a `:variant`, a unit as an operand of `~`,
-`|` or `%`, a layer clause, and `α` on a head, an expert or a query neuron
+`|` or `%`, a layer clause, and `α` on a head, an expert or a QK neuron
 (the core's `UnitKind::unpushable_reason`: the first two have no single
 write direction, the third writes the recurrent state, not the residual); those take only `!`. Gate probes take units too (`@when:neuron/L8n344 > 2`); a unit
 probe is one scalar, so a channel suffix after it is a parse error.
@@ -109,8 +109,8 @@ probe is one scalar, so a channel suffix after it is a parse error.
 | `α x` | `ManifoldTerm` via the bare-atom ladder, else `α` / `(α, Trigger)` under `x` | push |
 | `α a~b` / `α a\|b` | `ProjectedTerm` under `a~b` / `a\|b` | Mahalanobis LEACE `project_profile`: keep / remove the component of `a` along `b`, then push |
 | `α !x` | `AblationTerm` under `!x` | LEACE toward neutral, `h' = h − α((h − μ)·Σ⁻¹d / d·Σ⁻¹d)·d`: reads with the covector, writes along `d`; bare `!x` is α = 1 |
-| `α neuron/L8n344`, `α attn/L3a165` | `α` / `(α, Trigger)` under `neuron/L8n344` | push along the neuron's (attention neuron's) `+`-pole write at its layer (a one-layer profile, pushed at the layer's output); a negative α pushes along the `−` pole's |
-| `α !neuron/L8n344`, `α !head/L20h17`, `α !attn/L3a165`, `α !expert/L5e12` | `UnitAblationTerm(unit, coeff, trigger)` under `!neuron/L8n344` | a `UnitOp` pre-hook on the down / output projection: the unit's activation (a neuron's `act`, a head's `z_h`, an attention neuron's coordinate) becomes `(1 − α)·x + α·mean`, its neutral mean; a sparse layer's neuron or expert: a `SparseUnitOp` forward hook on its experts adding the change times its write to their output (an expert's keep scaling its own neurons' edits); not a residual direction ablation. `!query/…` parses and is a 422 at composition (not tapped) |
+| `α neuron/L8n344`, `α attn/L3a165` | `α` / `(α, Trigger)` under `neuron/L8n344` | push along the neuron's (OV neuron's) `+`-pole write at its layer (a one-layer profile, pushed at the layer's output); a negative α pushes along the `−` pole's |
+| `α !neuron/L8n344`, `α !head/L20h17`, `α !attn/L3a165`, `α !expert/L5e12` | `UnitAblationTerm(unit, coeff, trigger)` under `!neuron/L8n344` | a `UnitOp` pre-hook on the down / output projection: the unit's activation (a neuron's `act`, a head's `z_h`, an OV neuron's coordinate) becomes `(1 − α)·x + α·mean`, its neutral mean; a sparse layer's neuron or expert: a `SparseUnitOp` forward hook on its experts adding the change times its write to their output (an expert's keep scaling its own neurons' edits); not a residual direction ablation. `!query/…` parses and is a 422 at composition (not tapped) |
 | `along[,onto] m%pos` | `ManifoldTerm` under `m%pos` | affine fit: push fragment; curved fit: own term |
 | any of these but a unit atom, `+ {L}` | the same value with `layers` set (`LayerScope`), under the key plus the canonical clause (`deceptive{12-20}`, `!jlens/Paris{24-30}`, `m%x{workspace}`); a plain term carries it only in its key | the same, restricted to the selected layers |
 
@@ -296,7 +296,7 @@ layer (`WhitenerError` otherwise).
 | `(α, trigger)` vector | profile → `fold_directions_to_subspace` (neutral-anchored rank-1 ray, + pole at `‖d_L‖`) → `affine_manifold_push(folded, "+")`, coefficient α |
 | `ProjectedTerm` | `project_profile(base, onto, op, whitener=…)`, memoized on the identities of base, onto and whitener under the clause-free key (one projection serves every clause), never registered → folded and pushed like a vector |
 | `AblationTerm` | target profile's per-layer direction(s) → ablate fragment with its coefficient |
-| `UnitAblationTerm` | `resolve` checks the unit against the model (`UnitIndexError` 400); `compose` takes its `UnitSite` (module, coordinate span, neutral mean) from `UnitSource.site` and registers `PlanBuilder.add_unit_ablation(name, site, coeff, trigger=…)`; it joins no affine group. The plan cache records the neutral unit statistics it read. Without unit statistics: `UnitsUnavailableError` (422); on a model the anatomy refuses: `UnsupportedBlockError` (422); on a query neuron: `UnitsUnavailableError` (422) |
+| `UnitAblationTerm` | `resolve` checks the unit against the model (`UnitIndexError` 400); `compose` takes its `UnitSite` (module, coordinate span, neutral mean) from `UnitSource.site` and registers `PlanBuilder.add_unit_ablation(name, site, coeff, trigger=…)`; it joins no affine group. The plan cache records the neutral unit statistics it read. Without unit statistics: `UnitsUnavailableError` (422); on a model the anatomy refuses: `UnsupportedBlockError` (422); on a QK neuron: `UnitsUnavailableError` (422) |
 | affine `ManifoldTerm` | `affine_manifold_push(manifold, position)`, coefficient `along` (`onto` is vacuous and dropped) |
 | curved `ManifoldTerm` | `PlanBuilder.add_manifold(…, layers=…)` (its own term; `validate_runtime_geometry` runs first, in Python) |
 
@@ -388,7 +388,7 @@ read per layer for a residual probe; a read nothing on the target serves is
 unbound and its gates stay shut. `MelatoninWire` carries each action's
 control, `mask(frame)` (melatonin's active mask) and where each read lands.
 What melatonin can't run raises `UnexecutableProgramError` (422): a sparse
-write behind a normed MLP output (`mlp.proj`), a query-neuron tap, a curved
+write behind a normed MLP output (`mlp.proj`), a QK neuron tap, a curved
 write past the kernel's limits. `drowse/generation/melatonin.py` drives it.
 
 Both executors read a unit before the forward's writes at its site and a

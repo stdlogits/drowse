@@ -8,10 +8,10 @@ that fills the neutral activation cache, :mod:`drowse.fit.neutral`):
   sparse layer's routed neuron its expert's, times the routing weight, 0
   where the expert is not chosen), a head's ``z_h`` (its ``head_dim`` slice of
   the mixer's output projection input, whose coordinates are also the
-  attention neurons'), an expert's weighted output ``[d]``;
+  OV neurons'), an expert's weighted output ``[d]``;
 - its **scale**, the unit a probe reads in.  neuron-lens's ``act_top``: per
   document, the unit's largest firing; across documents, the median of the
-  :data:`UNIT_TOP_DOCS` largest of those.  A neuron's and an attention
+  :data:`UNIT_TOP_DOCS` largest of those.  An MLP neuron's and an OV
   neuron's activation takes both signs, so each pole has its own (``±act``,
   clamped at 0; a routed neuron's over the positions its expert is chosen
   for); a head's firing is its write norm ``‖W_O^h z_h‖`` as it reaches the
@@ -182,7 +182,7 @@ def reading_scales(
 ) -> UnitScales:
     """The reading scales over per-layer ``act_top`` tables (``[2, d_ff]``
     per block for the neurons, ``[n_heads]`` for the heads, ``[2, width]``
-    for a gated layer's attention neurons, ``[n_experts]`` for a sparse
+    for a gated layer's OV neurons, ``[n_experts]`` for a sparse
     layer's experts; a layer absent from ``attn_top`` / ``expert_top`` has
     none).
 
@@ -238,7 +238,7 @@ class LayerUnitStats:
 
     @property
     def attn_mean(self) -> torch.Tensor:
-        """``[n_heads·head_dim]``: the attention neurons' means (the heads'
+        """``[n_heads·head_dim]``: the OV neurons' means (the heads'
         output means, flat: the same coordinates)."""
         return self.head_mean.reshape(-1)
 

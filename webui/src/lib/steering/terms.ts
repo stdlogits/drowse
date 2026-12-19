@@ -240,7 +240,7 @@ export function wrapPieces(text: string): string[] {
  *  token, an SAE feature, a neuron. A curved term and a head cannot be both. */
 export function canRemove(name: string, entry: SteerEntry, info: ManifoldInfo | null): boolean {
   if (entry.mode === "jlens" || entry.mode === "slens" || entry.mode === "sae") return true;
-  // A unit switches both ways when the one rule lets it push (a neuron or an attention neuron).
+  // A unit switches both ways when the one rule lets it push (an MLP neuron or an OV neuron).
   if (entry.mode === "unit") return unitTermProblem(name, { ablate: false, alpha: UNIT_PUSH_ALPHA }) === null;
   if (entry.mode === "subspace") return info?.node_count === 1 || info?.node_count === 2;
   return false;

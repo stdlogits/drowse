@@ -405,7 +405,7 @@ def test_attention_and_query_neuron_directions(family: str) -> None:
             q = query_neuron_rows(lay)
             assert q.key.shape == q.query.shape == (mixer.query_width, an.d_model)
         else:
-            with pytest.raises(UnitIndexError, match="no query neurons"):
+            with pytest.raises(UnitIndexError, match="no QK neurons"):
                 query_neuron_rows(lay)
     sparse = isinstance(an.layers[0].mlp, SparseMLP)
     if sparse:
@@ -417,7 +417,7 @@ def test_attention_and_query_neuron_directions(family: str) -> None:
 
 def test_a_mixer_carrying_heads_and_attention_neurons_advances_the_tap_once() -> None:
     """Two hooks on the last module a forward touches (a gated mixer's heads
-    and its attention neurons) still count one forward each."""
+    and its OV neurons) still count one forward each."""
     model = tiny_model("qwen3_5_text")
     an = model_anatomy(model)
     lay = an.layers[-1]

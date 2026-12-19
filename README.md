@@ -172,7 +172,7 @@ across Python, YAML, OpenAI, Ollama, or the native API.
 | `@when:<probe><op><value>` | Apply a term only while a live probe gate is true |
 | `jlens/<word>`, `jlens/#<id>`, `sae/<id>` | Steer toward saying a token (the whitener-raised vector of its R-lens read) or along an SAE decoder row |
 | `slens/<word>`, `slens/#<id>` | Steer toward having read a token: its S-lens footprint at each layer, raised to a vector |
-| `neuron/L8n344`, `head/L20h17`, `attn/L3a165`, `query/L7q440`, `expert/L5e12` | A unit (an MLP neuron, a head, an attention neuron, a query neuron, an expert): push along a neuron's or attention neuron's write, or mean-ablate any unit (`!head/L20h17`) |
+| `neuron/L8n344`, `head/L20h17`, `attn/L3a165`, `query/L7q440`, `expert/L5e12` | A unit (an MLP neuron, a head, an OV neuron, a QK neuron, an expert): push along an MLP or OV neuron's write, or mean-ablate any unit (`!head/L20h17`) |
 
 A bare pole or node label such as `formal` or `pirate` resolves to its concept
 or manifold; an ambiguous name raises instead of guessing. The operands of `~`,
@@ -180,7 +180,7 @@ or manifold; an ambiguous name raises instead of guessing. The operands of `~`,
 (`sycophantic.blunt`, not `sycophantic`), a one-pole concept (`deceptive`), an
 extracted vector, or a
 `jlens/`/`slens/`/`sae/` atom (`!` also takes a unit). A head or an expert
-has no single write direction and a query neuron writes its layer's recurrent
+has no single write direction and a QK neuron writes its layer's recurrent
 state rather than the residual, so `head/`, `expert/` and `query/` take only
 `!`. `@response` covers every generated token, thinking
 included; `@after` applies only after the thinking block closes. A gate names
@@ -272,20 +272,20 @@ and `lens show` and `lens top` say so.
 Every unit neuron-lens catalogs is an object Drowse reads, probes, gates on and
 steers: MLP neurons (`neuron/L8n344`; a mixture-of-experts layer's neurons are
 its experts' side by side, then its shared expert's), attention heads
-(`head/L20h17`), attention neurons (`attn/L3a165`: one channel of a gated
-attention or Gated DeltaNet output, as in Qwen3.5 and OLMo Hybrid), query
+(`head/L20h17`), OV neurons (`attn/L3a165`: one channel of a gated
+attention or Gated DeltaNet output, as in Qwen3.5 and OLMo Hybrid), QK
 neurons (`query/L7q440`: one key channel of a Gated DeltaNet, which writes and
 reads one slot of its memory) and experts (`expert/L5e12`). `drowse unit read`
 says what one is about from its weights alone, through the same depth rule as
 the lens reads: a neuron per pole (its activation takes both signs) *writes*
 (its output direction, read where it lands, at the block output) and *fires
-on* (its input direction, read at the MLP input); an attention neuron writes,
-carries its value row and opens on its gate row; a query neuron keys and
+on* (its input direction, read at the MLP input); an OV neuron writes,
+carries its value row and opens on its gate row; a QK neuron keys and
 queries on its two rows; a head *copies* or *suppresses* tokens (its OV
 circuit) and has a query, key and value that pick up tokens at the layer below
 (on dense models; a hybrid's heads show their firing and label). Hub tokens
 that top many reads at once from the lens's geometry can be hidden
-(`--hide-hubs`), which ranks each token against the rest of the layer. A query
+(`--hide-hubs`), which ranks each token against the rest of the layer. A QK
 neuron's activation lives inside its DeltaNet's recurrence, so it is read from
 its weights and the catalog but not probed, gated on or ablated. `drowse unit top owl --by writes` finds the neurons that
 write a token most specifically, and `drowse unit find deceptive` the neurons a
@@ -295,7 +295,7 @@ For every model [neuron-lens](https://neuron-lens.com) catalogs (Qwen3,
 Qwen3.5, Gemma 4, OLMo 3, OLMo Hybrid, Olmicro, Pythia; one dataset per family,
 `stdlogits/neuron-lens-<family>`) the catalog adds how often each unit fires
 and, on the labelled models, a label written by Claude Haiku 5.5, for every
-neuron pole, head, attention neuron, query neuron and expert; `drowse unit
+MLP neuron pole, head, OV neuron, QK neuron and expert; `drowse unit
 fetch MODEL` binds it (labels and small tables only, pinned to a commit), and
 every unit view then links to the unit's page on neuron-lens.com. A unit's readings then
 divide by the catalog's typical high firing, so 1.0 means "as strong as this
@@ -413,7 +413,7 @@ batch work.
 | `template` | Create and score restricted-choice completion templates |
 | `lens` | Fit, fetch, select, read, decompose, or remove Jacobian lenses |
 | `sae` | Train, fetch, select, inspect, or remove SAE sources |
-| `unit` | Read any unit from its weights (neurons, heads, attention and query neurons, experts), find the neurons behind a token or a direction, and fetch, list, or remove the neuron-lens catalog |
+| `unit` | Read any unit from its weights (MLP, OV and QK neurons, heads, experts), find the neurons behind a token or a direction, and fetch, list, or remove the neuron-lens catalog |
 
 Representative commands:
 
@@ -464,7 +464,7 @@ drowse lens decompose deceptive -m Qwen/Qwen3-8B --dictionary tokens-in
 drowse unit fetch Qwen/Qwen3-8B                      # the neuron-lens catalog (any model it catalogs)
 drowse unit read neuron/L8n344 -m Qwen/Qwen3-8B --hide-hubs
 drowse unit read head/L20h17 -m Qwen/Qwen3-8B
-drowse unit read attn/L3a300 -m Qwen/Qwen3.5-0.8B    # an attention neuron: writes, carries, opens on
+drowse unit read attn/L3a300 -m Qwen/Qwen3.5-0.8B    # an OV neuron: writes, carries, opens on
 drowse unit top owl -m Qwen/Qwen3-8B --by fires --layers 0-12
 drowse unit find deceptive -m Qwen/Qwen3-8B
 

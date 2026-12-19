@@ -128,7 +128,7 @@ def register_unit_routes(app: FastAPI) -> None:
     @router.get("/instruments/units/labels")
     def unit_labels(units: str) -> UnitLabelsJSON:
         """The catalog's labels for up to ``MAX_LABEL_UNITS`` comma-separated
-        units, per pole of a poled kind (neuron, attention and query neuron)
+        units, per pole of a poled kind (MLP, OV and QK neuron)
         and per head or expert (disk only, no lock)."""
         names = [name.strip() for name in units.split(",") if name.strip()]
         if not names:

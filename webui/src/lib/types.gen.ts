@@ -124,7 +124,7 @@ export interface AnatomyUnit {
 }
 
 /**
- * One pole of an attention neuron: its write read at ``mid`` and its
+ * One pole of an OV neuron: its write read at ``mid`` and its
  * value row read at ``L − 1`` out, its firing and label.
  */
 export interface AttnPoleJSON {
@@ -903,7 +903,7 @@ export interface PromptCaptureJSON {
 }
 
 /**
- * One pole of a query neuron: its key and query rows read at ``L − 1``
+ * One pole of a QK neuron: its key and query rows read at ``L − 1``
  * out, its firing (the catalog's ``k_*`` / ``q_*`` columns) and label.
  */
 export interface QueryPoleJSON {
@@ -1499,7 +1499,7 @@ export interface UnitHalfJSON {
 
 /**
  * A catalog label (neuron-lens, by Claude Haiku 5.5): what the unit fires
- * on, attends to (heads), keys and queries on (query neurons) and writes,
+ * on, attends to (heads), keys and queries on (QK neurons) and writes,
  * with confidences; the model whose label it is (``labelled_on``: a base
  * takes its post-trained sibling's); the credit and the unit's
  * neuron-lens.com page.
@@ -1638,7 +1638,7 @@ export interface UnitsInstrumentJSON {
 }
 
 /**
- * One attached unit probe: an MLP neuron, attention head, attention
+ * One attached unit probe: an MLP neuron, attention head, OV
  * neuron or expert, read at its own layer in units of its reading scale
  * (the bound catalog's ``act_top``, else the neutral statistics', blended
  * with a floor: ``units.stats.UnitScales``; each reading's ``meta.scale``

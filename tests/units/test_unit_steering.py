@@ -294,7 +294,7 @@ def test_a_push_and_an_ablation_compose(tiny_session: Any) -> None:
 
 
 @pytest.mark.parametrize(("expr", "fragment"), [
-    ("!neuron/L1n64", "neuron 64 is outside block 1 (64 neurons, 0..63)"),
+    ("!neuron/L1n64", "MLP neuron 64 is outside block 1 (64 MLP neurons, 0..63)"),
     ("!head/L0h4", "head 4 is outside block 0 (4 heads, 0..3)"),
     ("!neuron/L4n0", "layer 4 is outside the model (4 blocks, 0..3)"),
     ("0.3 neuron/L1n99", "neuron 99 is outside block 1"),

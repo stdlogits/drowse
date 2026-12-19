@@ -468,8 +468,8 @@ async function editRack(input: Record<string, unknown>, context: ToolContext) {
     } else {
       const entry: SteerEntry = entries.get(selector) ?? (() => {
         if (selector.startsWith("jlens/") || selector.startsWith("slens/") || selector.startsWith("sae/")) return { mode: selector.startsWith("jlens/") ? "jlens" : selector.startsWith("slens/") ? "slens" : "sae", alpha: 0.3, ablate: false, enabled: true, trigger: "BOTH" };
-        // A new unit: a neuron or attention neuron pushed, a head or expert (which have no push)
-        // ablated, each at its own strength. A query neuron is refused by the one rule below.
+        // A new unit: an MLP or OV neuron pushed, a head or expert (which have no push)
+        // ablated, each at its own strength. A QK neuron is refused by the one rule below.
         const unitKind = unitKindOf(selector);
         if (unitKind !== null) return { mode: "unit", alpha: canPush(unitKind) ? UNIT_PUSH_ALPHA : UNIT_ABLATE_ALPHA, ablate: !canPush(unitKind), enabled: true, trigger: "BOTH" };
         else {

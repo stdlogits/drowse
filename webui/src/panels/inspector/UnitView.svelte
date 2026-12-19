@@ -1,17 +1,17 @@
 <script lang="ts">
-  // A unit selected (the Unit canvas): a neuron, an attention head, an attention neuron, a query
+  // A unit selected (the Unit canvas): an MLP neuron, an attention head, an OV neuron, a QK
   // neuron or an expert, from its weights and on this conversation. Its ID, the catalog's label
   // with its credit and its Neuron Lens page (when the model is catalogued and the labels are
   // fetched), and its facts. A neuron has two poles, read one side at a time: what it writes (its
   // write at the block's output) and what it fires on (its read direction after attention), each
-  // through the lens its depth calls for, the other lens's read faded beneath. An attention neuron
-  // reads the same way (its write, the value row it carries, the gate that opens it), a query
+  // through the lens its depth calls for, the other lens's read faded beneath. An OV neuron
+  // reads the same way (its write, the value row it carries, the gate that opens it), a QK
   // neuron by its key and query rows. A head shows what it copies and suppresses (its OV map) and
   // what its query, key and value read. An expert has no lens read: its facts and its neurons'
   // range. "Hide hub tokens" ranks every read by the layer-contrastive z, so the tokens every unit
-  // of the layer reads drop out. What it can do comes first, under its name: be pushed (a neuron
-  // or an attention neuron, either pole) or silenced (exact mean-ablation), each a chip in the
-  // recipe's strip that opens for its strength (lib/steerActions.ts), or probed (a query neuron's
+  // of the layer reads drop out. What it can do comes first, under its name: be pushed (an MLP neuron
+  // or an OV neuron, either pole) or silenced (exact mean-ablation), each a chip in the
+  // recipe's strip that opens for its strength (lib/steerActions.ts), or probed (a QK neuron's
   // activation lives in its DeltaNet's recurrence: it is only read). Then its activation on each
   // token of the latest reply (neurons and heads).
   import { Icon, MorphText, Segmented, Switch, Swap, Token, formatValue } from "@stdlogits/ledger";

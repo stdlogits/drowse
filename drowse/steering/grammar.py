@@ -59,11 +59,11 @@ manifold tiers.
 Unit atoms name one unit of the kinds neuron-lens catalogs
 (:func:`~drowse.naming.parse_unit_ref`: case-insensitive input, canonical
 text): ``neuron/L8n344`` an MLP neuron, ``head/L20h17`` a head,
-``attn/L3a165`` an attention neuron, ``query/L7q440`` a query neuron,
+``attn/L3a165`` an OV neuron, ``query/L7q440`` a QK neuron,
 ``expert/L5e12`` an expert.  ``α neuron/…`` and ``α attn/…`` are plain terms
 keyed by the atom (a push along the unit's write column; the sign of ``α``
 picks the pole).  A head and an expert have no single write direction and a
-query neuron writes the layer's recurrent state, not the residual, so ``α``
+QK neuron writes the layer's recurrent state, not the residual, so ``α``
 on those is a parse error; ``!<unit>`` is a :class:`UnitAblationTerm` (the
 unit's activation replaced by its neutral mean, not a residual direction
 ablation).
@@ -225,7 +225,7 @@ class UnitAblationTerm:
     ``!attn/…``, ``!query/…``, ``!expert/…``.
 
     Silences one unit: its activation (a neuron's ``act``, a head's ``z_h``,
-    an attention neuron's gated coordinate, an expert's output) is replaced
+    an OV neuron's gated coordinate, an expert's output) is replaced
     by its neutral mean, blended by ``coeff`` (bare ``!`` is 1.0).
     Lowered as a unit hook, never as a residual direction ablation, so it is
     not an :class:`AblationTerm`.  Keyed ``"!neuron/L8n344"``; a unit carries

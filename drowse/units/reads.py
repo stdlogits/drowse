@@ -366,7 +366,7 @@ class HeadRead:
 
 @dataclass(frozen=True)
 class AttnPoleRead:
-    """One pole of an attention neuron: its write read at ``mid``, the value
+    """One pole of an OV neuron: its write read at ``mid``, the value
     row it reads where its head attends (at ``L − 1`` out), how it fires and
     its catalog label."""
 
@@ -388,7 +388,7 @@ class AttnPoleRead:
 
 @dataclass(frozen=True)
 class AttnRead:
-    """An attention neuron from its weights: its head and channel, its write
+    """An OV neuron from its weights: its head and channel, its write
     norm, its gate row's read (the head's shared gate direction projected
     out; ``gate_shared`` the full row's cosine with it) and both poles."""
 
@@ -425,7 +425,7 @@ class AttnRead:
 
 @dataclass(frozen=True)
 class QueryPoleRead:
-    """One pole of a query neuron: its key row (where it writes its slot) and
+    """One pole of a QK neuron: its key row (where it writes its slot) and
     query row (where it reads it back), read at ``L − 1`` out, how each side
     fires (the catalog's ``k_*`` / ``q_*`` columns) and its label."""
 
@@ -447,7 +447,7 @@ class QueryPoleRead:
 
 @dataclass(frozen=True)
 class QueryRead:
-    """A query neuron from its weights: its key head and channel and both
+    """A QK neuron from its weights: its key head and channel and both
     poles.  It writes its layer's recurrent memory, not the residual: no
     write read."""
 
@@ -1869,10 +1869,10 @@ class UnitReader:
             return None, None
         return catalog.label(ref, 1), catalog.label(ref, -1)
 
-    # ------------------------------------------------ attention neurons
+    # ------------------------------------------------ OV neurons
 
     def attn(self, ref: AttnNeuronRef, *, k: int = 8) -> AttnRead:
-        """Read one attention neuron from its weights: per pole its write at
+        """Read one OV neuron from its weights: per pole its write at
         ``mid`` and its value row at ``L − 1`` out, and its gate row there
         (the head's shared gate direction projected out)."""
         k = self._check_k(k)
@@ -1935,10 +1935,10 @@ class UnitReader:
 
         return self._poled_firing(ref, neutral, tops)
 
-    # ---------------------------------------------------- query neurons
+    # ---------------------------------------------------- QK neurons
 
     def query(self, ref: QueryNeuronRef, *, k: int = 8) -> QueryRead:
-        """Read one query neuron from its weights: per pole its key row (where
+        """Read one QK neuron from its weights: per pole its key row (where
         it writes its slot) and its query row (where it reads it back), at
         ``L − 1`` out; how each side fires from the catalog."""
         k = self._check_k(k)
@@ -1968,7 +1968,7 @@ class UnitReader:
 
     def _query_firing(self, ref: QueryNeuronRef) -> tuple[Firing, Firing]:
         why = (
-            "a query neuron's activation lives inside its DeltaNet's recurrence: drowse "
+            "a QK neuron's activation lives inside its DeltaNet's recurrence: drowse "
             "measures no neutral statistics for it"
         )
         catalog, status = self.catalog.view()

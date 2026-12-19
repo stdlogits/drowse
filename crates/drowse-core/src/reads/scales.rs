@@ -1,4 +1,4 @@
-//! Unit taps' reading scales: what a neuron, head, attention neuron or
+//! Unit taps' reading scales: what a neuron, head, OV neuron or
 //! expert reading divides by.
 //!
 //! A unit's `act_top` (its typical high firing, per pole) comes from the

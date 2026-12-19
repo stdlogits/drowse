@@ -266,8 +266,8 @@ verb that loads a model, and has no `-c`.
   `expert/L5e12`) prints a neuron per pole (writes at `out`, fires on at `mid`, each an S line
   then an R line) with scalars, firing and catalog label; a head's copies, suppressions,
   query/key/value inputs (at `L - 1`) and copy scores (absent with why on a non-dense model);
-  an attention neuron per pole its write (at `mid`) and value row, plus its gate row and
-  `gate_shared`; a query neuron per pole its key and query rows; an expert's neuron range,
+  an OV neuron per pole its write (at `mid`) and value row, plus its gate row and
+  `gate_shared`; a QK neuron per pole its key and query rows; an expert's neuron range,
   firing and label. `stats` covers every kind.
   `--hide-hubs` ranks by the layer-contrastive z (first use of a layer builds its statistics).
 - `top TOKEN -m [--by writes|fires] [--layers L]` lists the poles that write (or fire on) the

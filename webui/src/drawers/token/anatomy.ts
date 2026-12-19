@@ -301,7 +301,7 @@ export function patternRows(
 }
 
 /** A unit's label as a row shows it: what it writes, else what it fires on or attends to, else a
- *  query neuron's key and query; the tip holds every part. */
+ *  QK neuron's key and query; the tip holds every part. */
 export function labelText(label: UnitLabelJSON | null | undefined, kind: UnitKind): { text: string; tip: string } | null {
   if (!label) return null;
   const text = label.writes ?? (kind === "head" ? label.attends : label.fires) ?? label.fires ?? label.attends ?? label.key ?? label.query ?? null;

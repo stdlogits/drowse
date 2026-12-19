@@ -50,7 +50,7 @@ if TYPE_CHECKING:
 #: :class:`~drowse.units.capture.UnitTap` reads it: drowse-core's
 #: ``reads::unit_gate``, which the browser's host loop scores through too.
 #: ``UnitGate(kind, scale, gram=None, norm=None)``: a neuron's or an
-#: attention neuron's activation over its pole's scale (``scale`` is
+#: OV neuron's activation over its pole's scale (``scale`` is
 #: ``(plus, minus)``), an expert's output norm over its scale, a head's write
 #: norm ``sqrt(zᵀGz)`` (``gram`` is ``G``; behind a normed mixer output also
 #: over ``sqrt(‖o‖²/dim + eps)``, ``norm`` being ``(dim, eps)``) over its

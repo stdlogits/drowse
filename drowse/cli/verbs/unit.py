@@ -1,5 +1,5 @@
 """``drowse unit <verb>`` — a model's units (MLP neurons, attention heads,
-attention neurons, query neurons, experts) as objects: what a unit is about from its weights (``read``, ``stats``), which
+OV neurons, QK neurons, experts) as objects: what a unit is about from its weights (``read``, ``stats``), which
 units write or fire on a token (``top``), which neurons a direction is made of
 (``find``), and the neuron-lens catalog's labels (``fetch``, ``ls``, ``rm``:
 the catalog binding is a model's label source, listed and removed as ``lens``
@@ -317,7 +317,7 @@ _UNIT = arg(
 
 GROUP = Verb(
     "unit",
-    "Neurons, heads, attention and query neurons, experts (read/top/find/stats/fetch/ls/rm)",
+    "MLP, OV and QK neurons, heads, experts (read/top/find/stats/fetch/ls/rm)",
     description="A model's units from their weights, read through "
                 "the depth rule (S early, R late): what a neuron writes and fires "
                 "on per pole, what a head copies and reads, which neurons write a "
@@ -334,7 +334,7 @@ GROUP = Verb(
                         "catalog label. A head: the tokens its OV circuit copies "
                         "and suppresses (at mid), what its query, key and value "
                         "pick up at the previous block's output, its copy score "
-                        "(on a model whose blocks are dense). An attention neuron "
+                        "(on a model whose blocks are dense). An OV neuron "
                         "per pole: its write (at mid) and value row (at the "
                         "previous block's output), and its gate row. A query "
                         "neuron per pole: its key and query rows. An expert: how "

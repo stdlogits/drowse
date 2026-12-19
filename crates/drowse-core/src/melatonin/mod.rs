@@ -681,7 +681,7 @@ impl<'a> Emitter<'a> {
                     UnitKind::Head => ("attn.z", sites.head_dim),
                     UnitKind::Query => {
                         return Err(unexecutable(format!(
-                            "{}: query neurons are not tapped",
+                            "{}: QK neurons are not tapped",
                             read.probe
                         )));
                     }

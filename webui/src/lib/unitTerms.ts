@@ -1,12 +1,12 @@
-// A unit's terms in the recipe: a neuron or an attention neuron pushed along its write (either
-// pole), or any unit but a query neuron mean-ablated. Import-free, so the snapshot validator (lib/conversationSnapshot.ts, which loads
+// A unit's terms in the recipe: an MLP neuron or an OV neuron pushed along its write (either
+// pole), or any unit but a QK neuron mean-ablated. Import-free, so the snapshot validator (lib/conversationSnapshot.ts, which loads
 // outside the Svelte build too) shares the one rule with WebMCP, the rack's mutators
 // (stores/steering.svelte.ts: setUnitTerm, patchSteerEntry) and the term editor. The term's text is
 // lib/expression.ts::formatUnitTerm's, like every other term's.
 
 export type UnitTerm = "plus" | "minus" | "silence";
 
-/** The unit kinds, each with its letter in a reference (neuron-lens.com's: ``neuron/L31n4410``,
+/** The unit kinds, each with its letter in a reference (drowse's: ``neuron/L31n4410``,
  *  ``head/L28h12``, ``attn/L3a165``, ``query/L7q440``, ``expert/L5e12``). */
 export const UNIT_LETTERS = { neuron: "n", head: "h", attn: "a", query: "q", expert: "e" } as const;
 export type UnitKind = keyof typeof UNIT_LETTERS;
@@ -16,22 +16,22 @@ export const UNIT_KINDS = Object.keys(UNIT_LETTERS) as UnitKind[];
 export const UNIT_NOUNS: Record<UnitKind, string> = {
   neuron: "MLP neuron",
   head: "attention head",
-  attn: "attention neuron",
-  query: "query neuron",
+  attn: "OV neuron",
+  query: "QK neuron",
   expert: "expert",
 };
 
-/** The kinds with two poles (a signed activation): a neuron, an attention neuron, a query neuron. */
+/** The kinds with two poles (a signed activation): an MLP, OV or QK neuron. */
 export function isPoled(kind: UnitKind): boolean {
   return kind === "neuron" || kind === "attn" || kind === "query";
 }
 
-/** The kinds with one write direction to push along: a neuron and an attention neuron. */
+/** The kinds with one write direction to push along: an MLP neuron and an OV neuron. */
 export function canPush(kind: UnitKind): boolean {
   return kind === "neuron" || kind === "attn";
 }
 
-/** The kinds the engine taps (probes, gates, ablation): all but a query neuron, whose activation
+/** The kinds the engine taps (probes, gates, ablation): all but a QK neuron, whose activation
  *  lives inside its DeltaNet's recurrence. */
 export function isTapped(kind: UnitKind): boolean {
   return kind !== "query";
@@ -61,8 +61,8 @@ export const UNIT_PUSH_MAX = 8;
 export const UNIT_ABLATE_ALPHA = 1;
 
 /** What is wrong with a unit term (a rack row keyed by its reference), or null. A neuron or an
- *  attention neuron is pushed (signed α, the − pole's below zero) or ablated; a head or an expert is
- *  only ablated; a query neuron is read, not steered. An ablation blends the
+ *  OV neuron is pushed (signed α, the − pole's below zero) or ablated; a head or an expert is
+ *  only ablated; a QK neuron is read, not steered. An ablation blends the
  *  unit toward its neutral mean (``x ← (1 − α)·x + α·mean``), so a negative α would amplify the
  *  unit's deviation from it instead: the snapshot validator and WebMCP refuse one. */
 export function unitTermProblem(name: string, entry: { ablate: unknown; alpha: unknown }): string | null {
@@ -70,7 +70,7 @@ export function unitTermProblem(name: string, entry: { ablate: unknown; alpha: u
   if (typeof entry.ablate !== "boolean") return `${name} needs ablate true or false`;
   const kind = unitKindOf(name);
   if (kind === null) return `${name} names no unit`;
-  if (!isTapped(kind)) return `${name}: a query neuron's activation lives inside its DeltaNet's recurrence, so it is read, not steered`;
+  if (!isTapped(kind)) return `${name}: a QK neuron's activation lives inside its DeltaNet's recurrence, so it is read, not steered`;
   if (!canPush(kind) && !entry.ablate) return `${name}: ${kind === "head" ? "a head" : "an expert"} has no push, only ablation`;
   if (entry.ablate && entry.alpha < 0) return `${name}: an ablation's alpha must not be negative (1 holds the unit at its neutral mean)`;
   return null;

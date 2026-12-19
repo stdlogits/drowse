@@ -23,8 +23,8 @@ the one exception is a unit mean-ablation (`!neuron/…`, `!head/…`, `!attn/�
 sparse layer's experts' output (`SparseUnitOp`), instead of the residual.
 Coefficients are per call; the model is never mutated. Four read families
 measure the same forward: geometry probes (the whitened `Monitor`), the
-Jacobian lens, SAEs and units (MLP neurons, attention heads, attention and
-query neurons, experts: every kind neuron-lens catalogs).
+Jacobian lens, SAEs and units (MLP, OV and QK neurons, attention heads,
+experts: every kind neuron-lens catalogs).
 
 `ARCHITECTURE.md` is the cross-cutting design; each package has an `AGENTS.md`
 reference; `README.md` is the user guide (it ships to PyPI).

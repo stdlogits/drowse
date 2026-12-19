@@ -3,7 +3,7 @@
 Hooks installed only while a probe or gate reads a touched module:
 
 - a dense neuron's down projection, a gated mixer's output projection for
-  its attention neurons: one ``index_select`` of the units' coordinates at
+  its OV neurons: one ``index_select`` of the units' coordinates at
   the last position into a preallocated ring row (``out=``);
 - a mixer's output projection for its heads: their ``head_dim`` slices, plus
   the output row's norm where a norm follows the mixer (its per-position
@@ -33,7 +33,7 @@ projection makes from the written input.  The ring is
 runs last in a forward advances the count.
 
 Values are computed after the forward (:meth:`UnitTap.values_at`): a
-neuron's or an attention neuron's activation over its pole's scale, a
+neuron's or an OV neuron's activation over its pole's scale, a
 head's write norm or an expert's output norm over its scale, as one fp32
 vector the caller moves to the host once.
 """
@@ -68,7 +68,7 @@ NeuronKeep = Callable[[int, int], "torch.Tensor | None"]
 @dataclass(frozen=True, eq=False)
 class TapUnit:
     """One unit the tap reads: its site and reading scale (a neuron's or an
-    attention neuron's ``[+, −]`` pole pair, a head's or an expert's single
+    OV neuron's ``[+, −]`` pole pair, a head's or an expert's single
     scale)."""
 
     name: str
@@ -214,7 +214,7 @@ class UnitTap:
             ))
         self._modules = modules
         # One pre-hook and at most one forward hook per touched module (a
-        # mixer's heads and its attention neurons share its input), so the
+        # mixer's heads and its OV neurons share its input), so the
         # hook that runs last in a forward is well defined: the latest
         # module's forward hook if it has one, else its pre-hook.
         hooks: dict[int, _Hooks] = {}
@@ -486,7 +486,7 @@ class UnitTap:
     def values_at(self, fwd: int) -> tuple[torch.Tensor, torch.Tensor] | None:
         """``(values, raw)`` for forward ``fwd``, fp32 on the device, one entry
         per unit in :attr:`names` order: the probe value and the raw firing
-        (a neuron's or attention neuron's activation, a head's write norm, an
+        (an MLP or OV neuron's activation, a head's write norm, an
         expert's output norm).  ``None`` once the forward has left the ring
         (or before it ran)."""
         if not self.has(fwd):

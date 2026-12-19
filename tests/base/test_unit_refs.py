@@ -41,7 +41,7 @@ def test_head_refs_parse_case_insensitively_to_canonical_text(text: str) -> None
 def test_the_other_kinds_parse_to_canonical_text(
     namespace: str, text: str, ref: object, canonical: str,
 ) -> None:
-    """The letters are neuron-lens.com's (``/L3/a165``, ``/L7/q440``, ``/L5/e12``)."""
+    """``L3a165``, ``L7q440``, ``L5e12``: one letter per kind."""
     parsed = parse_unit_ref(namespace, text)
     assert parsed == ref and parsed.qualified == canonical
 

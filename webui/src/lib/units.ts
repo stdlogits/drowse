@@ -1,4 +1,4 @@
-// Units (MLP neurons, attention heads, attention neurons, query neurons, experts) as the dashboard
+// Units (MLP neurons, attention heads, OV neurons, QK neurons, experts) as the dashboard
 // shows them: their IDs, the reads of a unit view, the activity over a conversation and the atlas's
 // arithmetic. Store-free, so the node suites load it directly; lib/stores/units.svelte.ts fetches,
 // the views draw. The atlas, the activity and the word search are neurons' and heads'; the other
@@ -114,7 +114,7 @@ export function withAgreement(groups: readonly (readonly UnitTokenJSON[])[]): Re
   return merged.map(group => group.map(({ token, count, value, key }) => ({ token, count, value, agree: (seen.get(key) ?? 0) > 1 })));
 }
 
-/** Whether a read has two poles (a neuron, an attention neuron, a query neuron). */
+/** Whether a read has two poles (an MLP, OV or QK neuron). */
 export function isPoledRead(read: UnitReadJSON): read is PoledReadJSON {
   return read.kind === "neuron" || read.kind === "attn" || read.kind === "query";
 }
@@ -133,7 +133,7 @@ export function readLabel(read: UnitReadJSON, pole: "+" | "-"): UnitLabelJSON | 
   return isPoledRead(read) ? poleOf(read, pole)?.label ?? null : read.label;
 }
 
-/** What a read's view shows as its primary place: a poled unit's write (a query neuron's key), a
+/** What a read's view shows as its primary place: a poled unit's write (a QK neuron's key), a
  *  head's copies. Null for an expert, which has no lens read. */
 export function primaryPlace(read: UnitReadJSON, pole: "+" | "-"): UnitPlaceJSON | null {
   switch (read.kind) {
@@ -145,7 +145,7 @@ export function primaryPlace(read: UnitReadJSON, pole: "+" | "-"): UnitPlaceJSON
   }
 }
 
-/** The label line a unit view shows: what it fires on (or attends to, or a query neuron's key), else what it writes. */
+/** The label line a unit view shows: what it fires on (or attends to, or a QK neuron's key), else what it writes. */
 export function labelText(label: UnitLabelJSON | null | undefined): string | null {
   if (!label) return null;
   const text = label.fires ?? label.attends ?? label.key ?? label.query ?? label.writes ?? null;

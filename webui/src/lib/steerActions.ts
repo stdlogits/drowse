@@ -31,10 +31,10 @@ export function openTerm(name: string): void {
   openTermEditor(name);
 }
 
-/** Push a neuron or an attention neuron along its write, on ``pole`` (``-``: its − pole, a negative
+/** Push an MLP neuron or an OV neuron along its write, on ``pole`` (``-``: its − pole, a negative
  *  strength). One already pushed keeps its strength and takes the pole; one silenced is pushed at
  *  the default. Behind a running reply the choice is made when the queued edit lands, against the
- *  rack as the edits before it left it, so the last click wins. A head, an expert or a query neuron
+ *  rack as the edits before it left it, so the last click wins. A head, an expert or a QK neuron
  *  has no push: nothing changes and the answer is null. Else the answer is the rack key. */
 export function pushUnit(id: string, pole: "+" | "-" = "+"): string | null {
   const ref = parseUnit(id);
@@ -48,7 +48,7 @@ export function pushUnit(id: string, pole: "+" | "-" = "+"): string | null {
 }
 
 /** Silence a unit: hold it at its neutral mean (exact mean-ablation). One already silenced keeps
- *  its strength (decided when the edit lands, as for a push). A query neuron is not tapped: the
+ *  its strength (decided when the edit lands, as for a push). A QK neuron is not tapped: the
  *  answer is null. */
 export function silenceUnit(id: string): string | null {
   const ref = parseUnit(id);

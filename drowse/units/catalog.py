@@ -3,16 +3,17 @@
 neuron-lens publishes a catalog per model family, the dataset
 ``stdlogits/neuron-lens-<family>`` (:mod:`drowse.base.neuron_lens`), one folder
 per model, for every model it releases (:data:`CATALOG_MODELS`): every MLP
-neuron pole, head, attention-neuron pole, query-neuron pole and expert, with
-weight reads, activation statistics and labels written by Claude Haiku 5.5
+neuron pole, head, OV neuron pole, QK neuron pole and expert, with weight
+reads, activation statistics and labels written by Claude Haiku 5.5
 (the post-trained models' labels, which bases and sibling checkpoints take:
 ``labelled_on`` names whose; the sparse models and Pythia are unlabelled).
 ``unit fetch`` binds it for one model at the family's pinned commit
 (:data:`CATALOG_REVISIONS`), copying only what a unit view shows:
 
 - each kind's ``labels`` whole (the labels with their confidences and
-  ``labelled_on``): ``neurons/``, ``attn_neurons/`` and ``query_neurons/``
-  per layer (``L<LL>.parquet``), ``heads/`` and ``experts/`` one table each;
+  ``labelled_on``): ``mlp_neurons/``, ``ov_neurons/`` and ``qk_neurons/``
+  per layer (``L<LL>.parquet``; QK neurons only on a Gated DeltaNet layer),
+  ``heads/`` and ``experts/`` one table each;
 - each kind's ``acts`` projected to its scalar columns (the firing rate,
   ``act_top``, quantiles; never the top contexts) (:data:`KINDS`);
 - ``token_counts.pt``'s total counts (every vocabulary id's occurrences over
@@ -40,7 +41,9 @@ format, repository or commit is not read (``fetch`` again); there is no
 migration.
 
 Labels are data, shown with :data:`LABEL_CREDIT` and the unit's page on
-neuron-lens.com (:func:`unit_url`).  Reading and fetching need ``pyarrow``
+neuron-lens.com (:func:`unit_url`), which names a head by its layer's kind:
+the binding's QK neuron tables say which layers are Gated DeltaNet layers
+(:attr:`UnitCatalog.deltanet_layers`).  Reading and fetching need ``pyarrow``
 (the ``drowse.ai[hf]`` extra).
 """
 
@@ -70,18 +73,18 @@ if TYPE_CHECKING:
 
 #: The commit each family's catalog binds at.
 CATALOG_REVISIONS: Mapping[str, str] = {
-    "qwen3": "9b242901cf847056d3ffd67f14a3ba0c9257b078",
-    "qwen3.5": "334a269e08b4aeff21345c1e34feb6c5127e4ddb",
-    "gemma-4": "d43851460e788b299b6e750633652eeb15d5761b",
-    "olmo-3": "7254948d7189ede855e6caf68adf349c7613defd",
-    "olmo-hybrid": "06b94951db4395a8d9e3ea07eb2c1126df92a5ed",
-    "olmicro": "f1919181453e4100f21c5cbba5e8ae2af21976c1",
-    "pythia": "6e5280d3430b72e478245174165127bec34ed152",
+    "qwen3": "6ec008d415a6922323cd124e3c82fb618cd8b377",
+    "qwen3.5": "222a8b04015e186899bb5ac8d8f26d051c20181f",
+    "gemma-4": "3f1e3fb16a263e5c77180d7a76c7cfbaf91e8601",
+    "olmo-3": "29e59fe1ec0058c1f9ebad58880c364bdb23cac5",
+    "olmo-hybrid": "24660d5509f997623de88f000130eda846ed65bb",
+    "olmicro": "aaa0a1fead4220434edff02d318da47e400f292a",
+    "pythia": "0a92c9015953622420818e8b6951de103fc536b4",
 }
 assert set(CATALOG_REVISIONS) == set(neuron_lens.FAMILIES)
-#: ``catalog.json``'s format; another is refused (fetch again).  3: the
-#: per-family repositories and every unit kind.
-CATALOG_FORMAT = 3
+#: ``catalog.json``'s format; another is refused (fetch again).  4: the
+#: kinds' folders ``mlp_neurons/``, ``ov_neurons/`` and ``qk_neurons/``.
+CATALOG_FORMAT = 4
 #: The catalog's token counts, upstream (a torch pickle of plain tensors,
 #: loaded ``weights_only``) and in the binding.
 TOKEN_COUNTS_UPSTREAM = "token_counts.pt"
@@ -123,7 +126,8 @@ CATALOG_MODELS: Mapping[str, CatalogModel] = {
 class KindTables:
     """One unit kind's tables in the catalog.
 
-    ``folder`` is its folder below the model's; ``per_layer`` kinds keep one
+    ``folder`` is its folder below the model's (and the binding's);
+    ``per_layer`` kinds keep one
     ``L<LL>.parquet`` per layer under each table's folder, ``+`` poles then
     ``−`` poles; the others one ``<table>.parquet`` keyed by ``keys``.
     ``columns`` maps each copied table to its kept columns (``None``: all).
@@ -148,7 +152,7 @@ EXPERT_KEYS = ("layer", "expert")
 
 #: Every kind's tables, by unit namespace.
 KINDS: Mapping[str, KindTables] = {
-    "neuron": KindTables("neurons", True, NEURON_KEYS, {
+    "neuron": KindTables("mlp_neurons", True, NEURON_KEYS, {
         "labels": None, "acts": NEURON_KEYS + _POLE_FIRING,
     }),
     "head": KindTables("heads", False, HEAD_KEYS, {
@@ -158,10 +162,10 @@ KINDS: Mapping[str, KindTables] = {
             "sink", "prev", "self", "induction", "duplicate",
         ),
     }),
-    "attn": KindTables("attn_neurons", True, CHANNEL_KEYS, {
+    "attn": KindTables("ov_neurons", True, CHANNEL_KEYS, {
         "labels": None, "acts": CHANNEL_KEYS + _POLE_FIRING,
     }),
-    "query": KindTables("query_neurons", True, CHANNEL_KEYS, {
+    "query": KindTables("qk_neurons", True, CHANNEL_KEYS, {
         "labels": None,
         "acts": CHANNEL_KEYS + tuple(f"{side}_{name}" for side in "kq" for name in _POLE_FIRING),
     }),
@@ -244,10 +248,24 @@ def _pole_split(poles: list[Any], where: str) -> tuple[int, int]:
     return plus, len(poles) - plus
 
 
-def unit_url(slug: str, ref: UnitRef) -> str:
-    """The unit's neuron-lens.com page, ``/<slug>/L<L>/<letter><index>``
-    (``n344``, ``h17``, ``a165``, ``q440``, ``e12``)."""
-    return f"{SITE}/{slug}/L{int(ref.layer)}/{ref.letter}{int(ref.index)}"
+#: How neuron-lens.com addresses each kind in a layer: units in lower case
+#: (an MLP, OV or QK neuron), blocks in capitals, named by the weights they
+#: own (an expert is an MLP; a head is a Q head, or a V head in a Gated
+#: DeltaNet layer: :func:`unit_url`).
+SITE_ADDRESS: Mapping[str, str] = {
+    "neuron": "mlp", "attn": "ov", "query": "qk", "expert": "MLP", "head": "Q",
+}
+_DELTANET_HEAD = "V"
+
+
+def unit_url(slug: str, ref: UnitRef, *, deltanet: bool = False) -> str:
+    """The unit's neuron-lens.com page, ``/<slug>/L<L>/<address><index>``:
+    ``mlp344`` (MLP neuron), ``ov165`` (OV neuron), ``qk440`` (QK neuron),
+    ``MLP12`` (expert), and a head ``Q17``, or ``V17`` when ``deltanet``
+    says its layer is a Gated DeltaNet layer (whose heads are value heads)."""
+    kind = ref.namespace
+    address = _DELTANET_HEAD if kind == "head" and deltanet else SITE_ADDRESS[kind]
+    return f"{SITE}/{slug}/L{int(ref.layer)}/{address}{int(ref.index)}"
 
 
 # ---------------------------------------------------------------------------
@@ -355,8 +373,9 @@ def fetch_catalog(
             return existing
         report(f"listing {where} ({entry.slug})…")
         remote = _remote_files(entry)
-        if not any(path.startswith(f"{entry.slug}/neurons/acts/") for path in remote):
-            raise UnitCatalogError(f"{where} holds no {entry.slug} neuron tables")
+        mlp_acts = f"{entry.slug}/{KINDS['neuron'].folder}/acts/"
+        if not any(path.startswith(mlp_acts) for path in remote):
+            raise UnitCatalogError(f"{where} holds no {entry.slug} MLP neuron tables")
         if not any(path.endswith("/" + TOKEN_COUNTS_UPSTREAM) for path in remote):
             raise UnitCatalogError(f"{where} holds no {entry.slug} {TOKEN_COUNTS_UPSTREAM}")
         files: dict[str, dict[str, Any]] = {}
@@ -584,15 +603,28 @@ class UnitCatalog:
             row = found
         return {k: _clean(v) for k, v in data.slice(row, 1).to_pylist()[0].items()}
 
+    @functools.cached_property
+    def deltanet_layers(self) -> frozenset[int]:
+        """The model's Gated DeltaNet layers: those the binding holds QK
+        neuron tables for (neuron-lens builds them on every DeltaNet layer and
+        on no attention layer).  From ``catalog.json``'s file list."""
+        prefix = f"{KINDS['query'].folder}/acts/L"
+        return frozenset(
+            int(name[len(prefix):-len(".parquet")])
+            for name in self.record.get("files") or ()
+            if name.startswith(prefix) and name.endswith(".parquet")
+        )
+
     def url(self, ref: UnitRef) -> str:
-        return unit_url(self.slug, ref)
+        return unit_url(self.slug, ref, deltanet=int(ref.layer) in self.deltanet_layers)
 
     def label(self, ref: UnitRef, pole: int | None = None) -> dict[str, Any] | None:
-        """A unit's label (a pole's, for the kinds with poles: neurons,
-        attention and query neurons): what it fires on, attends to (heads),
-        keys and queries on (query neurons) and writes, with confidences and
-        ``labelled_on``; the credit and the unit's page.  ``None`` where the
-        catalog has no label (an unlabelled model, a pole of the wrong sign)."""
+        """A unit's label (a pole's, for the kinds with poles: MLP, OV and QK
+        neurons): what it fires on, attends to (heads, OV neurons), keys and
+        queries on (a QK neuron's key and query sides) and writes, with
+        confidences and ``labelled_on``; the credit and the unit's page.
+        ``None`` where the catalog has no label (an unlabelled model, a pole
+        of the wrong sign)."""
         row = self._row(ref.namespace, "labels", ref.layer, ref.index, pole)
         if row is None:
             return None
@@ -604,8 +636,8 @@ class UnitCatalog:
 
     def acts(self, ref: UnitRef, pole: int | None = None) -> dict[str, Any] | None:
         """A unit's (or pole's) activation statistics row, its identity
-        (layer, index, pole) dropped; a head's KV head, an attention or query
-        neuron's head and channel kept."""
+        (layer, index, pole) dropped; a head's KV head, an OV or QK neuron's
+        head and channel kept."""
         row = self._row(ref.namespace, "acts", ref.layer, ref.index, pole)
         if row is None:
             return None
@@ -646,10 +678,10 @@ class UnitCatalog:
         return out
 
     def pole_tops(self, kind: str, layer: int, column: str = "act_top") -> "torch.Tensor | None":
-        """A per-layer kind's ``column`` (``act_top``; a query neuron's
+        """A per-layer kind's ``column`` (``act_top``; a QK neuron's
         ``k_act_top`` / ``q_act_top``) at ``layer`` as ``[2, width]`` (``+``
         poles, then ``−``; a one-pole MLP's ``−`` row 0), ``≥ 0``; ``None``
-        where the layer has no table (a query neuron's attention layer)."""
+        where the layer has no table (QK neurons at an attention layer)."""
         import torch
 
         _pa, pq = _arrow()
@@ -683,8 +715,8 @@ class UnitCatalog:
 
     @functools.cached_property
     def reading_scales(self) -> "UnitScales":
-        """The ``"catalog"`` reading scales: every neuron and attention
-        neuron pole's ``act_top`` and every head's and expert's ``out_top``
+        """The ``"catalog"`` reading scales: every MLP and OV neuron pole's
+        ``act_top`` and every head's and expert's ``out_top``
         (:func:`~drowse.units.stats.reading_scales`), a layer's heads as many
         as it has.  Disk only; read once per opened
         binding.  A table missing or of the wrong shape is a
@@ -699,7 +731,9 @@ class UnitCatalog:
         for layer in range(n_layers):
             top = self.pole_tops("neuron", layer)
             if top is None:
-                raise UnitCatalogError(f"the bound catalog has no neurons/acts/L{layer:02d}.parquet")
+                raise UnitCatalogError(
+                    f"the bound catalog has no {KINDS['neuron'].folder}/acts/L{layer:02d}.parquet"
+                )
             neuron_top[layer] = top
         attn_top = {
             layer: top for layer in range(n_layers)
@@ -824,6 +858,7 @@ __all__ = [
     "LABEL_CREDIT",
     "NoUnitCatalogError",
     "SITE",
+    "SITE_ADDRESS",
     "UnitCatalog",
     "UnitCatalogDependencyError",
     "UnitCatalogError",

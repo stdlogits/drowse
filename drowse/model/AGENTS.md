@@ -19,7 +19,7 @@ package supplies the mechanisms.
 | `readout.py` | final residual to logits (`LogitReadout`, `get_unembedding`, `get_final_norm`) |
 | `blocks.py` | `BlockSpec`/`ModelSpec`: dense decoder blocks described for transport and unit reads; `model_spec`, `block_specs`, `verify_model_spec`, reference `block_forward` |
 | `anatomy.py` | `Anatomy`/`LayerAnatomy`: every decoder layer's parts for units and residual capture (norm layout, mixer and its output projection, dense or sparse MLP, the mid point), for every family neuron-lens catalogs; `model_anatomy` |
-| `units.py` | every unit kind's directions from a `LayerAnatomy` (neuron writes and pole reads, head writes, attention neuron writes and value/gate rows, query neuron key/query rows), and a dense head's read rows from a `BlockSpec` (fp32, CPU) |
+| `units.py` | every unit kind's directions from a `LayerAnatomy` (neuron writes and pole reads, head writes, OV neuron writes and value/gate rows, QK neuron key/query rows), and a dense head's read rows from a `BlockSpec` (fp32, CPU) |
 | `layers.py` | the one layer-selector parser, formatter and resolvers, and `workspace_layer_indices` (drowse-core's `layers` module underneath) |
 | `tokens.py` | `special_token_ids`, `last_content_index` |
 | `chat.py` | `ChatTraits`: per-session chat facts and render cache |

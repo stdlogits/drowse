@@ -60,8 +60,9 @@ pub fn canonical_concept_name(concept: &str, baseline: Option<&str>) -> String {
     }
 }
 
-/// The unit kinds neuron-lens catalogs; each names its site's letter as
-/// neuron-lens.com addresses a unit (`/<model>/L3/a165`).
+/// The unit kinds neuron-lens catalogs, each with its letter in a reference
+/// (`attn/L3a165`): the letters neuron-lens.com addressed units by before it
+/// renamed its kinds (drowse maps a unit to the site's address itself).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UnitKind {
@@ -69,9 +70,9 @@ pub enum UnitKind {
     Neuron,
     /// A head of the token mixer (`head/L20h17`).
     Head,
-    /// An attention neuron, a coordinate of a gated mixer's output (`attn/L3a165`).
+    /// An OV neuron, a coordinate of a gated mixer's output (`attn/L3a165`).
     Attn,
-    /// A query neuron of a Gated DeltaNet layer (`query/L7q440`).
+    /// A QK neuron of a Gated DeltaNet layer (`query/L7q440`).
     Query,
     /// A routed expert (`expert/L5e12`).
     Expert,
@@ -123,14 +124,14 @@ impl UnitKind {
     }
 
     /// A `+` term pushes along the unit's write; a head and an expert have no
-    /// single write direction, and a query neuron writes its layer's recurrent
+    /// single write direction, and a QK neuron writes its layer's recurrent
     /// state, so those only ablate. `None` when the kind pushes.
     pub fn unpushable_reason(self) -> Option<&'static str> {
         match self {
             UnitKind::Head => Some("a head has no single write direction"),
             UnitKind::Expert => Some("an expert has no single write direction"),
             UnitKind::Query => {
-                Some("a query neuron writes its layer's recurrent state, not the residual")
+                Some("a QK neuron writes its layer's recurrent state, not the residual")
             }
             UnitKind::Neuron | UnitKind::Attn => None,
         }

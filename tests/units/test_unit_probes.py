@@ -307,7 +307,7 @@ def test_unit_gates_fire_with_or_without_an_attached_probe(
 
 def test_a_gate_on_an_unknown_unit_is_a_400_at_preflight(tiny_session: Any) -> None:
     register_vectors(tiny_session, "v")
-    with pytest.raises(UnitIndexError, match=r"neuron 64 is outside block 1 \(64 neurons, 0..63\)"):
+    with pytest.raises(UnitIndexError, match=r"MLP neuron 64 is outside block 1 \(64 MLP neurons, 0..63\)"):
         tiny_session.generate(
             "hello", stateless=True, steering="0.5 v@when:neuron/L1n64>1",
             sampling=_sampling(),
@@ -316,7 +316,7 @@ def test_a_gate_on_an_unknown_unit_is_a_400_at_preflight(tiny_session: Any) -> N
 
 
 @pytest.mark.parametrize(("selector", "fragment"), [
-    ("neuron/L1n64", "neuron 64 is outside block 1 (64 neurons, 0..63)"),
+    ("neuron/L1n64", "MLP neuron 64 is outside block 1 (64 MLP neurons, 0..63)"),
     ("head/L9h0", "layer 9 is outside the model (4 blocks, 0..3)"),
 ])
 def test_attaching_an_unknown_unit_is_a_400(
