@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { MorphText } from "@stdlogits/ledger";
+  import { MorphText } from "@stdlogits/logprob";
   import { onMount, untrack } from "svelte";
   import Bar from "../lib/charts/Bar.svelte";
   import Select from "../lib/Select.svelte";

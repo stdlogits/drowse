@@ -8,7 +8,7 @@
   // its push and its ablation each take their own strength, a head is only ablated, and its strip
   // shows its own layer, fixed; its catalog label joins the facts, and it opens its unit view. Every change applies at once (through the rack's
   // pending queue while a reply generates); Done closes it.
-  import { MorphText, Segmented, Switch } from "@stdlogits/ledger";
+  import { MorphText, Segmented, Switch } from "@stdlogits/logprob";
   import NumberInput from "../../lib/NumberInput.svelte";
   import Select from "../../lib/Select.svelte";
   import Slider from "../../lib/Slider.svelte";

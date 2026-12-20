@@ -9,7 +9,7 @@
   // (lib/steerActions.ts). A model with one lens family offers it alone. While a token is hovered,
   // everything here reads that token.
   import { flip } from "svelte/animate";
-  import { GLIDE, MorphText, Segmented, Switch, Token, ease, reducedMotion } from "@stdlogits/ledger";
+  import { GLIDE, MorphText, Segmented, Switch, Token, ease, reducedMotion } from "@stdlogits/logprob";
   import JLensProbeCard from "./rack/JLensProbeCard.svelte";
   import { foundLensRows, lensReadoutCells, mergeInstrumentProbeRows, pairLensPins } from "./rack/probeRows";
   import type { InstrumentProbeRow } from "./rack/probeRows";

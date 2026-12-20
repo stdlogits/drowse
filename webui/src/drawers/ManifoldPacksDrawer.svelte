@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Icon, IconButton, MorphText, Segmented } from "@stdlogits/ledger";
+  import { Icon, IconButton, MorphText, Segmented } from "@stdlogits/logprob";
   // ManifoldPacksDrawer — local manifold catalog and HF search/install.
   //
   // Hosted search accepts only repositories with one immutable, provenance-

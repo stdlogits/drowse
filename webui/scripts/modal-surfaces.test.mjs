@@ -33,7 +33,7 @@ function computed(rules, classes, width) {
 }
 
 // ---- lengths: px, vw/vh, %, var(--token), calc(), min(), max() ------------------------------
-const ledgerTokens = Object.fromEntries([...readFileSync(new URL("../node_modules/@stdlogits/ledger/src/styles/tokens.css", import.meta.url), "utf8")
+const ledgerTokens = Object.fromEntries([...readFileSync(new URL("../node_modules/@stdlogits/logprob/src/styles/tokens.css", import.meta.url), "utf8")
   .slice(0, 4000).matchAll(/(--s\d):\s*(\d+)px;/g)].map(([, name, value]) => [name, Number(value)]));
 function length(text, { vw, vh, percent }) {
   const tokens = text.replace(/var\((--[\w-]+)\)/g, (_, name) => {

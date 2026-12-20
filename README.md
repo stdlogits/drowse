@@ -743,7 +743,7 @@ prediction neurons, Stolfo et al. 2024's entropy neurons); its catalog's labels
 are by Claude Haiku 5.5.
 
 Drowse is written by a9lim with Claude. The dashboard is drawn in
-[Ledger](https://github.com/stdlogits/ledger), the Standard Logits design system.
+[Logprob](https://github.com/stdlogits/logprob), the Standard Logits design system.
 
 If you use Drowse in published research, please cite the relevant upstream methods
 alongside the Drowse version and exact model checkpoint you used.

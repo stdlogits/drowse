@@ -4,7 +4,7 @@
   import { ToolError } from "../../lib/webmcp/types";
   import { onMount as onInterfaceMount } from "svelte";
 
-  import { Icon, IconButton, MorphText, Segmented, Tabs } from "@stdlogits/ledger";
+  import { Icon, IconButton, MorphText, Segmented, Tabs } from "@stdlogits/logprob";
 
   import RollingNumber from "../../lib/ui/RollingNumber.svelte";
   // Conversation loom. Turns advance from left to right and sibling
@@ -16,7 +16,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { createLoomLiveNode, segmentHeightEstimate, segmentWidth } from "./loomMapModel";
   import { MediaQuery, SvelteMap, SvelteSet } from "svelte/reactivity";
-  import { expand, fadeOut } from "@stdlogits/ledger";
+  import { expand, fadeOut } from "@stdlogits/logprob";
   import {
     applyTreeFilter,
     chatLog,

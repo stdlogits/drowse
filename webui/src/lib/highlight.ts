@@ -79,7 +79,7 @@ function probeHue(target: string) {
 }
 
 /** ``highlightStyleFor`` flattened to an inline ``style`` attribute. A single tint also grows
- *  2px up and down in its own colour (Ledger's marked token), so a run of tinted lines reads as
+ *  2px up and down in its own colour (Logprob's marked token), so a run of tinted lines reads as
  *  one wash; never sideways, where a translucent spread overlaps its neighbour's tint and paints
  *  a darker seam between tokens (and an opaque one would cover the glyph before it). An empty
  *  string means the token is not tinted. */

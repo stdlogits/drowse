@@ -3,7 +3,7 @@
   // the scrubber pauses the trace where it is; Follow latest lets it run again. The reading is
   // written as everywhere else a reading shows (``readingText``: two decimals, a true minus).
   import Slider from "../Slider.svelte";
-  import { MorphText } from "@stdlogits/ledger";
+  import { MorphText } from "@stdlogits/logprob";
   import Trace from "./Trace.svelte";
   import { readingText } from "./depth";
   let { points, percentage = false, signed = false, height = 56, onpick }: {

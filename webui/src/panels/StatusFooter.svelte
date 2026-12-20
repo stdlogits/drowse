@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { MorphText } from "@stdlogits/ledger";
+  import { MorphText } from "@stdlogits/logprob";
   // Single-line generation footer:
   //   ● gen 47/512 [████░░░░░░] · 23 t/s · 2.1s · ppl 8.3
   //

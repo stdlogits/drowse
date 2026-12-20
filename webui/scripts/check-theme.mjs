@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 
 const webuiRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const sourceRoot = resolve(webuiRoot, "src");
-// Ledger declares its tokens (and the pieces their own) in the package; they count as declared.
-const ledgerRoot = resolve(webuiRoot, "node_modules", "@stdlogits", "ledger", "src");
+// Logprob declares its tokens (and the pieces their own) in the package; they count as declared.
+const ledgerRoot = resolve(webuiRoot, "node_modules", "@stdlogits", "logprob", "src");
 const sourceExtensions = new Set([".css", ".svelte", ".ts"]);
 
 async function sourceFiles(directory) {
@@ -27,7 +27,7 @@ const references = new Map();
 
 for (const path of await sourceFiles(ledgerRoot)) {
   for (const match of (await readFile(path, "utf8")).matchAll(/(--[a-zA-Z0-9_-]+)\s*:/g)) {
-    declarations.set(match[1], `@stdlogits/ledger/${path.slice(ledgerRoot.length + 1)}`);
+    declarations.set(match[1], `@stdlogits/logprob/${path.slice(ledgerRoot.length + 1)}`);
   }
 }
 

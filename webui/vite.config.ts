@@ -9,13 +9,13 @@ import { shipsInDashboard } from "./scripts/dashboard-assets.mjs";
 const publicDir = resolve(__dirname, "public");
 const PREFLIGHT = "theme-preflight.js";
 
-/** Ledger's pre-paint theme script, served at /theme-preflight.js and written into the build from
+/** Logprob's pre-paint theme script, served at /theme-preflight.js and written into the build from
  *  the package itself. The CSP's ``script-src 'self'`` allows no inline script, so it is a file on
  *  the dashboard's own origin, and index.html loads it with the theme key. */
 function ledgerThemePreflight(): Plugin {
-  const source = () => readFileSync(createRequire(import.meta.url).resolve(`@stdlogits/ledger/${PREFLIGHT}`));
+  const source = () => readFileSync(createRequire(import.meta.url).resolve(`@stdlogits/logprob/${PREFLIGHT}`));
   return {
-    name: "drowse-ledger-theme-preflight",
+    name: "drowse-logprob-theme-preflight",
     configureServer(server) {
       server.middlewares.use(`/${PREFLIGHT}`, (_request, response) => {
         response.setHeader("Content-Type", "text/javascript");
@@ -56,9 +56,9 @@ function dashboardPublicAssets(): Plugin {
 export default defineConfig(({ command }) => ({
   plugins: [svelte(), dashboardPublicAssets(), ledgerThemePreflight()],
   publicDir: command === "build" ? false : publicDir,
-  // Ledger ships TypeScript and .svelte sources for the product to compile; the dependency
+  // Logprob ships TypeScript and .svelte sources for the product to compile; the dependency
   // optimizer can't strip the types out of its .svelte.ts modules, so it goes through the plugins.
-  optimizeDeps: { exclude: ["@stdlogits/ledger"] },
+  optimizeDeps: { exclude: ["@stdlogits/logprob"] },
   resolve: {
     alias: {
       "@runtime-local-drawer": resolve(

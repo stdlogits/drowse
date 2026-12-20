@@ -7,7 +7,7 @@
   // runs several times larger). Choosing the row tints the reply
   // by it and shows the unit in the Inspector, whose Probing button detaches it (as a geometry
   // probe's row leads to its inspector), so the row lines up with every other probe's.
-  import { MorphText } from "@stdlogits/ledger";
+  import { MorphText } from "@stdlogits/logprob";
   import type { ProbeRackEntry, ScalarReadingJSON, UnitsProbeInfo } from "../../lib/types";
   import Bar from "../../lib/charts/Bar.svelte";
   import Trace from "../../lib/charts/Trace.svelte";

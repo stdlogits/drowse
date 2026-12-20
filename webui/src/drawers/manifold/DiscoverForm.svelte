@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { Segmented, Switch } from "@stdlogits/ledger";
+  import { Segmented, Switch } from "@stdlogits/logprob";
   import { onMount as onInterfaceMount } from "svelte";
   import { registerInterfaceController } from "../../lib/workspaceController";
   import { discoverDraftSchema } from "../../lib/interfaceSchemas";
   import { ToolError } from "../../lib/webmcp/types";
 
-  import { MorphText } from "@stdlogits/ledger";
+  import { MorphText } from "@stdlogits/logprob";
   // Auto-generated authoring: hand the model a flat concept list, the
   // K-tuple generator produces per-concept corpora against the shared
   // baseline prompts, then the fitter derives coords per-model via PCA or

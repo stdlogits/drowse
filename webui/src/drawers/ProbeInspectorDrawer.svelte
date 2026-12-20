@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { MorphText } from "@stdlogits/ledger";
+  import { MorphText } from "@stdlogits/logprob";
   // A selected probe, in the Inspector (``openDrawer("probe_inspector", { name })``; the crumbs
   // carry the close). Its name and facts; its reading token by token (a scrubbable trace) and layer
   // by layer (a bar per layer in that layer's colour); for a geometry probe, where it sits (the

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { IconButton } from "@stdlogits/ledger";
+  import { IconButton } from "@stdlogits/logprob";
   import { closeDrawer, genStatus } from "../lib/stores.svelte";
   import { conversationLibrary, savedConversationState } from "../lib/stores/savedConversations.svelte";
   import { captureConversationSnapshot } from "../lib/conversationWorkspace";

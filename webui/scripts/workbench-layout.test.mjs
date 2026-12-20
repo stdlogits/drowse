@@ -103,7 +103,7 @@ assert.equal(decl(sideBySide, ".phone .sheet", "height"), "auto");
 // the dock 224 in its column. In one column at 667x375 the dock (208) left the log 39.
 const HEADER = 76, THREAD = 0, DOCK = 224;
 const threadRow = (width) => (width < 560 ? 100 : 52);
-const s4 = Number(read("../node_modules/@stdlogits/ledger/src/styles/tokens.css")
+const s4 = Number(read("../node_modules/@stdlogits/logprob/src/styles/tokens.css")
   .match(/--s4:\s*(\d+)px/)[1]);
 const px = (text) => Number(text.replace("var(--s4)", `${s4}px`).replace(/px$/, ""));
 const logPadding = decl(styleRules(read("panels/Chat.svelte")).filter(r => r.media === PHONE), ".log", "padding")

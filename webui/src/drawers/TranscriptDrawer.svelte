@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { Switch } from "@stdlogits/ledger";
-  import { MorphText } from "@stdlogits/ledger";
-  import { IconButton } from "@stdlogits/ledger";
+  import { Switch } from "@stdlogits/logprob";
+  import { MorphText } from "@stdlogits/logprob";
+  import { IconButton } from "@stdlogits/logprob";
   // Transcript export / import drawer — phase 5.  Two tabs:
   //
   //   * export — render the path ending at the chosen node as
@@ -320,7 +320,7 @@
 <style>
   .drawer-shell { display: flex; flex-direction: column; gap: var(--s3); height: 100%; min-height: 0; padding: var(--s5) var(--s6) 0; color: var(--ink2); font: var(--type-small); }
   .header { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); }
-  /* Export and import as Ledger's tabs: text only, the chosen one in ink. */
+  /* Export and import as Logprob's tabs: text only, the chosen one in ink. */
   .tabs { display: flex; gap: var(--s1) 20px; }
   .tab { height: 32px; padding: 0; border: 0; background: transparent; color: var(--ink3); font: var(--type-control); cursor: pointer; transition: color var(--fast) var(--ease); }
   .tab[aria-selected="true"] { color: var(--ink); }

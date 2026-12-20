@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Switch } from "@stdlogits/ledger";
+  import { Switch } from "@stdlogits/logprob";
   import RollingNumber from "../lib/ui/RollingNumber.svelte";
   import ResetSettings from "../lib/ui/ResetSettings.svelte";
   import { settingsResetState } from "../lib/stores/settingsReset.svelte";

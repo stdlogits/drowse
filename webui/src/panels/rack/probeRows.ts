@@ -4,7 +4,7 @@
 // cards and unpinned live-discovery cards.  Pinning changes a card's
 // persistence and its actions — never its position outside the selected
 // sort — so the two groups merge before sorting, not after.
-import { tokenParts } from "@stdlogits/ledger";
+import { tokenParts } from "@stdlogits/logprob";
 
 export type InstrumentProbeSort = "strength" | "name" | "depth";
 

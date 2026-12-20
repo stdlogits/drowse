@@ -1,7 +1,7 @@
 <script lang="ts">
   // The Model room's Health section (and, opened anywhere else, a dialog): what the session holds
   // now as a row of figures, the checks and warnings as rows, and the full settings reset last.
-  import { Icon, IconButton, MorphText } from "@stdlogits/ledger";
+  import { Icon, IconButton, MorphText } from "@stdlogits/logprob";
   import ResetSettings from "../lib/ui/ResetSettings.svelte";
   import {
     closeDrawer,

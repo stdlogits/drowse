@@ -17,7 +17,7 @@
   // of a column chooses just the layer, and a wash thumb glides under it. The atlas is one keyboard
   // stop: the arrows move along a column and across the layers (lib/units.ts::atlasStep).
   import { tick } from "svelte";
-  import { hideTip, showTip } from "@stdlogits/ledger";
+  import { hideTip, showTip } from "@stdlogits/logprob";
   import { depthTint } from "../../lib/charts/depth";
   import {
     SHADES,

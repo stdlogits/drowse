@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Icon } from "@stdlogits/ledger";
+  import { Icon } from "@stdlogits/logprob";
   // The editable combobox: free text (a role label, say) over a roster to pick from. A wash field
   // like every text field; its list opens as the same flat wash2 surface as Select's.
   import { onMount, tick } from "svelte";
@@ -206,7 +206,7 @@
     transition: background-color var(--fast) var(--ease);
   }
   .sk-combobox:hover, .sk-combobox.is-open { background: var(--field-hover); }
-  /* Ledger has no red: an invalid field darkens toward ink. */
+  /* Logprob has no red: an invalid field darkens toward ink. */
   .sk-combobox.is-invalid { background: color-mix(in oklab, var(--ink) 14%, var(--field)); }
   input {
     width: 100%;

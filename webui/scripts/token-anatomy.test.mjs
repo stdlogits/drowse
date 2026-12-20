@@ -141,7 +141,7 @@ try {
   assert.equal(a.formatContribution(12.6), "+13");
 
   // Heat rows: the sink only counts as itself; the strongest places with a neighbour each, the
-  // query at the end, gaps elided; the tint is Ledger's 9% for an attended token at its strongest
+  // query at the end, gaps elided; the tint is Logprob's 9% for an attended token at its strongest
   // (22% is a unit's firing), graded below it.
   const context = ["<s>", "Above", " the", " black", " water", ",", " and", " the"];
   const weights = [0.6, 0.02, 0.01, 0.15, 0.1, 0.01, 0.01, 0.1];

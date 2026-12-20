@@ -1,4 +1,4 @@
-/* The Artifacts room's shared parts, drawn in Ledger: the tool frame every room section uses (build,
+/* The Artifacts room's shared parts, drawn in Logprob: the tool frame every room section uses (build,
  * packs, combine, templates, and the system prompt when it opens as a dialog), and the builder's
  * calm stepwise form (scoped under .mb-form, the class the builder puts on its body, so the three
  * authoring forms read as one surface). Flat and borderless: sections are washes or plain paper,
@@ -13,7 +13,7 @@
 .mf-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); min-width: 0; }
 .mf-head .dw-title { font: var(--type-mark); letter-spacing: -0.01em; }
 
-/* A field's value reads in ink (Ledger's base lets fields inherit the surrounding ink2). */
+/* A field's value reads in ink (Logprob's base lets fields inherit the surrounding ink2). */
 .mf-tool :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), textarea) { color: var(--ink); }
 
 /* A section: a quiet head (with a meta on its right) over its content. */

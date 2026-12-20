@@ -4,7 +4,7 @@
   // residual reads as, then the readout's aggregate across layers. The layer table is the frame
   // the token anatomy fills: "Reads as" comes from the lens; the attention and MLP writes join as
   // columns once the engine replays them (none are drawn until their data exists).
-  import { Token, tokenParts } from "@stdlogits/ledger";
+  import { Token, tokenParts } from "@stdlogits/logprob";
   import type { LensTokenReadoutJSON } from "../../lib/types";
   import type { ReplayReadout } from "./readout.svelte";
   import ReadingWait from "./ReadingWait.svelte";

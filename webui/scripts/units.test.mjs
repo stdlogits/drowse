@@ -524,7 +524,7 @@ try {
   assert.doesNotMatch(html, />L2Q1</, "neurons list neurons");
   assert.doesNotMatch(html, /−2\.2/, "at the token, not at the peak");
   assert.match(html, />Labelled</, "a bound catalog offers the labelled units");
-  // W6 review: the provenance caption and the atlas's subset caption moved into tips (Ledger: show,
+  // W6 review: the provenance caption and the atlas's subset caption moved into tips (Logprob: show,
   // don't tell), and the list counts its rows at a token too (it had shown the model's whole
   // population, "81,920 neurons", over a list of 1,280).
   assert.match(html, /data-tip="[^"]*values over each unit&#39;s typical firing in text \(Neuron Lens\)|data-tip="[^"]*values over each unit.s typical firing in text \(Neuron Lens\)/, "the room names the scale source, in a tip");
@@ -634,7 +634,7 @@ try {
   assert.match(app, /<div class="booting"[^>]*in:fadeIn>/);
   assert.doesNotMatch(app, /<div class="booting"[^>]*out:/);
   // Wave 4: the atlas head read "At to", the token run into the sentence. A token in the Units
-  // room's prose is a Ledger Token chip, as everywhere else in the dashboard.
+  // room's prose is a Logprob Token chip, as everywhere else in the dashboard.
   const room = readFileSync(new URL("../src/panels/rooms/UnitsRoom.svelte", import.meta.url), "utf8");
   assert.match(room, /At <Token token=\{focusToken\.token\} \/>/);
   assert.doesNotMatch(room, /@render ws\(/, "no token is spliced into the prose as bare text");

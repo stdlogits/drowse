@@ -418,7 +418,7 @@ waits on a WebSocket reader: a lagging connection misses frames, then gets one
 
 ## 10. Dashboard and the browser edition
 
-The Svelte 5 dashboard (`webui/`, drawn in Ledger) builds into the committed
+The Svelte 5 dashboard (`webui/`, drawn in Logprob) builds into the committed
 `drowse/web/dist/`, exactly what wheel users run. It holds steering only as
 chips over the structured terms the server returns (`parts` from
 `.../steering/validate`) and never parses expression text; agents, HTTP, the

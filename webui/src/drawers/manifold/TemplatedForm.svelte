@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { Switch } from "@stdlogits/ledger";
+  import { Switch } from "@stdlogits/logprob";
   import { onMount as onInterfaceMount } from "svelte";
   import { registerInterfaceController } from "../../lib/workspaceController";
   import { templatedDraftSchema } from "../../lib/interfaceSchemas";
   import { ToolError } from "../../lib/webmcp/types";
 
-  import { MorphText } from "@stdlogits/ledger";
+  import { MorphText } from "@stdlogits/logprob";
   // Derive a manifold from a standalone template.
   //
   // Some categories you *reference* rather than embody — days, months,

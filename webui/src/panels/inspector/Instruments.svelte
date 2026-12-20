@@ -9,7 +9,7 @@
   // value as it slides and patches the session default when it settles), the thinking switch when
   // the model has a choice, and one quiet line to the rest: the full sampling settings, the system
   // prompt and a reset to the model's own defaults.
-  import { MorphText, Switch, tokenParts } from "@stdlogits/ledger";
+  import { MorphText, Switch, tokenParts } from "@stdlogits/logprob";
   import ProbeRack from "../ProbeRack.svelte";
   import JLensPanel from "../JLensPanel.svelte";
   import SaePanel from "../SaePanel.svelte";

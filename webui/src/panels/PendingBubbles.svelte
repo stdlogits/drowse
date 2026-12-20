@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { MorphText } from "@stdlogits/ledger";
-  import { Icon } from "@stdlogits/ledger";
+  import { MorphText } from "@stdlogits/logprob";
+  import { Icon } from "@stdlogits/logprob";
   // Pending-queue strip — ghosted bubbles between the streaming
   // assistant turn and the composer.  Each bubble shows the item's
   // label tag + truncated text + an X button that cancels just that

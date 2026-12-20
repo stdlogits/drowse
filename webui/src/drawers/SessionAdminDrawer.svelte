@@ -2,7 +2,7 @@
   // The Model room's API access section (a dialog anywhere else): the bearer key this tab sends,
   // and the server's sessions as rows, the current one on wash2. drowse.ai swaps this file for the
   // unavailable one through the @runtime-session-drawer alias.
-  import { IconButton, MorphText } from "@stdlogits/ledger";
+  import { IconButton, MorphText } from "@stdlogits/logprob";
   import { onMount } from "svelte";
   import Button from "../lib/ui/Button.svelte";
   import { getApiKey, setApiKey } from "../lib/runtime/http-auth";

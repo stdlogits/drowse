@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Expander } from "@stdlogits/ledger";
+  import { Expander } from "@stdlogits/logprob";
   import Select from "../../lib/Select.svelte";
   import { tick, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";

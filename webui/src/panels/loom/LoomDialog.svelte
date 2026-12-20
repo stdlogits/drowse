@@ -5,11 +5,11 @@
   // through ``onclosed``; while a dialog is open the rest of the workspace
   // is inert.
   import { tick } from "svelte";
-  import { IconButton, MorphText } from "@stdlogits/ledger";
+  import { IconButton, MorphText } from "@stdlogits/logprob";
   import NumberInput from "../../lib/NumberInput.svelte";
   import Select from "../../lib/Select.svelte";
   import { containTab } from "../../lib/focusTrap";
-  import { fadeIn, fadeOut, rise } from "@stdlogits/ledger";
+  import { fadeIn, fadeOut, rise } from "@stdlogits/logprob";
   import { apiTree } from "../../lib/runtime/services";
   import { userFacingError } from "../../lib/runtime/userFacingError";
   import { flushConversationAutosave, savedConversationState } from "../../lib/stores/savedConversations.svelte";

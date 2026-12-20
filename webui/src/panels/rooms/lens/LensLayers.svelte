@@ -4,7 +4,7 @@
   // footprint z) and what the R lens says (output: the words it pushes the model to say, a
   // probability). Each half fades by its weight in the depth rule, the crossover band (both
   // weighted) sits on a wash, and the cursor's own token is marked wherever it shows.
-  import { Token } from "@stdlogits/ledger";
+  import { Token } from "@stdlogits/logprob";
   import { depthTint } from "../../../lib/charts/depth";
   import { halfValue } from "../../../drawers/token/anatomy";
   import type { LensLayerRead } from "../../../lib/lensRoom";

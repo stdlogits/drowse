@@ -11,7 +11,7 @@
   // thread's header: under it in the thread column, else in the folded row.
   import { untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
-  import { Icon, IconButton } from "@stdlogits/ledger";
+  import { Icon, IconButton } from "@stdlogits/logprob";
   import Chat from "../Chat.svelte";
   import LoomSidebar from "../loom/LoomSidebar.svelte";
   import Thread from "./Thread.svelte";

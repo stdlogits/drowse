@@ -2,7 +2,7 @@
 // node suites can load it directly.
 //
 // Colour is depth: a layer's place on the ramp from --deep (layer 0) to --late (the last layer),
-// mixed in oklch (Ledger's accent mix). A reading drawn at a depth sets --tint to this mix and
+// mixed in oklch (Logprob's accent mix). A reading drawn at a depth sets --tint to this mix and
 // fills with it; it never colours text.
 
 /** The ramp's colour at a depth in [0, 1] (0 = the first layer, 1 = the last). Out-of-range and

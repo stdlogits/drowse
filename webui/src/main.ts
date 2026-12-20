@@ -5,11 +5,11 @@ import { installRuntimeClient } from "./lib/runtime/registry";
 import { startTheme } from "./lib/theme";
 import { initializeInputModality } from "./lib/inputModality";
 import { loadWebMcp } from "./lib/webmcp/loader";
-// Side-effect CSS imports, extracted into the bundled CSS. Ledger first (its faces, tokens and base),
+// Side-effect CSS imports, extracted into the bundled CSS. Logprob first (its faces, tokens and base),
 // then the app's own globals. Imported here (not from App.svelte) so svelte-check, which runs
 // without Vite's CSS plugin, doesn't trip on missing module declarations; vite/client above
 // declares ``*.css``.
-import "@stdlogits/ledger/ledger.css";
+import "@stdlogits/logprob/logprob.css";
 import "./lib/style/global.css";
 
 const target = document.getElementById("app");

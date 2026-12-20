@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { textOf } from "./markup.mjs";
 
-// The link card (public/social/drowse.png) is a painting with the name set over it, as Ledger draws a card:
+// The link card (public/social/drowse.png) is a painting with the name set over it, as Logprob draws a card:
 // scripts/social-card.mjs paints it (scripts/paint/harbour.py) and sets its type (scripts/social-card.html),
 // both from scripts/social-card.json. It keeps the size the cards before it had; the PNG is the only file
 // in social/.
@@ -17,7 +17,7 @@ const css = html.slice(html.indexOf("<style>"), html.indexOf("</style>"));
 const body = html.slice(html.indexOf("<body>"), html.indexOf("<script>"));
 const script = html.slice(html.indexOf("<script>"), html.indexOf("</script>"));
 assert.match(html, /<html lang="en" data-theme="dark">/, "a painting is a dark surface");
-assert.match(html, /href="\.\.\/node_modules\/@stdlogits\/ledger\/src\/styles\/card\.css"/, "Ledger's card type, which brings its faces and tokens");
+assert.match(html, /href="\.\.\/node_modules\/@stdlogits\/logprob\/src\/styles\/card\.css"/, "Logprob's card type, which brings its faces and tokens");
 // Art, wordmark, accents: the name set in type, and no mark tile (the painting holds the mark's figure).
 assert.match(body, /<div class="name">drowse<\/div>/, "the name");
 assert.doesNotMatch(body, /<svg|drowse-mark|<img(?! class="art")/, "no mark on the card");
@@ -39,7 +39,7 @@ assert.match(draws, /social-card\.json/);
 const painting = readFileSync(url("./paint/harbour.py"), "utf8");
 assert.match(painting, /CARD\["reading"\]/, "the quay's reflections are the readings");
 assert.match(painting, /CARD\["steered"\]/);
-assert.doesNotMatch(painting, /rgb\(|#[0-9a-f]{6}\b/i, "its colours are Ledger's (dusk.py)");
+assert.doesNotMatch(painting, /rgb\(|#[0-9a-f]{6}\b/i, "its colours are Logprob's (dusk.py)");
 
 const shown = `${textOf(body)} ${card.term.alpha} ${card.term.concept} ${words.join(" ")}`;
 assert.doesNotMatch(shown, /[A-Z!?]|\.(?!\d)/, "no capitals and no sentences on the card (a coefficient's point aside)");

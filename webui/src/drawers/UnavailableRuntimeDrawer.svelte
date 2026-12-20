@@ -1,7 +1,7 @@
 <script lang="ts">
   // Stands in for a tool this runtime does not have (here, the local runtime page; in drowse.ai,
   // API access), through the @runtime-local-drawer and @runtime-session-drawer aliases.
-  import { IconButton } from "@stdlogits/ledger";
+  import { IconButton } from "@stdlogits/logprob";
   import { closeDrawer } from "../lib/stores.svelte";
 </script>
 

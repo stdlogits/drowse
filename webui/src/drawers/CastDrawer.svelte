@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { IconButton } from "@stdlogits/ledger";
+  import { IconButton } from "@stdlogits/logprob";
   // Cast manager (phase 3 of the cast model) — the tree's roster of
   // named labels, each with a standing steering recipe.  A member's
   // recipe is the *weakest* tier at generation: it fills only fields

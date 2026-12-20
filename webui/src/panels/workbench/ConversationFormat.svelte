@@ -5,7 +5,7 @@
   // sampling field. A base model has no template, so there is no choice to show; the raw buffer's
   // head says so. The workbench places this once: in the thread column when it is a column, else in
   // the row the thread folds into.
-  import { Segmented } from "@stdlogits/ledger";
+  import { Segmented } from "@stdlogits/logprob";
   import { genUiMode, setGenUiMode } from "../../lib/stores/chat.svelte";
   import { sessionState } from "../../lib/stores/session.svelte";
 

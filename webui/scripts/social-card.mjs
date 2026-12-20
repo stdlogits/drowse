@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Draws the link card, public/social/drowse.png (1200 x 630): a painting with the name set over it, as
-// Ledger draws a card. scripts/paint/harbour.py paints it and scripts/social-card.html sets the type, both
+// Logprob draws a card. scripts/paint/harbour.py paints it and scripts/social-card.html sets the type, both
 // from scripts/social-card.json (the card's readings). drowse.ai copies the card into its
 // public-hosted/social and derives its jpg there. Run it when the card changes. Painting needs Python
 // with numpy, scipy and Pillow (PYTHON, or python3); Chromium comes from Playwright

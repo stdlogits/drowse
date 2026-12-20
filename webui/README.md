@@ -27,7 +27,7 @@ npm run build
 git diff --exit-code ../drowse/web/dist
 ```
 
-`npm run check` runs Svelte/TypeScript checks, the theme-token validator and the Ledger ratchet.
+`npm run check` runs Svelte/TypeScript checks, the theme-token validator and the Logprob ratchet.
 `npm run build` wipes and regenerates the committed production bundle. CI repeats
 both commands and fails if the rebuilt bundle differs.
 
@@ -80,7 +80,7 @@ src/
   lib/runtime/          the RuntimeClient contract and the HTTP runtime
   lib/stores/           one $state slice per concern
   lib/steering/         the term editor's logic
-  lib/style/            the shell's Ledger classes
+  lib/style/            the shell's Logprob classes
 ```
 
 The full map, with each module's ownership, is in `../drowse/web/AGENTS.md`.
@@ -118,8 +118,8 @@ route inventory into this file.
 
 ## Visual system
 
-The dashboard is drawn in Ledger, the Standard Logits design language, from the
-`@stdlogits/ledger` package, pinned at the v0.1.5 tag's GitHub tarball (its
+The dashboard is drawn in Logprob, the Standard Logits design language, from the
+`@stdlogits/logprob` package, pinned at the v0.1.5 tag's GitHub tarball (its
 `DESIGN.md` is the design): white paper, two
 washes, three inks, one accent, no lines. The theme is auto (the system's look),
 light or dark, behind one theme button. The accent is depth, the ramp from

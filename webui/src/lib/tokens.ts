@@ -95,9 +95,9 @@ export function entropyScore(
  *  read in the depth tint. */
 export type TintHue = "signed" | "surprise" | "sae";
 
-/* Ramp poles and the ceiling. A tint is Ledger's: the depth accent (or, for
+/* Ramp poles and the ceiling. A tint is Logprob's: the depth accent (or, for
  * a signed reading's negative pole, ink) mixed with transparent in oklch,
- * its strength the mix, up to the 22% Ledger gives the token a unit fired
+ * its strength the mix, up to the 22% Logprob gives the token a unit fired
  * on. The text keeps its contrast at every strength. */
 const TINT_POS = "var(--tint)";
 const TINT_NEG = "var(--ink)";

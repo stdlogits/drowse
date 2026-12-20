@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { MorphText } from "@stdlogits/ledger";
+  import { MorphText } from "@stdlogits/logprob";
 
   let { value, digits = 0, format, signed = false }: {
     value: number;

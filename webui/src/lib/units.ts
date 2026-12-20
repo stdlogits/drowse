@@ -7,7 +7,7 @@
 // A unit's reference is the engine's, its neuron-lens.com address (``L31/mlp4410``, ``L3/ov165``,
 // ``L7/qk440``, ``L28/Q12``, ``L21/V19``, ``L5/MLP12``), and its ID as the views write it is the
 // catalog's: a unit ``L31 mlp4410``, a block ``L28Q12``.
-import { formatValue, stem } from "@stdlogits/ledger";
+import { formatValue, stem } from "@stdlogits/logprob";
 import { UNIT_TOKENS, type UnitKind } from "./unitTerms";
 import type {
   ActivityPeak,

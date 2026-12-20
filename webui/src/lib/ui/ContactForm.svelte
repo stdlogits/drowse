@@ -1,7 +1,7 @@
 <script lang="ts">
   // The contact and feedback form (drowse.ai's contact page shares it): wash fields with no lines,
   // an invalid field darkened toward ink with its reason under it, and the send action on the right.
-  import { Expander, Icon, MorphText, fadeOut, rise } from "@stdlogits/ledger";
+  import { Expander, Icon, MorphText, fadeOut, rise } from "@stdlogits/logprob";
   import { tick } from "svelte";
   import Select from "../Select.svelte";
   import Button from "./Button.svelte";
@@ -137,7 +137,7 @@
   input { padding: 0 var(--s3); }
   textarea { min-height: 160px; max-height: 400px; padding: var(--s2) var(--s3); resize: vertical; }
   input:hover:not(:disabled), textarea:hover:not(:disabled) { background: var(--field-hover); }
-  /* Ledger has no red: an invalid field darkens toward ink, and its reason sits under it. */
+  /* Logprob has no red: an invalid field darkens toward ink, and its reason sits under it. */
   input[aria-invalid="true"], textarea[aria-invalid="true"] { background: color-mix(in oklab, var(--ink) 14%, var(--field)); }
   input:disabled, textarea:disabled { opacity: 0.6; }
   input::placeholder, textarea::placeholder { color: var(--ink3); }

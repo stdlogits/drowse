@@ -14,7 +14,7 @@
   // recipe's strip that opens for its strength (lib/steerActions.ts), or probed (a QK neuron's
   // activation lives in its DeltaNet's recurrence: it is only read). Then its activation on each
   // token of the latest reply (neurons and heads).
-  import { Icon, MorphText, Segmented, Switch, Swap, Token, formatValue } from "@stdlogits/ledger";
+  import { Icon, MorphText, Segmented, Switch, Swap, Token, formatValue } from "@stdlogits/logprob";
   import UnitTrace from "./UnitTrace.svelte";
   import LensAbsent from "./LensAbsent.svelte";
   import { depthTint } from "../../lib/charts/depth";

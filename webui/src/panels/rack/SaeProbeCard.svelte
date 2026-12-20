@@ -6,7 +6,7 @@
   // probe), the row can be chosen: the reply is tinted by it and the Inspector shows its trace.
   // Unpinned (a feature the live readout found), its marker pins it. Push (``onpush``) adds a push
   // along the feature to the recipe's strip.
-  import { Meter, MorphText } from "@stdlogits/ledger";
+  import { Meter, MorphText } from "@stdlogits/logprob";
   import { readingText } from "../../lib/charts/depth";
   import { detachProbe, highlightState, openDrawer, setHighlightTarget } from "../../lib/stores.svelte";
   import { pushToast } from "../../lib/stores/toasts.svelte";

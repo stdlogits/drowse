@@ -7,7 +7,7 @@
   // persistent probe), the row can be chosen: the reply is tinted by it and the Inspector shows its
   // trace. Unpinned (a word the live readout found), its marker pins it. Push (``onpush``) adds a
   // push toward the word to the recipe's strip.
-  import { tokenParts } from "@stdlogits/ledger";
+  import { tokenParts } from "@stdlogits/logprob";
   import { depthTint, layerDepth, readingText } from "../../lib/charts/depth";
   import Trace from "../../lib/charts/Trace.svelte";
   import { detachProbe, highlightState, openDrawer, setHighlightTarget } from "../../lib/stores.svelte";

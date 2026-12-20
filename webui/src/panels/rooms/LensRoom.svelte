@@ -11,7 +11,7 @@
   // answers that token's request: a new one dims it, a failed one takes it away. Fitting and
   // fetching lenses live in the Artifacts room; without a lens the room links there.
   import { onMount } from "svelte";
-  import { Icon, MorphText, Segmented, Token } from "@stdlogits/ledger";
+  import { Icon, MorphText, Segmented, Token } from "@stdlogits/logprob";
   import TokenStrip from "./TokenStrip.svelte";
   import LensLayers from "./lens/LensLayers.svelte";
   import { cachedTokenAnatomy, cachedTokenReadout } from "../../lib/runtime/tokenReadoutCache";

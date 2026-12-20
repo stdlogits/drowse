@@ -12,7 +12,7 @@
   // Without a bound catalog, one link leads to the Artifacts room's unit catalog.
   import { tick, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
-  import { Icon, MorphText, Segmented, Swap, Token, formatValue, tokenParts } from "@stdlogits/ledger";
+  import { Icon, MorphText, Segmented, Swap, Token, formatValue, tokenParts } from "@stdlogits/logprob";
   import UnitAtlas, { type AtlasField } from "./UnitAtlas.svelte";
   import TokenStrip from "./TokenStrip.svelte";
   import LensAbsent from "../inspector/LensAbsent.svelte";

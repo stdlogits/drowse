@@ -98,7 +98,7 @@ function readPalette(el: HTMLElement): Palette {
   };
 }
 
-/** Canvas font strings: Ledger's one family, at the meta weight. */
+/** Canvas font strings: Logprob's one family, at the meta weight. */
 const FONT_LABEL = '500 11px "Wix Madefor Text", system-ui, sans-serif';
 const FONT_AXIS = '500 10px "Wix Madefor Text", system-ui, sans-serif';
 

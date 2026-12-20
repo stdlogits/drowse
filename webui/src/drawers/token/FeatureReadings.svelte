@@ -4,7 +4,7 @@
   // feature's reference maximum when the pack has one, else raw on this readout's own scale). A row
   // opens to the full label, the activation and maximum, and the published record. Labels missing
   // from the pack load from the published Neuronpedia records on request; only feature ids leave.
-  import { Meter, fadeIn } from "@stdlogits/ledger";
+  import { Meter, fadeIn } from "@stdlogits/logprob";
   import { onMount, untrack } from "svelte";
   import { refreshSaeSources, saeSourceState } from "../../lib/stores.svelte";
   import { goto } from "../../lib/stores/rooms.svelte";

@@ -5,7 +5,7 @@
   import { ToolError } from "../lib/webmcp/types";
 
   import TemplatePreview from "../lib/ui/TemplatePreview.svelte";
-  import { Icon, IconButton, MorphText } from "@stdlogits/ledger";
+  import { Icon, IconButton, MorphText } from "@stdlogits/logprob";
   import Select from "../lib/Select.svelte";
   import "./manifold/form.css";
   // TemplateLabDrawer — the standalone templated-completion artifact.
@@ -31,7 +31,7 @@
   import { onArtifactUpdate } from "../lib/artifactUpdates";
   import { closeDrawer } from "../lib/stores.svelte";
   import { pushToast } from "../lib/stores/toasts.svelte";
-  import { Segmented } from "@stdlogits/ledger";
+  import { Segmented } from "@stdlogits/logprob";
   import type {
     ChoiceScores,
     TemplateContextSpec,

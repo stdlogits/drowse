@@ -2,7 +2,7 @@
   // The token's alternatives: what the sampler had at this position, as rows (the token, a meter on
   // the last layer's tint, the probability), the chosen one marked. Any other row branches: the
   // node's decode replays with that token swapped in and the rest resampled as a sibling.
-  import { Meter, tokenParts } from "@stdlogits/ledger";
+  import { Meter, tokenParts } from "@stdlogits/logprob";
   import { instrumentFamily, samplingState } from "../../lib/stores.svelte";
   import type { TokenScore } from "../../lib/types";
   import { getRuntimeClient } from "../../lib/runtime/registry";

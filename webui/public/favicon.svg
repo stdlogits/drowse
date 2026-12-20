@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <!-- The mark: a closed eye cut from the depth ramp, in the paper's colour, one file for both themes.
        Its geometry is drowse-mark-light.svg's and drowse-mark-dark.svg's; the ramp's stops are its
-       oklch mix from deep to late, as Ledger draws it, in each theme. -->
+       oklch mix from deep to late, as Logprob draws it, in each theme. -->
   <style>
     .s0 { stop-color: #6a4fe0 } .s1 { stop-color: #4c63dc } .s2 { stop-color: #2a73d0 } .s3 { stop-color: #007fbf } .s4 { stop-color: #0b87ad }
     .eye { stroke: #ffffff }

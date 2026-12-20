@@ -1,7 +1,7 @@
 <script lang="ts">
   import ContactForm from "../lib/ui/ContactForm.svelte";
   import { CONTACT_ADDRESS } from "../lib/contact";
-  import { IconButton } from "@stdlogits/ledger";
+  import { IconButton } from "@stdlogits/logprob";
   import { closeDrawer } from "../lib/stores/drawers.svelte";
   import { runtimeClient } from "../lib/runtime/client";
   let { params: _params }: { params: unknown } = $props();

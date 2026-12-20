@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Switch } from "@stdlogits/ledger";
+  import { Switch } from "@stdlogits/logprob";
   import { chatViewSchema } from "../lib/interfaceSchemas";
   import { registerInterfaceController } from "../lib/workspaceController";
   import { ToolError } from "../lib/webmcp/types";
@@ -12,11 +12,11 @@
     arrivals.track(pending?.tokens ?? [], genStatus.active, "response");
     arrivals.track(pending?.thinkingTokens ?? [], genStatus.active, "thinking");
   });
-  import { MorphText } from "@stdlogits/ledger";
+  import { MorphText } from "@stdlogits/logprob";
   import { aggregateReadingText } from "../lib/charts/depth";
   import { createTokenViewCache } from "../lib/runtime/tokenViews";
-  import { Icon } from "@stdlogits/ledger";
-  import { Expander } from "@stdlogits/ledger";
+  import { Icon } from "@stdlogits/logprob";
+  import { Expander } from "@stdlogits/logprob";
   import RecipeBar from "./RecipeBar.svelte";
   import { selection, clearSelection } from "../lib/stores/selection.svelte";
   import { workbenchUi } from "../lib/stores/workbench.svelte";
@@ -46,7 +46,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { registerComposerController } from "../lib/workspaceController";
   import { SvelteMap } from "svelte/reactivity";
-  import { expand, fadeOut, reducedMotion, rise, GLIDE } from "@stdlogits/ledger";
+  import { expand, fadeOut, reducedMotion, rise, GLIDE } from "@stdlogits/logprob";
   import StatusFooter from "./StatusFooter.svelte";
   import PendingBubbles from "./PendingBubbles.svelte";
   import RawBuffer from "./RawBuffer.svelte";

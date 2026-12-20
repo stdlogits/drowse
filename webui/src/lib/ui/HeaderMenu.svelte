@@ -14,7 +14,7 @@
 
 <script lang="ts">
   import { tick, type Snippet } from "svelte";
-  import { Icon, fadeOut, rise } from "@stdlogits/ledger";
+  import { Icon, fadeOut, rise } from "@stdlogits/logprob";
 
   // The header's menu: the conversation's files, settings, help and feedback (and on a phone the
   // rooms), as a wash2 surface under its button. No shadow: the surface's fill sets it apart, as on

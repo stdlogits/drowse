@@ -37,7 +37,7 @@ import { serializeExpression } from "../expression";
 import { UNIT_ABLATE_ALPHA, UNIT_PUSH_ALPHA, canPush, unitKindOf, unitTermProblem } from "../unitTerms";
 import { fitGeometry } from "../manifolds/fitKind";
 import { setTheme, theme } from "../theme";
-import type { Choice } from "@stdlogits/ledger";
+import type { Choice } from "@stdlogits/logprob";
 import { SURPRISE_TARGET, ENTROPY_TARGET, PROBABILITY_TARGET } from "../tokens";
 import type { DrawerName, SteerEntry, SteeringValidationResponse, Trigger, Variant, ProbeSortMode } from "../types";
 

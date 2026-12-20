@@ -1,5 +1,5 @@
 <script lang="ts">
-  // A reading over time or over depth, as flat bars (Ledger's chart mark): one bar per token, or
+  // A reading over time or over depth, as flat bars (Logprob's chart mark): one bar per token, or
   // one per layer in that layer's own place on the ramp. Bars fill with --tint (or the colour the
   // caller gives each one); a negative reading is faint ink, a missing one a 2 px wash. A long
   // trace folds neighbouring readings into one bar (its largest), so it never outgrows its width.

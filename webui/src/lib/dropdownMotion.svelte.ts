@@ -1,4 +1,4 @@
-import { reducedMotion } from "@stdlogits/ledger";
+import { reducedMotion } from "@stdlogits/logprob";
 
 export function dropdownMotion() {
   let mounted = $state(false);

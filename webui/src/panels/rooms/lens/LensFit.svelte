@@ -4,7 +4,7 @@
   // running fit's progress among the sources, a failed fit's error (and Replace) under them, and a
   // local fit (documents, kind, sites) after them. Only that section renders it; drowse.ai swaps the
   // section through the @runtime-jlens-source alias, so its hosted build carries none of this.
-  import { IconButton, MorphText, Segmented } from "@stdlogits/ledger";
+  import { IconButton, MorphText, Segmented } from "@stdlogits/logprob";
   import LensFamily from "./LensFamily.svelte";
   import {
     FAMILY_KINDS,

@@ -33,9 +33,9 @@
   // Artifacts room the room draws the title and the way back; as a
   // dialog (drowse.ai's shell) the tool draws its own head.
 
-  import { IconButton } from "@stdlogits/ledger";
+  import { IconButton } from "@stdlogits/logprob";
   import { untrack } from "svelte";
-  import { Segmented } from "@stdlogits/ledger";
+  import { Segmented } from "@stdlogits/logprob";
   import { closeDrawer, openDrawer, steerRack, drawerState } from "../lib/stores.svelte";
   import { manifoldJobs } from "../lib/stores/manifoldJobs.svelte";
   import { steeringDrawerFor } from "../lib/manifolds/fitKind";

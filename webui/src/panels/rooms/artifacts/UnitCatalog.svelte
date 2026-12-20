@@ -3,7 +3,7 @@
   // neuron-lens catalog that labels them (the labels the Units room, the unit view and the token
   // anatomy show). A catalogued model fetches its labels here, the units ``fetch`` preparation at
   // the catalog's pinned commit; the Units room then reads them.
-  import { MorphText } from "@stdlogits/ledger";
+  import { MorphText } from "@stdlogits/logprob";
   import { goto } from "../../../lib/stores/rooms.svelte";
   import { runtimeClient } from "../../../lib/runtime/client";
   import { sessionState } from "../../../lib/stores/session.svelte";

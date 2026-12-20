@@ -4,7 +4,7 @@
   // its view (UnitView). A steering term opens in place under the recipe's chips (TermEditor), apart
   // from the selection, so a Push from a token's or a unit's view leaves that view here. The crumbs
   // lead back to the instruments.
-  import { IconButton, Swap } from "@stdlogits/ledger";
+  import { IconButton, Swap } from "@stdlogits/logprob";
   import DrawerOutlet from "../../drawers/DrawerOutlet.svelte";
   import Instruments from "./Instruments.svelte";
   import UnitView from "./UnitView.svelte";

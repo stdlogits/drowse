@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { Icon } from "@stdlogits/ledger";
-  import { Expander } from "@stdlogits/ledger";
-  import { expand } from "@stdlogits/ledger";
-  import { IconButton } from "@stdlogits/ledger";
+  import { Icon } from "@stdlogits/logprob";
+  import { Expander } from "@stdlogits/logprob";
+  import { expand } from "@stdlogits/logprob";
+  import { IconButton } from "@stdlogits/logprob";
   import Button from "../lib/ui/Button.svelte";
   // Shared rack drawer — one component, two reskins split by geometry
   // family.  Subsumes the former VectorsDrawer + ManifoldDrawer: same

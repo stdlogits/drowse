@@ -194,7 +194,7 @@ try {
     sessionState.info = null;
     lensSourceState.sources = [];
   }
-  // W6 review (Ledger: show, don't tell): the readout rooms' explanatory captions are gone; an empty
+  // W6 review (Logprob: show, don't tell): the readout rooms' explanatory captions are gone; an empty
   // room leads to the Workbench, and the builder's hint rides its button's tip.
   assert.doesNotMatch(read("panels/rooms/UnitsRoom.svelte"), /Units light up here|<span class="meta">\{subset\}|>Values over each unit/);
   assert.match(read("panels/rooms/UnitsRoom.svelte"), />No reply yet<[^]*?goto\("workbench"\)\}>Workbench</);

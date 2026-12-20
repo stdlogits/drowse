@@ -43,7 +43,7 @@
   import { apiTree } from "../lib/runtime/services";
   import { completionAnchor } from "../lib/completionSelection";
   import { userFacingError } from "../lib/runtime/userFacingError";
-  import { Segmented } from "@stdlogits/ledger";
+  import { Segmented } from "@stdlogits/logprob";
   import Select from "../lib/Select.svelte";
   import TokenLogitsPopover from "../lib/ui/TokenLogitsPopover.svelte";
   import { completionTokenViews, projectEditedTokens, type RawTokenView } from "../lib/rawTokenInspection";

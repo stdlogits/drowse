@@ -11,7 +11,7 @@
   // becomes chips when they can hold it, and otherwise shows as one read-only chip that says why and
   // can be cleared.
   import { untrack } from "svelte";
-  import { MorphText, expand, reducedMotion } from "@stdlogits/ledger";
+  import { MorphText, expand, reducedMotion } from "@stdlogits/logprob";
   import TermEditor from "./rack/TermEditor.svelte";
   import SteerPicker from "./rack/SteerPicker.svelte";
   import {

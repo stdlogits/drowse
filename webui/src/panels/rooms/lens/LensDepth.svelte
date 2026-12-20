@@ -3,7 +3,7 @@
   // family's weight over the R family's, drawn on the depth ramp, with the crossover band where
   // both read on a wash behind them. The weights are the server's (lib/lens/depth.py); hovering a
   // column names its layer and the two weights.
-  import { MorphText } from "@stdlogits/ledger";
+  import { MorphText } from "@stdlogits/logprob";
   import { depthTint } from "../../../lib/charts/depth";
   import { crossover, familySpan, familyWeights, layerAt, spanText } from "../../../lib/lensRoom";
   import type { LensBandJSON } from "../../../lib/types";

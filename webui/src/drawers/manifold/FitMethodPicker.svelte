@@ -4,7 +4,7 @@
   // form. The owner supplies the mutation callback so this child never
   // writes through an unbound state prop.
 
-  import { Segmented } from "@stdlogits/ledger";
+  import { Segmented } from "@stdlogits/logprob";
   import type { DiscoverFitMode, DiscoverTuning } from "./shared";
 
   let {

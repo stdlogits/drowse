@@ -1,7 +1,7 @@
 <script lang="ts">
   // Sampling settings (a dialog, from the sampling section's "More settings"): the filters and
   // penalties, capture and seed as label-over-field pairs, and the rarer knobs folded under More.
-  import { Expander, IconButton } from "@stdlogits/ledger";
+  import { Expander, IconButton } from "@stdlogits/logprob";
   import {
     closeDrawer,
     samplingState,
@@ -245,7 +245,7 @@
     transition: background-color var(--fast) var(--ease);
   }
   textarea:hover { background: var(--field-hover); }
-  /* Ledger has no red: an invalid field darkens toward ink, and the line under it says why. */
+  /* Logprob has no red: an invalid field darkens toward ink, and the line under it says why. */
   textarea.invalid { background: color-mix(in oklab, var(--ink) 14%, var(--field)); }
   .meta.error { color: var(--ink); }
 
@@ -256,7 +256,7 @@
     .dlg-head { padding: var(--s4) var(--s4) 0; }
     .body { padding: var(--s4); }
   }
-  /* Phones and touch screens: every target 44 px, Ledger's close and fold toggle included. */
+  /* Phones and touch screens: every target 44 px, Logprob's close and fold toggle included. */
   @media (max-width: 720px), (pointer: coarse) {
     .dlg-head :global(.icon) { width: 44px; height: 44px; }
     .body :global(.expander > .toggle) { height: 44px; }

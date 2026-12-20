@@ -2,7 +2,7 @@
   // Resets the current model's settings to their starting values. ``full`` (the Model room, and
   // drowse.ai's local runtime page) resets everything it holds and asks first; without it (the
   // sampling section) it is one quiet text button that resets generation settings at once.
-  import { MorphText } from "@stdlogits/ledger";
+  import { MorphText } from "@stdlogits/logprob";
   import Button from "./Button.svelte";
   import { genStatus } from "../stores/chat.svelte";
   import { modelDefaultsState } from "../stores/sampling.svelte";

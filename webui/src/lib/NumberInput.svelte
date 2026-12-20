@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Icon, MorphText } from "@stdlogits/ledger";
+  import { Icon, MorphText } from "@stdlogits/logprob";
   // The numeric field: a wash field without the OS spinners, with a quiet ▴/▾ pair at the right
   // edge on hover. Keyboard ↑/↓ still work natively (the ``<input type="number">`` is unchanged);
   // the steppers give a pointer the same steps.
@@ -225,7 +225,7 @@
     margin: 0;
   }
   .sk-number:hover .sk-number-input:not(:disabled) { background: var(--field-hover); }
-  /* Ledger has no red: an invalid field darkens toward ink. */
+  /* Logprob has no red: an invalid field darkens toward ink. */
   .sk-number.is-invalid .sk-number-input { background: color-mix(in oklab, var(--ink) 14%, var(--field)); }
   .sk-number-input:disabled { cursor: default; }
   .resting .sk-number-input { color: transparent; }

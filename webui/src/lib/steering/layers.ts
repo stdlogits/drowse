@@ -64,7 +64,7 @@ export function paintLayer(selected: readonly number[], layer: number, on: boole
   return on ? sortedLayers([...selected, layer]) : selected.filter(L => L !== layer);
 }
 
-/** The depth ramp's colour at ``layer`` of a model ``nLayers`` deep (Ledger's accent mix). */
+/** The depth ramp's colour at ``layer`` of a model ``nLayers`` deep (Logprob's accent mix). */
 export function layerTint(layer: number, nLayers: number): string {
   const last = Math.max(1, nLayers - 1);
   const depth = Math.max(0, Math.min(1, layer / last));

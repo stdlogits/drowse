@@ -2,7 +2,7 @@
   // A unit read's half with nothing to read it through: no lens of its family selected ("No R
   // lens"), or one that holds no matrix there ("No R read"), and the one way out, the Artifacts
   // room's lenses. The server's reason (on HTTP it names CLI commands) rides the tip.
-  import { Icon } from "@stdlogits/ledger";
+  import { Icon } from "@stdlogits/logprob";
   import { goto } from "../../lib/stores/rooms.svelte";
 
   let { family, reason }: { family: "R" | "S"; reason: string } = $props();

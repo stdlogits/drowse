@@ -1,7 +1,7 @@
 <script lang="ts">
   // Help: the one page where sentences belong. Where things are (the rooms), the words the
   // dashboard uses, then the keys and the steering grammar folded away. Rows on paper, no cards.
-  import { Expander, IconButton } from "@stdlogits/ledger";
+  import { Expander, IconButton } from "@stdlogits/logprob";
   import { closeDrawer } from "../lib/stores.svelte";
   import { getRuntimeManifoldFitMaxIntrinsicDim } from "../lib/runtime/registry";
   import { CONTACT_ADDRESS } from "../lib/contact";
@@ -195,7 +195,7 @@
     .row { grid-template-columns: minmax(0, 1fr); }
     .grammar .row { grid-template-columns: 80px minmax(0, 1fr); }
   }
-  /* Phones and touch screens: every target 44 px, Ledger's close and fold toggles included. */
+  /* Phones and touch screens: every target 44 px, Logprob's close and fold toggles included. */
   @media (max-width: 720px), (pointer: coarse) {
     .dlg-head :global(.icon) { width: 44px; height: 44px; }
     .folds :global(.expander > .toggle) { height: 44px; }

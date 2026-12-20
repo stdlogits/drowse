@@ -7,8 +7,8 @@
   // ``units`` to the unit probes (no Live: the geometry rack beside it carries it), ``geometry`` to
   // the geometry probes, ``subspace`` or ``manifold`` to one geometry kind. Lens and SAE probes
   // have their own rows in their own sections.
-  import { Switch, expand } from "@stdlogits/ledger";
-  import { MorphText } from "@stdlogits/ledger";
+  import { Switch, expand } from "@stdlogits/logprob";
+  import { MorphText } from "@stdlogits/logprob";
   import ProbeCard from "./rack/ProbeCard.svelte";
   import UnitProbeCard from "./rack/UnitProbeCard.svelte";
   import { goto } from "../lib/stores/rooms.svelte";

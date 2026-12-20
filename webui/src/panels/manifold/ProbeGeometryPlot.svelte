@@ -12,7 +12,7 @@
   // is ``trail`` (the stream's per-token ``subspace_coords_per_layer``). Everything draws at the
   // probe's depth on the ramp (--tint, set by the parent). ``geom`` and ``layer`` bind out: what
   // loaded and the plotted layer. ``controller`` registers the WebMCP geometry view (one mount).
-  import { Expander, MorphText } from "@stdlogits/ledger";
+  import { Expander, MorphText } from "@stdlogits/logprob";
   import { geometryViewSchema } from "../../lib/interfaceSchemas";
   import { registerInterfaceController } from "../../lib/workspaceController";
   import { ToolError } from "../../lib/webmcp/types";

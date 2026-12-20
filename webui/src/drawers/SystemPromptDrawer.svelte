@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { registerSystemPromptController } from "../lib/workspaceController";
-  import { IconButton, MorphText } from "@stdlogits/ledger";
+  import { IconButton, MorphText } from "@stdlogits/logprob";
   import "./manifold/form.css";
   // System-prompt drawer — edit the session's default system prompt.
   // Saves via PATCH /sessions/{id} (``patchSessionDefaults``); cancel

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { MorphText } from "@stdlogits/ledger";
+  import { MorphText } from "@stdlogits/logprob";
   // A completion node in the loom canvas. Generated completions expose their
   // actual model-token rows directly; authored text remains one editable
   // snippet because it has no authoritative tokenizer record.

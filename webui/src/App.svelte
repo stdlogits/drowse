@@ -1,12 +1,12 @@
 <script lang="ts">
-  // The dashboard shell, drawn in Ledger: the header (the drowse mark, the rooms as tabs, the model
+  // The dashboard shell, drawn in Logprob: the header (the drowse mark, the rooms as tabs, the model
   // pill, search and the theme), then the room you are in. The workbench is home (Thread | Page |
   // Inspector); Units, Lens and Probes read the conversation, Artifacts prepares what they read
   // with, and Model is the model's facts: rooms beside it, as routes (#/lens, #/artifacts/lenses).
   // On a phone the rooms are in the menu, and a crumb over each room leads back to the workbench.
   // Tools that are neither a room nor a selection open as a dialog over the page.
   import { onMount, tick } from "svelte";
-  import { IconButton, Tabs, ThemeButton, fadeIn, fadeOut, rise, tips } from "@stdlogits/ledger";
+  import { IconButton, Tabs, ThemeButton, fadeIn, fadeOut, rise, tips } from "@stdlogits/logprob";
   import { theme } from "./lib/theme";
   import { registerWorkspaceController } from "./lib/workspaceController";
   import { loadWebMcp } from "./lib/webmcp/loader";
@@ -469,7 +469,7 @@
   .notices { max-height: 25dvh; overflow-y: auto; overscroll-behavior: contain; }
   .rooms-host { min-width: 0; }
   .room-crumbs { padding: var(--s2) var(--s4) 0; }
-  /* Inert and hidden while booting (it still lays out, so a gliding thumb measures, and Ledger places
+  /* Inert and hidden while booting (it still lays out, so a gliding thumb measures, and Logprob places
      a thumb under an inert page): the boot skeleton is fixed over the room, and a room drawn under it
      showed its controls through the blocks (the Units room's tools at 375). Laid out all along, the
      room takes its place without a jump, and fades in as the skeleton leaves (it once faded out over

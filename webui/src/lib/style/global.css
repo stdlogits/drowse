@@ -1,4 +1,4 @@
-/* The dashboard's globals beyond Ledger's base (the package's base.css): cursors, the shell's
+/* The dashboard's globals beyond Logprob's base (the package's base.css): cursors, the shell's
  * parts (drowse.css), and the few element rules every component leans on. No monospace anywhere:
  * code and keys read in the text face, with tabular numbers. */
 @import "./cursors.css";

@@ -242,7 +242,7 @@ export function formatContribution(value: number): string {
   return `${value < 0 ? "−" : "+"}${text}`;
 }
 
-/** A token a head attended to, at its strongest: Ledger's 9% (22% marks the token a unit fired on,
+/** A token a head attended to, at its strongest: Logprob's 9% (22% marks the token a unit fired on,
  *  14% a token two reads agree on). */
 export const HEAT_CAP = 9;
 

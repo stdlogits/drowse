@@ -8,7 +8,7 @@
   // reply's aggregate and the live trail. A token's row keeps each probe's value; the rest (a
   // manifold's nearest node and whitened place, a probe attached since) replays the token, steered
   // as it was generated.
-  import { Icon } from "@stdlogits/ledger";
+  import { Icon } from "@stdlogits/logprob";
   import TokenStrip from "./TokenStrip.svelte";
   import ProbeGeometryPlot from "../manifold/ProbeGeometryPlot.svelte";
   import Bar from "../../lib/charts/Bar.svelte";

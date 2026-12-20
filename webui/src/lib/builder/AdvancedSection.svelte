@@ -1,11 +1,11 @@
 <script lang="ts">
   // Advanced-options collapsible — the builder-drawer wrapper around
-  // the Ledger ``Expander`` with a fixed "Advanced options" summary and a body
+  // the Logprob ``Expander`` with a fixed "Advanced options" summary and a body
   // layout that matches the extract / manifold forms.  Used in both
   // drawers so the secondary-fields surface reads identically.
 
   import type { Snippet } from "svelte";
-  import { Expander } from "@stdlogits/ledger";
+  import { Expander } from "@stdlogits/logprob";
 
   interface Props {
     expanded?: boolean;

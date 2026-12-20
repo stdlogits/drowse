@@ -5,7 +5,7 @@
   import { ToolError } from "../lib/webmcp/types";
 
   import Select from "../lib/Select.svelte";
-  import { fadeIn, Icon, IconButton, MorphText } from "@stdlogits/ledger";
+  import { fadeIn, Icon, IconButton, MorphText } from "@stdlogits/logprob";
   import "./manifold/form.css";
   // ManifoldMergeDrawer — discover-mode node-union merge.
   //

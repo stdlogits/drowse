@@ -6,7 +6,7 @@
   // residual reads as and what attention and the MLP added (and steering, where it injected), each
   // cell the depth-picked read: S early, R late, both in the crossover band. A unit's ID selects it
   // into the Inspector. (The Main and Phone canvases, token selected.)
-  import { Token, tokenParts } from "@stdlogits/ledger";
+  import { Token, tokenParts } from "@stdlogits/logprob";
   import type { AnatomyLayer, AnatomyUnit, TokenAnatomy } from "../../lib/types";
   import { select } from "../../lib/stores/selection.svelte";
   import type { ReplayReadout } from "./readout.svelte";
@@ -407,7 +407,7 @@
   .uval { color: var(--ink2); font: var(--type-meta); font-variant-numeric: tabular-nums; text-align: right; }
 
   /* Where a head reads from: its ID, then its strongest places in the context, the heat as a tint
-   * up to Ledger's 9% for a token a head attended to, the query position in ink, the rest elided. */
+   * up to Logprob's 9% for a token a head attended to, the query position in ink, the rest elided. */
   .heat { display: grid; gap: var(--s2); }
   .hrow { display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; gap: var(--s3); align-items: baseline; padding: 0 var(--s1) 0 var(--s3); }
   .hrow .uacts { align-self: center; padding-right: 0; }

@@ -4,7 +4,7 @@
   import { nodeCompareViewSchema } from "../lib/interfaceSchemas";
   import { ToolError } from "../lib/webmcp/types";
 
-  import { IconButton, MorphText, Segmented } from "@stdlogits/ledger";
+  import { IconButton, MorphText, Segmented } from "@stdlogits/logprob";
   // Cross-branch diff drawer — phase 5.  Renders a side-by-side
   // word-level diff between two (or more) generated nodes, plus the
   // sorted readings-delta table and the per-token alignment for the

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { IconButton, fadeIn, fadeOut, rise, stagger, tokenParts } from "@stdlogits/ledger";
+  import { IconButton, fadeIn, fadeOut, rise, stagger, tokenParts } from "@stdlogits/logprob";
   import type { TokenScore } from "../types";
   import { tokenProbabilityRows } from "../tokenProbabilities";
   import { samplingState } from "../stores/sampling.svelte";

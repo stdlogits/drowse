@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { MorphText } from "@stdlogits/ledger";
+  import { MorphText } from "@stdlogits/logprob";
   // Canonical SOURCE section for the SAE and J-LENS pillars. Prepared and
   // provider-backed artifacts share one selector. Local authoring is an
   // explicit selector mode: its fields stay out of the way until chosen, and

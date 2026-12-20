@@ -4,7 +4,7 @@
   // so weak layers stand tall) on the depth ramp and faded by how much the family is read there,
   // over a strip of that weight. Imports record no split-half, so their held layers draw as a
   // baseline. Hovering a column names its layer, difference and weight.
-  import { MorphText } from "@stdlogits/ledger";
+  import { MorphText } from "@stdlogits/logprob";
   import { depthTint } from "../../../lib/charts/depth";
   import {
     coveredText,

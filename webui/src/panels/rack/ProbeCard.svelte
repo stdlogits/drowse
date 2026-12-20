@@ -10,7 +10,7 @@
   import Trace from "../../lib/charts/Trace.svelte";
   import { depthLayer, depthTint, readingText } from "../../lib/charts/depth";
   import { sessionState } from "../../lib/stores/session.svelte";
-  import { MorphText } from "@stdlogits/ledger";
+  import { MorphText } from "@stdlogits/logprob";
   import { nodeCoordExtent, parseProbeTarget } from "../../lib/tokens";
   import { highlightState, openDrawer, setHighlightTarget } from "../../lib/stores.svelte";
   import InstrumentRow from "./InstrumentRow.svelte";

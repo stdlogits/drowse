@@ -1,7 +1,7 @@
 <script lang="ts">
   // A reading on its way: wash blocks where it will land, and the replay's progress as a meter and
   // a line once the runtime reports one. Never a spinner.
-  import { Meter } from "@stdlogits/ledger";
+  import { Meter } from "@stdlogits/logprob";
   import type { ReadoutProgress } from "./readout.svelte";
 
   let { progress, label, blocks = [56] }: {

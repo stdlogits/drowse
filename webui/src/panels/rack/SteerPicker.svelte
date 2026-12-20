@@ -7,7 +7,7 @@
   // label among the features seen). A pick adds the term through lib/steerActions.ts, which selects
   // its chip, so its editor opens for the strength. A kind this runtime cannot read is left out.
   import { onMount, tick, untrack } from "svelte";
-  import { Icon, Segmented, Tabs, tokenParts } from "@stdlogits/ledger";
+  import { Icon, Segmented, Tabs, tokenParts } from "@stdlogits/logprob";
   import { apiInstruments, describeError } from "../../lib/runtime/services";
   import { userFacingError } from "../../lib/runtime/userFacingError";
   import { genStatus } from "../../lib/stores/chat.svelte";

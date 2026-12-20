@@ -1,5 +1,5 @@
 <script lang="ts" generics="T extends string | number">
-  import { Icon, MorphText } from "@stdlogits/ledger";
+  import { Icon, MorphText } from "@stdlogits/logprob";
   // The one single-select, in place of a native ``<select>``: a wash field whose list opens as a
   // flat wash2 surface (no line, no shadow), rows that step to paper under the pointer, and a check
   // beside the chosen one.
@@ -392,7 +392,7 @@
   .sk-select-trigger:hover:not(:disabled),
   .sk-select.is-open .sk-select-trigger { background: var(--field-hover); }
   .sk-select-trigger:disabled { opacity: 0.4; cursor: default; }
-  /* Ledger has no red: an invalid field darkens toward ink, and the form says why below it. */
+  /* Logprob has no red: an invalid field darkens toward ink, and the form says why below it. */
   .sk-select-trigger[data-invalid] { background: color-mix(in oklab, var(--ink) 14%, var(--field)); }
 
   .sk-select-label {

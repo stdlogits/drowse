@@ -6,7 +6,7 @@
   // three parts: a running fit among the sources, a failed fit's error under them, the fit's form
   // after them. This module imports none of the fit, so drowse.ai's hosted build carries none of it.
   import type { Snippet } from "svelte";
-  import { MorphText } from "@stdlogits/ledger";
+  import { MorphText } from "@stdlogits/logprob";
   import LensCard from "./LensCard.svelte";
   import {
     documentsText,

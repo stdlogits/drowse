@@ -6,7 +6,7 @@
   // the component the room passes in ``panels`` under the section's value
   // (lib/stores/rooms.svelte.ts). The way back is the header's tabs (on a phone, the shell's crumb).
   import type { Component } from "svelte";
-  import { Swap, Tabs } from "@stdlogits/ledger";
+  import { Swap, Tabs } from "@stdlogits/logprob";
   import DrawerOutlet from "../../drawers/DrawerOutlet.svelte";
   import ModelFacts from "./ModelFacts.svelte";
   import { drawerParams } from "../../drawers";

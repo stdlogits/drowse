@@ -2,11 +2,11 @@
   import { registerInterfaceController } from "../lib/workspaceController";
   import { objectSchema, ToolError } from "../lib/webmcp/types";
 
-  import { MorphText } from "@stdlogits/ledger";
+  import { MorphText } from "@stdlogits/logprob";
   import { onMount } from "svelte";
   import { CONVERSATION_ACCENTS, type ConversationAccent } from "../lib/conversationLibrary";
 
-  import { IconButton } from "@stdlogits/ledger";
+  import { IconButton } from "@stdlogits/logprob";
   import {
     conversationLibrary,
     closeDrawer,

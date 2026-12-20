@@ -4,8 +4,8 @@
   import { profileCompareViewSchema } from "../lib/interfaceSchemas";
   import { ToolError } from "../lib/webmcp/types";
 
-  import { MorphText } from "@stdlogits/ledger";
-  import { IconButton } from "@stdlogits/ledger";
+  import { MorphText } from "@stdlogits/logprob";
+  import { IconButton } from "@stdlogits/logprob";
   // Pairwise compare drawer — cross-layer cosine matrix between two
   // named steering profiles / probes. Two dropdowns pick from registered
   // profiles and active probes; the body renders an L_A × L_B heatmap akin to

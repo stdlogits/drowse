@@ -23,9 +23,9 @@ duplicates).
   heuristic freshness would run an old dashboard against an upgraded server). A missing
   `dist/index.html` raises `WebUINotBuilt` (500).
 - The shell is public and holds no data. The CSP's `script-src 'self'` bans inline scripts, so
-  the theme bootstrap is the separate `/theme-preflight.js` (Ledger's pre-paint script, served
-  by `vite.config.ts` in dev and written into the build from `@stdlogits/ledger`; `index.html`
-  loads it with `data-ledger-theme-key="drowse.theme"`). `connect-src` allows self,
+  the theme bootstrap is the separate `/theme-preflight.js` (Logprob's pre-paint script, served
+  by `vite.config.ts` in dev and written into the build from `@stdlogits/logprob`; `index.html`
+  loads it with `data-logprob-theme-key="drowse.theme"`). `connect-src` allows self,
   `https://www.neuronpedia.org` (SAE descriptions) and `https://drowse.ai/api/contact`; any other
   third-party fetch needs a CSP entry.
 
@@ -42,11 +42,11 @@ npm run build        # vite build into ../drowse/web/dist + check-build-isolatio
   to `webui/src`, `public`, `index.html`, `vite.config.ts`, `scripts/dashboard-assets.mjs` or
   npm deps. CI runs `npm ci`, `check`, `build`, then fails on any `git status` entry under
   `dist/`. `emptyOutDir` wipes `dist/` each build.
-- `webui/public/` holds the brand set (the closed eye on Ledger's depth ramp): the two
+- `webui/public/` holds the brand set (the closed eye on Logprob's depth ramp): the two
   `drowse-mark-*.svg`, `favicon.svg`, committed rasters drawn from it (`favicon.ico`,
   `icons/*`) and `social/drowse.png`, the link card: a painting with the name set over it, as
-  Ledger draws a card. `node scripts/social-card.mjs` paints it (`scripts/paint/harbour.py`, on
-  Ledger's paint: Python with numpy, scipy and Pillow) and sets its type (`scripts/social-card.html`),
+  Logprob draws a card. `node scripts/social-card.mjs` paints it (`scripts/paint/harbour.py`, on
+  Logprob's paint: Python with numpy, scipy and Pillow) and sets its type (`scripts/social-card.html`),
   both from `scripts/social-card.json`, the card's readings. drowse.ai copies the set, and publishes
   the alt text recorded in `social-card.html`. `scripts/dashboard-assets.mjs::shipsInDashboard` keeps `social/`, `icons/` and
   `favicon.svg` out of the dashboard; `scripts/check-build-isolation.mjs` fails the build on
@@ -208,8 +208,8 @@ lib/webmcp/           WebMCP tools, loaded only when document.modelContext exist
 lib/style/, lib/theme.ts (createTheme({ key: "drowse.theme" })), lib/ui/ shared primitives
 ```
 
-Design is Ledger, from `@stdlogits/ledger` (pinned as the v0.1.13 tag's GitHub tarball: a git
-dependency fails because Ledger's gallery `build` script makes npm prepare it, which Node 24's
+Design is Logprob, from `@stdlogits/logprob` (pinned as the v0.2.0 tag's GitHub tarball: a git
+dependency fails because Logprob's gallery `build` script makes npm prepare it, which Node 24's
 npm refuses; `@sveltejs/vite-plugin-svelte` 7.3.1). Its `DESIGN.md` is the design; it supplies
 tokens, Wix Madefor, motion, the tip, the theme and pieces (Segmented, Tabs, Switch,
 IconButton, Icon, Expander, Meter, Token, Context, Swap, MorphText, ThemeButton), used in place

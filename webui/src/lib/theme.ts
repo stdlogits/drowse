@@ -1,7 +1,7 @@
-import { createTheme, type Choice } from "@stdlogits/ledger";
+import { createTheme, type Choice } from "@stdlogits/logprob";
 import { migrateLegacyStorageItem } from "./brandMigration";
 
-// The dashboard's theme: Ledger's auto → the system's opposite → the system's own look.
+// The dashboard's theme: Logprob's auto → the system's opposite → the system's own look.
 // theme-preflight.js (served from the package, see vite.config.ts) applies a stored choice before
 // first paint under the same key; createTheme owns it after.
 export const THEME_STORAGE_KEY = "drowse.theme";

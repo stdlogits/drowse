@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { MorphText } from "@stdlogits/ledger";
-  import { IconButton } from "@stdlogits/ledger";
+  import { MorphText } from "@stdlogits/logprob";
+  import { IconButton } from "@stdlogits/logprob";
   // Correlation overlay — N×N magnitude-weighted cosine matrix across the
   // profiles the runtime can represent as one residual direction. Readout,
   // curved, and multidimensional probes are named explicitly as omissions.

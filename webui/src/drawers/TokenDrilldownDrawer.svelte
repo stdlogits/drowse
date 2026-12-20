@@ -18,7 +18,7 @@
   // it cannot replay (no lens ready, no replay record) keeps the lens readout's captured view.
   // "Unsteered" replays everything without the recipe's steering; the alternatives stay as
   // sampled, since a replay has no sampler.
-  import { IconButton, MorphText, Segmented, expand, tokenParts } from "@stdlogits/ledger";
+  import { IconButton, MorphText, Segmented, expand, tokenParts } from "@stdlogits/logprob";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { showLoom } from "../lib/stores/workbench.svelte";
   import { pushLensToken } from "../lib/steerActions";

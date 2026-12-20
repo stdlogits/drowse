@@ -6,7 +6,7 @@
   // toast from kickoff to completion via ``updateToast``.
 
   import { onDestroy } from "svelte";
-  import { Icon, fadeOut, rise } from "@stdlogits/ledger";
+  import { Icon, fadeOut, rise } from "@stdlogits/logprob";
   import { dismissToast, toasts } from "./stores.svelte";
 
   // Track which toast ids have an active timer so we don't re-schedule
@@ -121,7 +121,7 @@
 
 <style>
   /* Toasts: flat wash2 surfaces stacked at the bottom right, no line and no shadow. An error is told
-   * by its role and its words, not a colour (Ledger has none for it). */
+   * by its role and its words, not a colour (Logprob has none for it). */
   .toaster {
     position: fixed;
     inset-inline-end: calc(var(--s5) + env(safe-area-inset-right, 0px));

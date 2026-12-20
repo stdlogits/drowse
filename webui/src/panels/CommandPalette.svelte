@@ -1,9 +1,9 @@
 <script lang="ts">
   // Search everything (⌘K, the header's search): the rooms, the instruments, every room's sections
-  // (by what they do) and every other tool, in one filterable list, drawn as Ledger's search (a field on a wash, the chosen option under a wash2
+  // (by what they do) and every other tool, in one filterable list, drawn as Logprob's search (a field on a wash, the chosen option under a wash2
   // thumb that glides as the arrow keys move).
   import { tick } from "svelte";
-  import { Icon, fadeIn, fadeOut, glide, rise } from "@stdlogits/ledger";
+  import { Icon, fadeIn, fadeOut, glide, rise } from "@stdlogits/logprob";
   import { paletteState, closePalette } from "../lib/stores/palette.svelte";
   import { paletteCommands, searchCommands, showInstrument, showSteerPicker, type PaletteCommand } from "../lib/commands";
   import { openDrawer } from "../lib/stores.svelte";

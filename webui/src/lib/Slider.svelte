@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { hideTip, showTip } from "@stdlogits/ledger";
+  import { hideTip, showTip } from "@stdlogits/logprob";
   import { THUMB, fractionOf, sliderDrag } from "./sliderDrag";
   // The one range slider (sampling, steering strengths, the steering picker): a 4 px wash2 groove
   // and a 14 px ink thumb, as the Instruments canvas draws it. While it is dragged or stepped from
-  // the keyboard, Ledger's tip shows the value above the thumb.
+  // the keyboard, Logprob's tip shows the value above the thumb.
   //
   // Deliberately dumb: it reports the raw value through ``oninput`` and ``bind:value``; callers own
   // any snapping (the steering strip's 0-detent, say). A committed value fires the input's change

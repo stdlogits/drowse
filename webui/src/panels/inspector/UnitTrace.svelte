@@ -4,7 +4,7 @@
   // or the bar under the pointer, is named with its token and value. A firing under a quarter of
   // the pole's typical high firing stays faint. ``sign`` −1 reads a neuron's − pole: its firing
   // (below zero) draws up.
-  import { tokenParts } from "@stdlogits/ledger";
+  import { tokenParts } from "@stdlogits/logprob";
   import { FIRES_AT, peakIndex } from "../../lib/units";
 
   let { values, tokens, label, sign = 1 }: { values: readonly (number | null)[]; tokens: readonly string[]; label: string; sign?: 1 | -1 } = $props();

@@ -10,7 +10,7 @@
   // click lands on the token at that place. ←/→ step (rolling across turns), Home/End go to the
   // ends of the cursor's segment, and Whole reply reads the reply instead of one token.
   import { tick } from "svelte";
-  import { IconButton, MorphText } from "@stdlogits/ledger";
+  import { IconButton, MorphText } from "@stdlogits/logprob";
   import { chatLog, roleDisplayLabel } from "../../lib/stores/chat.svelte";
   import { segmentTokens } from "../../drawers/token/cursor";
   import {

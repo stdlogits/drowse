@@ -1,9 +1,9 @@
 <script lang="ts">
-  // The one button, in Ledger: a pill with no line, told apart by fill alone.
+  // The one button, in Logprob: a pill with no line, told apart by fill alone.
   //   solid  — ink fill, paper text: the primary action of a surface
   //   ghost  — a wash that steps to wash2 on hover: the default workhorse
   //   flat   — text only, ink3 to ink on hover
-  //   danger — a ghost for destructive actions (Ledger has no red: the confirm step carries it)
+  //   danger — a ghost for destructive actions (Logprob has no red: the confirm step carries it)
   //
   // ``accent`` tints the fill (never the text): solid fills with it, ghost and danger take it at
   // 14% in oklch. Busy is announced (aria-busy, the progress cursor); callers own the label and

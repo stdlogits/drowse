@@ -30,7 +30,7 @@
 {/if}
 
 <style>
-  /* Ink on a wash: Ledger has no warning colour. */
+  /* Ink on a wash: Logprob has no warning colour. */
   .sk-validation { display: grid; gap: var(--s2); padding: var(--s4); border-radius: var(--r-box); background: var(--wash); }
   .sk-validation-head { margin: 0; color: var(--ink); font: var(--type-control); }
   .sk-validation ul { display: grid; gap: var(--s1); margin: 0; padding: 0; list-style: none; color: var(--ink2); font: var(--type-small); }

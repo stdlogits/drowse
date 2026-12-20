@@ -1,11 +1,11 @@
-/* The dashboard's own parts, drawn in Ledger (the package supplies the tokens, faces, base styles
+/* The dashboard's own parts, drawn in Logprob (the package supplies the tokens, faces, base styles
  * and pieces; this file supplies the shell and workbench classes the ratified canvas draws with:
  * the header, the three regions, the thread's rows, the reading column, the recipe chips over the
  * composer and the inspector's sections). Flat and borderless; the one accent is --tint, set per
  * depth by whoever draws a layer, and it only fills. */
 
 :root {
-  /* The wordmark's face: Display 600 at 20/28 (Ledger's type ladder has no mark size). */
+  /* The wordmark's face: Display 600 at 20/28 (Logprob's type ladder has no mark size). */
   --type-mark: 600 20px/28px var(--display);
   /* A field's fill: a wash on paper. A wash surface that holds fields sets these to wash2 and
    * paper, so its fields still read as fields (the form primitives fill with them). */

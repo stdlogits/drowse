@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { Switch, Tabs } from "@stdlogits/ledger";
+  import { Switch, Tabs } from "@stdlogits/logprob";
   import { onMount as onInterfaceMount } from "svelte";
   import { registerInterfaceController } from "../../lib/workspaceController";
   import { authoredDraftSchema } from "../../lib/interfaceSchemas";
   import { ToolError } from "../../lib/webmcp/types";
 
-  import { MorphText } from "@stdlogits/ledger";
-  import { Icon } from "@stdlogits/ledger";
-  import { expand } from "@stdlogits/ledger";
+  import { MorphText } from "@stdlogits/logprob";
+  import { Icon } from "@stdlogits/logprob";
+  import { expand } from "@stdlogits/logprob";
   // Custom-nodes authoring — the historical path.
   //
   // The user brings labelled corpora.  The ``auto-domain`` switch decides

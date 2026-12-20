@@ -6,7 +6,7 @@
   import { onMount, tick } from "svelte";
   import { downloadChatBackup, importChatBackup } from "../lib/chatBackup";
 
-  import { IconButton } from "@stdlogits/ledger";
+  import { IconButton } from "@stdlogits/logprob";
   import {
     conversationLibrary,
     closeDrawer,

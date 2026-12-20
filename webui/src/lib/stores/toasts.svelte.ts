@@ -1,4 +1,4 @@
-import { hideTip } from "@stdlogits/ledger";
+import { hideTip } from "@stdlogits/logprob";
 
 export interface Toast {
   id: number;

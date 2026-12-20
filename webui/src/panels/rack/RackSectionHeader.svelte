@@ -1,5 +1,5 @@
 <script lang="ts" generics="T extends string">
-  import { MorphText, Switch } from "@stdlogits/ledger";
+  import { MorphText, Switch } from "@stdlogits/logprob";
   // The header of an instrument rack (probes, lens and SAE steering and readouts). This
   // owns the title/live/count/sort rhythm so future tabs cannot drift by a
   // pixel or silently omit one of the shared controls.

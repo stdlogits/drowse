@@ -1,7 +1,7 @@
 """Harbour — the link card's painting: "the harbour goes quiet as the last boats come in".
 
 The ground is the mark's tile at card size, the depth ramp as a dusk sky over
-still water (Ledger's DESIGN.md, "The marks and the cards"). The quay has a
+still water (Logprob's DESIGN.md, "The marks and the cards"). The quay has a
 lamp for each of the model's layers, in that layer's colour, and each lamp's
 reflection is as long as one word of the line reads calm at that layer: the
 dashboard's layer chart, lying on the water. The water under the steered
@@ -13,8 +13,8 @@ lashes.
 
 The readings are illustrative, and scripts/social-card.json holds them for
 this and for the type (scripts/social-card.html; scripts/social-card.mjs runs
-both). Needs numpy, scipy and Pillow, and Ledger's paint (node_modules, or
-LEDGER_PAINT).
+both). Needs numpy, scipy and Pillow, and Logprob's paint (node_modules, or
+LOGPROB_PAINT).
 
 Written by Claude, 2026-11-16.
 """
@@ -26,7 +26,7 @@ import time
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.environ.get("LEDGER_PAINT") or os.path.join(HERE, "../../node_modules/@stdlogits/ledger/src/paint"))
+sys.path.insert(0, os.environ.get("LOGPROB_PAINT") or os.path.join(HERE, "../../node_modules/@stdlogits/logprob/src/paint"))
 from brush import F, Canvas, mix, rect, spline, FILBERT, FLAT, LINE, LINER, ROUND, SOFT  # noqa: E402
 from dusk import W, H, PAPER, LIGHT, RAMP, GLOW, ramp, wash, vignette  # noqa: E402
 

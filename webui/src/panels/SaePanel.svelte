@@ -5,7 +5,7 @@
   // watch (pin). Every row's Push adds an ``α sae/<id>`` term to the recipe's strip, where its chip
   // opens for the strength (lib/steerActions.ts). While a token is hovered, the rows read that token.
   import { flip } from "svelte/animate";
-  import { GLIDE, MorphText, Switch, ease, reducedMotion } from "@stdlogits/ledger";
+  import { GLIDE, MorphText, Switch, ease, reducedMotion } from "@stdlogits/logprob";
   import SaeProbeCard from "./rack/SaeProbeCard.svelte";
   import { mergeInstrumentProbeRows } from "./rack/probeRows";
   import type { InstrumentProbeRow } from "./rack/probeRows";
