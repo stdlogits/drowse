@@ -33,12 +33,12 @@ function computed(rules, classes, width) {
 }
 
 // ---- lengths: px, vw/vh, %, var(--token), calc(), min(), max() ------------------------------
-const ledgerTokens = Object.fromEntries([...readFileSync(new URL("../node_modules/@stdlogits/logprob/src/styles/tokens.css", import.meta.url), "utf8")
+const logprobTokens = Object.fromEntries([...readFileSync(new URL("../node_modules/@stdlogits/logprob/src/styles/tokens.css", import.meta.url), "utf8")
   .slice(0, 4000).matchAll(/(--s\d):\s*(\d+)px;/g)].map(([, name, value]) => [name, Number(value)]));
 function length(text, { vw, vh, percent }) {
   const tokens = text.replace(/var\((--[\w-]+)\)/g, (_, name) => {
-    assert.ok(name in ledgerTokens, `unknown length token ${name}`);
-    return `${ledgerTokens[name]}px`;
+    assert.ok(name in logprobTokens, `unknown length token ${name}`);
+    return `${logprobTokens[name]}px`;
   }).match(/[\d.]+(?:px|vw|vh|%)?|[a-z]+\(|[()+\-*/,]/g);
   let at = 0;
   const unit = (n) => Number.parseFloat(n) * (n.endsWith("vw") ? vw / 100 : n.endsWith("vh") ? vh / 100 : n.endsWith("%") ? percent / 100 : 1);

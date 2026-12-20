@@ -12,7 +12,7 @@ const PREFLIGHT = "theme-preflight.js";
 /** Logprob's pre-paint theme script, served at /theme-preflight.js and written into the build from
  *  the package itself. The CSP's ``script-src 'self'`` allows no inline script, so it is a file on
  *  the dashboard's own origin, and index.html loads it with the theme key. */
-function ledgerThemePreflight(): Plugin {
+function logprobThemePreflight(): Plugin {
   const source = () => readFileSync(createRequire(import.meta.url).resolve(`@stdlogits/logprob/${PREFLIGHT}`));
   return {
     name: "drowse-logprob-theme-preflight",
@@ -54,7 +54,7 @@ function dashboardPublicAssets(): Plugin {
 // stale assets between builds — the directory's only consumer is
 // FastAPI's StaticFiles mount, never user-authored files.
 export default defineConfig(({ command }) => ({
-  plugins: [svelte(), dashboardPublicAssets(), ledgerThemePreflight()],
+  plugins: [svelte(), dashboardPublicAssets(), logprobThemePreflight()],
   publicDir: command === "build" ? false : publicDir,
   // Logprob ships TypeScript and .svelte sources for the product to compile; the dependency
   // optimizer can't strip the types out of its .svelte.ts modules, so it goes through the plugins.
