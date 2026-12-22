@@ -742,7 +742,7 @@ layer-contrastive reads, Elhage et al.'s copying score, Gurnee et al. 2024's
 prediction neurons, Stolfo et al. 2024's entropy neurons); its catalog's labels
 are by Claude Haiku 5.5.
 
-Drowse is written by a9lim with Claude. The dashboard is drawn in
+Drowse is written by a9lim. The dashboard is drawn in
 [Logprob](https://github.com/stdlogits/logprob), the Standard Logits design system.
 
 If you use Drowse in published research, please cite the relevant upstream methods

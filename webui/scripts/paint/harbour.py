@@ -15,8 +15,6 @@ The readings are illustrative, and scripts/social-card.json holds them for
 this and for the type (scripts/social-card.html; scripts/social-card.mjs runs
 both). Needs numpy, scipy and Pillow, and Logprob's paint (node_modules, or
 LOGPROB_PAINT).
-
-Written by Claude, 2026-11-16.
 """
 import json
 import os
